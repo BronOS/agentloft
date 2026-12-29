@@ -20,6 +20,7 @@ use crate::files::EDIT_MAX;
 use crate::outbox::Outbox;
 use crate::transfers::Transfers;
 use crate::transfers::download::Sending;
+use crate::transfers::own::{self, OwnWriting};
 use crate::transfers::read::guarded;
 use crate::transfers::tokens::Held;
 use crate::transfers::upload::Why;
@@ -35,6 +36,13 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         return nothing();
     };
     let token = req.uri().path().strip_prefix("/d/").unwrap_or_default();
+    if let Some(kept) = transfers.take_own(token, asker.place) {
+        let headers = [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
+            (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
+        ];
+        return (headers, kept.0).into_response();
+    }
     // Taken in one step, before anything is waited for: of two requests with one token, one reads.
     let Some(held) = transfers.take(token, asker.place) else {
         // The window hears on its socket how a download goes, and why it does not.
@@ -122,6 +130,9 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
     if let Some((held, _arriving)) = transfers.uploads.coming(token, asker.place) {
         return piece(front, transfers, held, req).await;
     }
+    if let Some(held) = transfers.take_own_write(token, asker.place) {
+        return put_own(front, held, req).await;
+    }
     // Spent in one step, whatever comes of it: of two requests with one token, one saves.
     let Some(held) = transfers.take_write(token, asker.place) else { return nothing() };
     let too_big = || not_saved(refused(crate::files::save::Refused::TooBig));
@@ -142,6 +153,29 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
         Ok(Some(Ok(saved))) => axum::Json(saved).into_response(),
         Ok(Some(Err(e))) => not_saved(e),
         Ok(None) => nothing(),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// [`put`], of a file a plugin keeps itself.
+async fn put_own(front: &Front, held: Held<OwnWriting>, req: Request) -> Response {
+    let too_big = || not_saved(refused(crate::files::save::Refused::TooBig));
+    let (slot, bytes) = match body(front, &front.own_saves, &held.outbox, req, EDIT_MAX, too_big).await {
+        Ok(got) => got,
+        Err(answer) => return answer,
+    };
+    // A task of its own: it ends by itself, also when the window goes away.
+    let done = tokio::spawn(async move {
+        let _slot = slot;
+        match std::str::from_utf8(&bytes) {
+            Ok(text) => own::write(held, text).await,
+            Err(_) => Some(Err(WireError { code: ErrorCode::BadParams, ..read_only(FileReadOnly::NotUtf8) })),
+        }
+    });
+    match done.await {
+        Ok(Some(Ok(saved))) => axum::Json(saved).into_response(),
+        Ok(Some(Err(e))) => not_saved(e),
+        Ok(None) => empty(StatusCode::NO_CONTENT),
         Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

@@ -11,6 +11,36 @@ export function parts(path: string): { dir: string; name: string } {
   return { dir: path.slice(0, at), name: path.slice(at) }
 }
 
+/** A file a plugin keeps itself (ADR 0070): its pane has this address in place of a path. */
+export interface Own {
+  plugin: string
+  /** Where it is, in the plugin's own words. */
+  within: string | null
+  name: string
+}
+
+const PLUGIN_FILE = 'plugin://'
+
+/** What an address says; null: it is a path. */
+export function ownOf(path: string): Own | null {
+  if (!path.startsWith(PLUGIN_FILE)) return null
+  // <plugin>/<its key>/<within>/<name>; one asked for by its key alone has no name yet.
+  const [plugin = '', , ...rest] = path.slice(PLUGIN_FILE.length).split('/')
+  return { plugin, within: rest.length > 1 ? rest[0]! : null, name: rest.at(-1) ?? 'File' }
+}
+
+/** What tells one file from another: its path, and of one that a plugin keeps its key there, whatever it is called now. */
+export const sameAs = (path: string): string => (ownOf(path) ? path.split('/').slice(0, 4).join('/') : path)
+
+/** Where a file is, for a person: its folder, or the plugin that keeps it and where it is there. */
+export function whereIs(path: string, plugins: readonly PluginInfo[] | null): { dir: string; name: string; whole: string } {
+  const own = ownOf(path)
+  if (!own) return { ...parts(path), whole: path }
+  const by = plugins?.find((p) => p.id === own.plugin)?.name ?? own.plugin
+  const dir = [by, own.within].map((x) => (x === null ? '' : `${x} › `)).join('')
+  return { dir, name: own.name, whole: `${dir}${own.name}` }
+}
+
 /** A file's name; a guest is told only that one is open, without its path. */
 export const fileName = (f: FileInfo | undefined): string => parts(f?.path ?? '').name || 'File'
 

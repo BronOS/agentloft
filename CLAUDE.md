@@ -83,8 +83,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
   `daemon/skills/browser/` is the skill core gives every agent.
 - `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
-  `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
-  tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
+  `command`, `allowed` (folders outside the project), `own` (files a plugin keeps itself, ADR 0070). `daemon/src/transfers/`:
+  downloads, uploads, drops and the byte tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
   pane, its bar, saving, conflicts and transfers, its `notes/` a file as what notes are on; `client/src/notes/` keeps,
   draws and sends the person's notes for an agent, on any subject (ADR 0061); `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
@@ -285,6 +285,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`a_file_page_s_key_goes_only_to_the_window_that_loads_it`, `daemon/tests/no_secret_anywhere.rs`).
 - The window's CSP frames only its own origin, so a plugin's page cannot leave with what it shows; only `/page-frame`
   may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
+- A file a plugin keeps itself (ADR 0070) has an address no path is like, opens only in a signed-in window (never for an agent or
+  the local shell), and is in no file or draft of agentloft's (`daemon/tests/files_own.rs`, `client/e2e/files-own.spec.ts`).
 - What a note on a file says never goes to the page that shows the file: it hears where the note is
   (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
   only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,

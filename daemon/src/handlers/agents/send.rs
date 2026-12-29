@@ -116,6 +116,9 @@ fn notes_of(s: &State, p: &AgentsSendParams, file: FileId) -> Result<(), Handler
         return bad("a file's notes are no view's text");
     }
     let Some(open) = s.file_panes.file(file) else { return bad("no such open file") };
+    if crate::files::own::Own::of(&open.path).is_some() {
+        return bad("what a plugin keeps itself goes to no agent");
+    }
     if elsewhere(s, p.terminal, &open.project) {
         return bad("the file is open in another project");
     }

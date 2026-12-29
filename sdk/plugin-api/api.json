@@ -2095,6 +2095,30 @@
             }
           ]
         },
+        "openOwn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: OpenOwnOptions",
+                  "type": "OpenOwnOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "openWith": {
           "kind": "method",
           "optional": false,
@@ -2116,6 +2140,42 @@
                 }
               ],
               "returns": "Promise<void>"
+            }
+          ]
+        },
+        "ownChanged": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "provideOwn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "files: OwnFiles",
+                  "type": "OwnFiles",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
             }
           ]
         },
@@ -2230,6 +2290,30 @@
               "params": [
                 {
                   "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "saveOwn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
                   "type": "string",
                   "optional": false,
                   "rest": false
@@ -3267,6 +3351,29 @@
         }
       }
     },
+    "OpenOwnOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "ProjectOptions",
+        "ClientOptions"
+      ],
+      "input": true,
+      "members": {
+        "keep": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        },
+        "place": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "OpenPlace"
+        }
+      }
+    },
     "OpenPlace": {
       "kind": "type",
       "typeParams": "",
@@ -3288,6 +3395,150 @@
           "optional": false,
           "readonly": true,
           "type": "TypedOverlay"
+        }
+      }
+    },
+    "OwnFile": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "size": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "within": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "write": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "OwnFilePart": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "at": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "length": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "revision": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
+    "OwnFiles": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "read": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "part: OwnFilePart",
+                  "type": "OwnFilePart",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Uint8Array | Promise<Uint8Array>"
+            }
+          ]
+        },
+        "stat": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "OwnFile | Promise<OwnFile>"
+            }
+          ]
+        },
+        "write": {
+          "kind": "method",
+          "optional": true,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "bytes: Uint8Array",
+                  "type": "Uint8Array",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "over: { readonly revision: string }",
+                  "type": "{ readonly revision: string }",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "OwnFile | Promise<OwnFile>"
+            }
+          ]
         }
       }
     },

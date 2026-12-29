@@ -424,7 +424,7 @@ fn create(temps: &dyn SaveTemps, save: &Save, step: &mut dyn FnMut(Step)) -> Res
 
 /// The new text with the line ends and the byte order mark of the file it replaces, which an editor does not keep. Where
 /// the ends are mixed, each line has the one the text gives it.
-fn as_it_was(is: &FileText, text: &str) -> String {
+pub(crate) fn as_it_was(is: &FileText, text: &str) -> String {
     let text = text.strip_prefix(BOM).unwrap_or(text);
     let text = match is.line_ends {
         LineEnds::Mixed => text.to_string(),

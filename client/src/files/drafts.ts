@@ -4,6 +4,7 @@
 // has left.
 
 import type { LineEnds } from '@agentloft/sdk/protocol.gen.ts'
+import { ownOf } from './names.ts'
 
 export interface Draft {
   project: string
@@ -35,6 +36,20 @@ export interface Drafts {
   follow(project: string, moves: readonly Move[], another: (d: Draft) => boolean): Promise<void>
   /** Gives a claimed draft back, for the next window that opens the file. */
   leave(d: Draft): Promise<void>
+}
+
+/** The drafts, but for the files plugins keep themselves (ADR 0070): what is typed there is in no storage of the browser's,
+ * and the person is told that this window has the only copy. */
+export function exceptOwn(all: Drafts): Drafts {
+  return {
+    ...all,
+    warm: () => all.warm(),
+    put: async (d) => !ownOf(d.path) && all.put(d),
+    remove: async (project, path) => (ownOf(path) ? undefined : all.remove(project, path)),
+    claim: async (f, elsewhere) => (ownOf(f.path) ? null : all.claim(f, elsewhere)),
+    follow: (project, moves, another) => all.follow(project, moves, another),
+    leave: async (d) => (ownOf(d.path) ? undefined : all.leave(d)),
+  }
 }
 
 const NAME = 'agentloft-files'

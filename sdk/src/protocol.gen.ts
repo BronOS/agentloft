@@ -1052,7 +1052,8 @@ export type FileOpener = { "kind": "card" } | { "kind": "plugin", plugin: Plugin
 
 export type FileInfo = { id: FileId, project: ProjectId, 
 /**
- * Relative to the project when the file is in it, else absolute.
+ * Relative to the project when the file is in it, else absolute. One a plugin keeps itself has an address instead
+ * ([`PLUGIN_FILE`]).
  */
 path: string, opener: FileOpener, 
 /**
@@ -2427,7 +2428,11 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "ownFile.stat", "payload": { key: string, } } | { "kind": "ownFile.read", "payload": { key: string, revision: string, at: number, length: number, } } | { "kind": "ownFile.write", "payload": { key: string, revision: string, 
+/**
+ * Base64.
+ */
+bytes: string, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
 
 export type PluginCallData = { 
 /**
@@ -2453,7 +2458,11 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "ownFile.stat", "payload": { key: string, } } | { "kind": "ownFile.read", "payload": { key: string, revision: string, at: number, length: number, } } | { "kind": "ownFile.write", "payload": { key: string, revision: string, 
+/**
+ * Base64.
+ */
+bytes: string, } } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
 
 export type ListSignal = { "snapshot": JsonValue };
 
@@ -2492,6 +2501,34 @@ stderr?: string, code?: number, };
 export type SendTextReply = { text: string, };
 
 export type ItemTextReply = { text: string, };
+
+export type OwnFile = { 
+/**
+ * Its name with its ending, which the person's rules go by.
+ */
+name: string, 
+/**
+ * Where it is, in the plugin's own words, for the person: the record it belongs to.
+ */
+within?: string, 
+/**
+ * In bytes, 16 MiB at most.
+ */
+size: number, 
+/**
+ * Any change to the content changes it.
+ */
+revision: string, 
+/**
+ * The person may change it.
+ */
+write: boolean, };
+
+export type OwnFilePart = { 
+/**
+ * Base64.
+ */
+bytes: string, };
 
 export type OAuthReason = "denied" | "invalidGrant" | "invalidClient" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "noClick" | "elsewhere" | "notAllowed" | "busy" | "notFound";
 
@@ -3480,6 +3517,16 @@ path: string, client: number, };
 
 export type HostFilesShowTypesParams = { client: number, };
 
+export type HostFilesOpenOwnParams = { project?: ProjectId, key: string, client: number, place?: FilePlace, 
+/**
+ * It stays when the next file is looked at.
+ */
+keep?: boolean, };
+
+export type HostFilesSaveOwnParams = { project?: ProjectId, key: string, client: number, };
+
+export type HostFilesOwnChangedParams = { key: string, };
+
 export type HostFilesOpenParams = { 
 /**
  * From 1.
@@ -4011,6 +4058,12 @@ export type Methods = {
   "host.files.open": { params: HostFilesOpenParams; result: Empty };
   /** Ask the person what opens a file, in one window, after a click there. Requires `host.files.open`. */
   "host.files.openWith": { params: HostFilesShowParams; result: Empty };
+  /** Open a file the plugin itself keeps, by the person's rules, in one window: one file for one click there. Requires `plugin.self`. */
+  "host.files.openOwn": { params: HostFilesOpenOwnParams; result: Empty };
+  /** Give the person a copy of a file the plugin itself keeps, as a download, in one window, after a click there. Requires `plugin.self`. */
+  "host.files.saveOwn": { params: HostFilesSaveOwnParams; result: Empty };
+  /** Say that a file the plugin itself keeps has other content now, or is gone: windows that show it read it again. Requires `plugin.self`. */
+  "host.files.ownChanged": { params: HostFilesOwnChangedParams; result: Empty };
   /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. Requires `host.files.open`. */
   "host.files.reveal": { params: HostFilesShowParams; result: Empty };
   /** Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. Requires `host.files.open`. */

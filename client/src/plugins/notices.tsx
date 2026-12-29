@@ -6,6 +6,7 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { plain, why } from '../context.ts'
+import { ownOf } from '../files/names.ts'
 import { REVEAL, reveal as revealFile } from '../files/system.ts'
 import { Icon } from '../ui/kit.tsx'
 import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
@@ -135,13 +136,13 @@ function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode;
   }
   if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile' || act.kind === 'downloadFile') {
     // Where the file already is, a download shows it.
-    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
+    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile && !ownOf(act.path)) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
     return {
       title: `${plugin} wants to ${does === 'download' ? 'give you a download' : does}`,
       text: (
         <>
           {'It asked without a click from you, so agentloft asks first. '}
-          <span className="url">{plain(act.path, 400)}</span>
+          {ownOf(act.path) ? 'The file is one it keeps itself.' : <span className="url">{plain(act.path, 400)}</span>}
         </>
       ),
       yes: act.kind === 'openFile' ? 'Open' : act.kind === 'openFileWith' ? 'Open with…' : does === 'download' ? 'Download' : REVEAL,

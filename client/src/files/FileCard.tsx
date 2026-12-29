@@ -5,7 +5,7 @@ import { Icon, Notice, type NoticeAction } from '../ui/kit.tsx'
 import type { IconName } from '../ui/icons.ts'
 import { toast } from '../ui/toast.tsx'
 import { why } from '../context.ts'
-import { ending, parts, sizeWords } from './names.ts'
+import { ending, ownOf, parts, sizeWords } from './names.ts'
 import { openInSystem, REVEAL, reveal } from './system.ts'
 
 function Plain({ icon, title, foot, children }: { icon: IconName; title: string; foot?: ReactNode; children: ReactNode }): ReactNode {
@@ -26,12 +26,13 @@ const failed = (e: unknown) => toast(why(e), { error: true })
 export function FileCard({ project, path, size, cannot, onDownload }: { project: string; path: string; size: number; cannot: string | null; onDownload?: (() => void) | undefined }): ReactNode {
   const { name } = parts(path)
   const end = ending(name)
+  const own = ownOf(path) !== null
   return (
     <Plain
       icon="file"
       title={name}
       foot={
-        openInSystem && reveal ? (
+        openInSystem && reveal && !own ? (
           <>
             <button type="button" className="al-primary" onClick={() => void openInSystem!(project, path).catch(failed)}>
               Open in its system app
@@ -42,7 +43,7 @@ export function FileCard({ project, path, size, cannot, onDownload }: { project:
           </>
         ) : onDownload ? (
           <button type="button" className="al-primary" onClick={onDownload}>
-            Download
+            {own ? 'Save a copy…' : 'Download'}
           </button>
         ) : null
       }

@@ -222,6 +222,9 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.files.trash` | `files.write` | Move a file or a folder to the Trash, once the person said yes in agentloft's own dialog. |
 | `host.files.open` | `host.files.open` | Open a file by the person's rules, in one window: one file for one click there. |
 | `host.files.openWith` | `host.files.open` | Ask the person what opens a file, in one window, after a click there. |
+| `host.files.openOwn` | `plugin.self` | Open a file the plugin itself keeps, by the person's rules, in one window: one file for one click there. |
+| `host.files.saveOwn` | `plugin.self` | Give the person a copy of a file the plugin itself keeps, as a download, in one window, after a click there. |
+| `host.files.ownChanged` | `plugin.self` | Say that a file the plugin itself keeps has other content now, or is gone: windows that show it read it again. |
 | `host.files.reveal` | `host.files.open` | Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. |
 | `host.files.showTypes` | `host.files.open` | Show Settings › Files in one window, after a click there: what opens which file is the person's to choose. |
 | `host.files.readOutside` | `files.outside` | Read a file outside the plugin's folders, under core's outside-file rule (16 MiB). |

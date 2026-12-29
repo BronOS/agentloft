@@ -17,6 +17,7 @@ use crate::router::ConnectionId;
 
 pub mod download;
 pub mod drops;
+pub mod own;
 pub mod read;
 pub mod replaced;
 pub mod tokens;
@@ -24,6 +25,7 @@ pub mod upload;
 pub mod write;
 mod zip;
 
+use own::{Kept, OwnReading, OwnWriting};
 use read::Reading;
 use tokens::{Held, Tokens};
 use write::Writing;
@@ -40,6 +42,8 @@ pub struct Transfers {
     pub watching: Watching,
     reads: Tokens<Reading>,
     writes: Tokens<Writing>,
+    own_reads: Tokens<OwnReading>,
+    own_writes: Tokens<OwnWriting>,
     pub downloads: download::Downloads,
     pub uploads: upload::Uploads,
     pub drops: drops::Drops,
@@ -64,6 +68,8 @@ impl Transfers {
             watching,
             reads: Tokens::default(),
             writes: Tokens::default(),
+            own_reads: Tokens::at_most(own::READS),
+            own_writes: Tokens::default(),
             downloads: Default::default(),
             uploads,
             drops: Default::default(),
@@ -80,6 +86,30 @@ impl Transfers {
     /// A token for `writing`, for the caller on `connection`.
     pub fn expect(&self, connection: ConnectionId, outbox: &Outbox, writing: Writing) -> Result<String, WireError> {
         self.writes.mint(connection, outbox, writing, Instant::now())
+    }
+
+    /// [`Transfers::offer`], of a file a plugin keeps itself.
+    pub fn offer_own(&self, at: ConnectionId, outbox: &Outbox, file: &FileInfo, of: Kept) -> Result<String, WireError> {
+        self.own_reads.mint(at, outbox, OwnReading { file: file.clone(), of }, Instant::now())
+    }
+
+    pub fn expect_own(&self, at: ConnectionId, outbox: &Outbox, writing: OwnWriting) -> Result<String, WireError> {
+        self.own_writes.mint(at, outbox, writing, Instant::now())
+    }
+
+    pub fn take_own(&self, token: &str, place: Place) -> Option<Kept> {
+        let held = self.own_reads.take(token, place, Instant::now())?;
+        self.shows(&held.outbox, &held.of.file).then_some(held.of.of)
+    }
+
+    pub fn take_own_write(&self, token: &str, place: Place) -> Option<Held<OwnWriting>> {
+        let held = self.own_writes.take(token, place, Instant::now())?;
+        self.shows(&held.outbox, &held.of.file).then_some(held)
+    }
+
+    /// Whether the pane still shows the file, for one who may use it.
+    pub fn shows(&self, outbox: &Outbox, file: &FileInfo) -> bool {
+        self.stands(outbox, file.id, file.generation, &file.path)
     }
 
     /// A save's number, unlike any other since the daemon started.
@@ -138,6 +168,8 @@ impl Transfers {
     pub fn disconnected(&self, connection: ConnectionId) {
         self.reads.forget(connection);
         self.writes.forget(connection);
+        self.own_reads.forget(connection);
+        self.own_writes.forget(connection);
         self.downloads.disconnected(connection);
         self.uploads.disconnected(connection);
     }

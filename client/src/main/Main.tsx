@@ -13,7 +13,7 @@ import { focusRoom } from '../rooms/RoomPane.tsx'
 import { held } from '../files/held.ts'
 import { loadOwners } from '../files/FilePane.tsx'
 import { focusFile, typesIn } from '../files/keys.ts'
-import { fileName } from '../files/names.ts'
+import { fileName, ownOf } from '../files/names.ts'
 import { cameSince, drawnIn, markable, newsOf, nextNews, NO_NEWS, opensOf, type News } from '../files/news.ts'
 import { focusWebPage, PageHostsContext, PageLayer, windowPages } from '../browser/PageHost.tsx'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -36,7 +36,7 @@ import { createActions, filesClosing, openOwn, projectWindow, type ActionDeps, t
 import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
-import { download, reveal as revealFile } from '../files/system.ts'
+import { download, reveal as revealFile, saveCopy } from '../files/system.ts'
 import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
@@ -624,6 +624,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       const { project: at, path } = fx
       if (fx.kind === 'openFileWith') return askDialog({ kind: 'openWith', file: { project: at, path } })
       if (fx.kind === 'revealFile') return revealFile?.(at, path)
+      if (fx.kind === 'downloadFile' && ownOf(path)) return saveCopy(session, at, path, pressed)
       if (fx.kind === 'downloadFile') return (revealFile?.(at, path) ?? download?.(session, at, path, pressed))
       const { line, place, keep } = fx
       await pluginWin.current.actions.openFile({ project: at, path, keep, by, ...(line === undefined ? {} : { line }), ...(place === undefined ? {} : { place }) })
