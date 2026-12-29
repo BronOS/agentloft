@@ -96,6 +96,8 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     });
     r.add::<PluginPanelOpen>(|s, _, p| {
         let placement = s.plugins.views.panel(&p.plugin, &p.project, &p.view).map_err(HandlerError)?;
+        // Its backend may have opened it as an overlay, which can lie under another; anywhere else this does nothing.
+        let _ = s.plugins.views.raise(placement);
         Ok(PluginPanelOpenResult { placement })
     });
     let l = links.clone();

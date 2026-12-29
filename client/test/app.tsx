@@ -55,6 +55,7 @@ export function renderInApp(
     client = c === 'new' ? stub() : null
     for (const l of listeners) l(client)
   }
+  const watching = new Set<() => void>()
   const session = {
     role: opts.guest ? 'guest' : 'owner',
     get client() {
@@ -73,7 +74,13 @@ export function renderInApp(
       listeners.add(l)
       return () => void listeners.delete(l)
     },
-    subscribe: () => () => {},
+    subscribe: (l: () => void) => {
+      watching.add(l)
+      return () => void watching.delete(l)
+    },
+    get view() {
+      return view
+    },
     getView: () => {
       if (opts.files?.some((f, i) => f !== seen?.[i])) view = viewOf((seen = opts.files.slice()))
       return view
@@ -92,5 +99,10 @@ export function renderInApp(
   )
   /** A new model, as an event would bring it. */
   const update = (f: (m: Model) => Model) => act(() => setModel(f(model)))
-  return { ...r, calls, model, session, setClient, update, emit }
+  /** The session's own model after one event, which hears of it before anything is drawn. */
+  const change = (m: Model) => {
+    view = { ...view, model: m }
+    for (const l of watching) l()
+  }
+  return { ...r, calls, model, session, setClient, update, change, emit }
 }

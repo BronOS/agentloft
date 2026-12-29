@@ -100,10 +100,15 @@ const seen = () => (dialog().hasAttribute('open') ? `${dialog().getAttribute('ar
 
 /** The daemon's order of the two views, changed. */
 let order: (...ids: number[]) => Promise<void>
+/** Several orders one after the other, which the window draws once, as the last. */
+let orders: (...all: number[][]) => Promise<void>
+
+let draws: (l: Layout) => void
 
 function Window() {
   const [layout, setLayout] = useState(over(7, 8))
   useEffect(() => {
+    draws = setLayout
     order = async (...ids) => act(async () => setLayout(over(...ids)))
   }, [])
   return (
@@ -114,12 +119,20 @@ function Window() {
 }
 
 const draw = async () => {
-  renderInApp(
+  const { model, change } = renderInApp(
     <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
       <Window />
     </HereContext.Provider>,
     { views: [pad, { ...pad, placement: 8, title: 'Pad 8' }] },
   )
+  orders = async (...all) =>
+    act(async () => {
+      for (const ids of all) {
+        const layout = over(...ids)
+        change({ ...model, layouts: { p1: { rev: 1, layout } } })
+        draws(layout)
+      }
+    })
   await act(async () => {})
   expect(seen()).toBe('hidden')
 }
@@ -147,6 +160,20 @@ describe('a view that is under another overlay, for the person’s click', () =>
     expect(seen()).toBe('ovl--8-t without the keys')
     await order(8, 7)
     expect(seen()).toBe('ovl--7-t without the keys')
+  })
+
+  it('so it is where another one went over it before the window drew it', async () => {
+    await draw()
+    await act(async () => showView(7, true))
+    await orders([8, 7], [7, 8])
+    expect(seen(), 'the other one is on top').toBe('hidden')
+    await orders([8, 7])
+    expect(seen(), 'raised later by itself').toBe('hidden')
+    // The next click waits for a raise of its own, not for the one before it.
+    await orders([7, 8])
+    await act(async () => showView(7, true))
+    await orders([8, 7])
+    expect(seen()).toBe('ovl--7-t')
   })
 
   it('without a click nothing is waited for', async () => {

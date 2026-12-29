@@ -6,6 +6,7 @@
 //! - a gesture in that connection within 2 s makes it act at once (`click`); without one the client shows a
 //!   one-click notice instead, so a plugin never acts in a person's browser on its own. A gesture whose act the plugin
 //!   handed on to another (ADR 0063) counts no more;
+//! - one act brings one view of the plugin's to the front at once: another one asks first, however soon ([`Click::shows`]);
 //! - a file opened or shown takes the [`Click`] of the very act the call answers, and uses it up: one file for one click.
 //!   Without one it counts as a link does, and the notice asks. Finder and the file manager are only in the desktop
 //!   app's windows on this computer;
@@ -51,14 +52,14 @@ pub struct Limiter {
 
 struct Gesture {
     at: Time,
-    /// The act it is of, where that is known.
-    act: Option<Arc<Click>>,
+    /// The act it is of; one of its own where that is not known.
+    act: Arc<Click>,
 }
 
 impl Gesture {
     /// At most [`GESTURE_MS`] old, and not handed on to another plugin.
     fn is_good(&self, now: Time) -> bool {
-        (0..=GESTURE_MS).contains(&(now.0 - self.at.0)) && !self.act.as_ref().is_some_and(|act| act.is_handed_on())
+        (0..=GESTURE_MS).contains(&(now.0 - self.at.0)) && !self.act.is_handed_on()
     }
 }
 
@@ -186,8 +187,9 @@ impl Limiter {
         }
         let now = self.clock.now();
         let key = (connection, by.clone());
-        // The act that this is the first link of.
+        // The act that this is the first link of, and the one that this is the first view for.
         let mut link: Option<Arc<Click>> = None;
+        let mut view: Option<Arc<Click>> = None;
         let unlink = |link: &Option<Arc<Click>>| link.iter().for_each(|act| act.opened_no_link());
         let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
@@ -200,10 +202,15 @@ impl Limiter {
                 (Act::Own(act), Some(what)) => act.take(now, what),
                 (Act::None, Some(_)) => false,
                 (_, None) => match inner.gestures.get(&key) {
-                    Some(g) if g.is_good(now) => match (&effect, &g.act) {
-                        (Effect::Open { .. }, Some(act)) => {
-                            let first = act.opens_a_link();
-                            link = (first == Some(true)).then(|| act.clone());
+                    Some(g) if g.is_good(now) => match &effect {
+                        Effect::Open { .. } => {
+                            let first = g.act.opens_a_link();
+                            link = (first == Some(true)).then(|| g.act.clone());
+                            first.is_some()
+                        }
+                        Effect::Reveal { target: RevealTarget::Placement(id) } => {
+                            let first = g.act.shows(*id);
+                            view = (first == Some(true)).then(|| g.act.clone());
                             first.is_some()
                         }
                         _ => true,
@@ -249,6 +256,9 @@ impl Limiter {
             act.give_back();
         }
         unlink(&link);
+        if let Some(act) = view {
+            act.showed_none();
+        }
         let why = if here {
             "only the desktop app on this computer can show it"
         } else {
@@ -307,7 +317,8 @@ impl Effects for Limiter {
         let now = self.clock.now();
         let mut inner = self.inner.lock().expect("effects lock");
         inner.gestures.retain(|_, g| now.0 - g.at.0 <= GESTURE_MS);
-        inner.gestures.insert((connection, plugin.clone()), Gesture { at: now, act: act.cloned() });
+        let act = act.cloned().unwrap_or_else(|| Arc::new(Click::new(now)));
+        inner.gestures.insert((connection, plugin.clone()), Gesture { at: now, act });
     }
 }
 

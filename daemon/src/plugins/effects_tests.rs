@@ -198,6 +198,33 @@ fn clipboard_text_is_at_most_a_mebibyte() {
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("tooBig")));
 }
 
+/// One click is good for one thing: it brings one view to the front, however often that one is asked for, and the next one
+/// asks. The next press is another click, also where the window counts it as the same act.
+#[test]
+fn one_click_brings_one_view_to_the_front() {
+    let w = world();
+    let show = |n: u32| {
+        let target = RevealTarget::Placement(PlacementId(n));
+        w.effects.send(OWNER, Effect::Reveal { target }, &a()).unwrap()
+    };
+    for act in [None, Some(Arc::new(Click::new(Time(1_000_000))))] {
+        w.effects.gesture(OWNER, &a(), act.as_ref());
+        assert_eq!([show(7), show(7), show(8), show(7)], [true, true, false, true]);
+        assert!(w.effects.send(OWNER, link(1), &a()).unwrap(), "a link goes by itself");
+        if let Some(act) = &act {
+            act.again(Time(1_000_000));
+        }
+        w.effects.gesture(OWNER, &a(), act.as_ref());
+        assert_eq!([show(8), show(7)], [true, false], "another press, for another view");
+    }
+    // One that went to no window brought nothing.
+    let act = Arc::new(Click::new(Time(1_000_000)));
+    w.effects.gesture(GUEST, &a(), Some(&act));
+    let target = RevealTarget::Placement(PlacementId(7));
+    w.effects.send(GUEST, Effect::Reveal { target }, &a()).unwrap_err();
+    assert_eq!(act.shows(PlacementId(8)), Some(true));
+}
+
 /// A click another plugin handed on: one act, at once, of the two it allows, and never a notice in its place.
 #[test]
 fn a_handed_click_does_one_of_two_things_once() {
