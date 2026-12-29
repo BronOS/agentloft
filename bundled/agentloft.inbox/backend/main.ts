@@ -4,13 +4,15 @@
 //
 // The screen (the view `inbox`) asks with `view.request`, and is told with `post`. Nothing of a source reaches a guest.
 //
-//   { do: 'look', q? }                      { count, sources: [Shown] }: the badge's number, and those of what the search finds
+//   { do: 'look', q? }                      { count, known, sources: [Shown] }: the badge's number, and those of what the search finds.
+//                                           `known` is false while it is not known yet who is on: no source is then no news
 //   { do: 'rows', group, source?, q?, after? }  { rows, next? }: a group (`unread`, `snoozed`, `read`) of one source or of all,
 //                                           the newest first, 100 at a time. A row is an item of the contract with its `source`,
 //                                           and with `until` when it is put off (a time, or null for "until something new comes")
 //   { do: 'open', source, id }              null. For the person's click
-//   { do: 'read', source, id, read }        { undo }, at once. When the source refuses, `told` says so later
-//   { do: 'snooze', source, id, rev, until }  { undo }. `until` as in a row; `rev` is of the row that the person saw
+//   { do: 'read', source, id, rev, read }   { undo }, at once. When the source refuses, `told` says so later
+//   { do: 'snooze', source, id, rev, until }  { undo }. `until` as in a row. Here and in `read`, `rev` is of the row that the
+//                                           person saw: with another one by now it is refused, with the reason `changed`
 //   { do: 'undo', undo }                    null. For the last acts, for as long as the backend runs
 //   { do: 'signIn', source }                { started, state }. For the person's click; how it ended comes as `changed`
 //
@@ -27,7 +29,7 @@ import type { Ctx, ErrorCode, From, Json, PluginId, ProjectId, ViewInstance } fr
 import { isId, isObject, isTime, stateFrom } from './items.js'
 import { Latch } from './latch.js'
 import { finds, groupOf, GROUPS, pageOf, wanted } from './search.js'
-import { Sources } from './sources.js'
+import { NEWS, Sources } from './sources.js'
 import { Snoozes } from './state.js'
 
 const VIEW = 'inbox'
@@ -44,6 +46,7 @@ type Method = (args: Json, options?: object) => Promise<Json>
 
 const refusal = (code: ErrorCode, message: string, more?: object) => new AgentloftError(code, message, more)
 const notThere = () => refusal('refused', 'It is no longer in the list.', { reason: 'notFound' })
+const changed = () => refusal('refused', NEWS, { reason: 'changed' })
 const isOwner = (from: From) => from.principal.kind === 'owner' && from.guest === undefined
 
 let stop: (() => Promise<void>) | undefined
@@ -112,6 +115,7 @@ export default definePlugin({
 
     const look = (project: string, q: unknown) => ({
       count: countOf(project),
+      known: sources.knows(project),
       sources: sources.in(project).map((s) => {
         const rows = sorted(s, wanted(q))
         const [unread, snoozed, read] = GROUPS.map((g) => rows.filter((r) => r.group === g).length)
@@ -176,12 +180,14 @@ export default definePlugin({
       }
       if (m.do === 'read' && typeof m.read === 'boolean') {
         if (item.read === null || !source.about.can.includes('setRead')) throw refusal('refused', `${source.about.name} has no read marks.`)
-        // Not waited for: the source may take a minute, and the page shows it at once.
+        if (m.rev !== item.rev) throw changed()
+        // Not waited for: the source may take a minute, and the page shows it at once. An undo is of what the person saw: it leaves
+        // an item alone in which something new came.
+        const { rev, read: before } = item
         const mark = async (read: boolean) => {
-          const text = await source.mark(source.item(item.id) ?? item, read)
+          const text = await source.mark({ id: item.id, rev }, read)
           if (text) tell({ told: { source: source.plugin, id: item.id, text } })
         }
-        const before = item.read
         void mark(m.read)
         return undoable(() => (void mark(before), Promise.resolve()))
       }
@@ -189,7 +195,7 @@ export default definePlugin({
         const until = m.until === null ? null : Date.parse(m.until as string)
         const ahead = until === null ? 1 : until - Date.now()
         if (ahead <= 0 || ahead > MOST_SNOOZE_MS) throw refusal('badParams', 'That time is over, or too far away.')
-        if (m.rev !== item.rev) throw refusal('refused', 'Something new came in it.', { reason: 'changed' })
+        if (m.rev !== item.rev) throw changed()
         const kept = async <T>(what: Promise<T>) => {
           try {
             return await what

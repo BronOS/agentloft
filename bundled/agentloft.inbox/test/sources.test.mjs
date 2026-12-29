@@ -223,7 +223,7 @@ test('a mark that is refused, or fails, is put back with words of our own or the
   }
 })
 
-test('two marks in a row: the last one stands, and goes back to what the first one made', async (t) => {
+test('two marks in a row: the last one goes when the first is over, and refused it leaves what the first one made', async (t) => {
   clock(t)
   const m = new Made('a', [item('x')])
   const w = await world(m)
@@ -232,15 +232,51 @@ test('two marks in a row: the last one stands, and goes back to what the first o
   const answers = [one.promise, two.promise]
   m.setRead = () => answers.shift()
   const first = source.mark(source.item('x'), true)
-  const second = source.mark(source.item('x'), false)
-  assert.equal(source.item('x').read, false)
+  assert.equal(await source.mark(source.item('x'), false), null)
+  assert.deepEqual([source.item('x').read, answers.length], [false, 1])
   one.resolve({ done: ['x'], refused: [] })
-  assert.deepEqual([await first, source.item('x').read], [null, false])
+  await settle()
+  assert.deepEqual([source.item('x').read, answers.length], [false, 0])
   two.resolve({ done: [], refused: [{ id: 'x', text: 'No.' }] })
-  assert.deepEqual([await second, source.item('x').read], ['No.', true])
+  assert.deepEqual([await first, source.item('x').read], ['No.', true])
 })
 
-test('a mark waits as long as the source asks, and something new in the item is not hidden by it', async (t) => {
+test('a mark that was told to wait is not sent after the one that took it back', async (t) => {
+  clock(t)
+  const m = new Made('a', [item('x')])
+  const w = await world(m)
+  const source = w.sources.get('a')
+  const [take, sent] = [m.setRead, []]
+  let full = true
+  m.setRead = function (args) {
+    if (full) throw fail('limited', { retryMs: 10_000 })
+    sent.push(args.read)
+    return take.call(this, args)
+  }
+  const first = source.mark(source.item('x'), true)
+  await pass(1_000)
+  full = false
+  await source.mark(source.item('x'), false)
+  await pass(12_000)
+  assert.deepEqual([await first, sent, m.items[0].read, source.item('x').read], [null, [false], false, false])
+})
+
+test('an answer that is older than the news about the item changes nothing', async (t) => {
+  clock(t)
+  const m = new Made('a', [item('x')])
+  const w = await world(m)
+  const source = w.sources.get('a')
+  const { promise, resolve } = gate()
+  m.setRead = () => promise
+  const done = source.mark(source.item('x'), true)
+  // Marked there, and unread again at the source itself, before the answer is here.
+  m.put([item('x', { read: true })])
+  m.put([item('x', { read: false })])
+  resolve({ done: ['x'], refused: [] })
+  assert.deepEqual([await done, source.item('x').read], [null, false])
+})
+
+test('a mark that waits is not sent once something new came in the item', async (t) => {
   clock(t)
   const m = new Made('a', [item('x')])
   const w = await world(m)
@@ -250,11 +286,15 @@ test('a mark waits as long as the source asks, and something new in the item is 
     if (asked++ === 0) throw fail('limited', { retryMs: 5_000 })
     return { done: ['x'], refused: [] }
   }
-  const done = source.mark(source.item('x'), true)
+  let done = source.mark(source.item('x'), true)
+  await pass(6_000)
+  assert.deepEqual([await done, asked, source.item('x').read], [null, 2, true])
+  asked = 0
+  done = source.mark(source.item('x'), false)
   m.put([item('x', { rev: 'x.2' })])
   assert.equal(source.item('x').read, false)
   await pass(6_000)
-  assert.deepEqual([await done, asked, source.item('x').read], [null, 2, false])
+  assert.deepEqual([await done, asked, source.item('x').read], ['Something new came in it.', 1, false])
 })
 
 test('random changes, losses and restarts: in the end the list is the source’s', async (t) => {

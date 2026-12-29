@@ -31,6 +31,7 @@ const MOST_CALLS = 4 * PAGES
 const MOST_HELD = 20
 /** How often is looked who is on: nothing says so when a source goes. */
 const LOOK_MS = 15_000
+export const NEWS = 'Something new came in it.'
 
 const isNumber = (v) => Number.isSafeInteger(v)
 const newestFirst = (a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : a.id < b.id ? -1 : 1)
@@ -55,7 +56,7 @@ class Source {
   #retryMs = 0
   /** Events that came while the list is read: [name, data]. */
   #held = null
-  /** The person's marks on their way, by id: { rev, read, before }. */
+  /** The person's last word on an item that is still on its way, by id: { rev, read, end }. */
   #marks = new Map()
 
   constructor(plugin, o) {
@@ -198,49 +199,51 @@ class Source {
 
   /**
    * Marks an item at the source, and shows it at once. Answers `null`, or why it was not done, in words for the person: then the
-   * item is as it was before.
+   * item is shown as the source has it.
+   *
+   * An item has one call on its way at most. What the person says meanwhile takes the place of what was said before, and goes when
+   * that call is over: so the last word is the last one at the source too, however long the first was told to wait.
    */
-  async mark(item, read) {
-    const { id, rev } = item
-    const mine = { rev, read, before: this.#marks.get(id)?.before ?? item.read }
-    this.#marks.set(id, mine)
+  async mark({ id, rev }, read) {
+    const running = this.#marks.has(id)
+    this.#marks.set(id, { rev, read, end: Date.now() + MARK_MS })
     this.#o.changed()
-    let why = null
-    try {
-      const said = await this.#patiently('setRead', { ids: [id], read })
-      if (!Array.isArray(said?.done) || !said.done.includes(id)) {
-        const refused = Array.isArray(said?.refused) ? said.refused.find((r) => r?.id === id) : null
-        why = line(refused?.text, 200) || `${this.about.name} did not do it.`
+    if (running) return null
+    let why
+    let word
+    do {
+      word = this.#marks.get(id)
+      const item = this.#items.get(id)
+      if (item && item.rev !== word.rev) why = NEWS
+      else {
+        try {
+          why = await this.#send(id, item, word)
+        } catch (e) {
+          // Nothing was done, and the source says when to come back.
+          if (e?.code === 'limited' && isNumber(e.retryMs) && Date.now() + e.retryMs < word.end) {
+            await new Promise((go) => setTimeout(go, Math.max(e.retryMs, 100)))
+            word = null
+          } else why = this.why(e, 'did not do it.')
+        }
       }
-    } catch (e) {
-      why = this.why(e, 'did not do it.')
-    }
-    const last = this.#marks.get(id)
-    if (last !== mine) {
-      // A later mark stands, and says how it went. This one is what it goes back to.
-      if (last && !why) last.before = read
-      return null
-    }
+    } while (this.#marks.get(id) !== word)
     this.#marks.delete(id)
-    const now = this.#items.get(id)
-    // Its event may still be on the way. With another `rev` something new came, and the source knows best.
-    if (now?.rev === rev) this.#items.set(id, { ...now, read: why ? mine.before : read })
     // Time may have run out for the call and not for the mark.
     if (why) this.#latch.wake()
     this.#o.changed()
     return why
   }
 
-  /** Asks once more when the source says that nothing was done and when to come back, for as long as a mark may take. */
-  async #patiently(method, args) {
-    for (const end = Date.now() + MARK_MS;;) {
-      try {
-        return await this.ask(method, args, { timeoutMs: Math.max(1, end - Date.now()) })
-      } catch (e) {
-        if (e?.code !== 'limited' || !isNumber(e.retryMs) || Date.now() + e.retryMs >= end) throw e
-        await new Promise((go) => setTimeout(go, Math.max(e.retryMs, 100)))
-      }
+  async #send(id, item, { read, end }) {
+    const said = await this.ask('setRead', { ids: [id], read }, { timeoutMs: Math.max(1, end - Date.now()) })
+    if (Array.isArray(said?.done) && said.done.includes(id)) {
+      // Its event may still be on the way. An item that is another object by now was told of since, and that is newer than this
+      // answer.
+      if (item && this.#items.get(id) === item) this.#items.set(id, { ...item, read })
+      return null
     }
+    const refused = Array.isArray(said?.refused) ? said.refused.find((r) => r?.id === id) : null
+    return line(refused?.text, 200) || `${this.about.name} did not do it.`
   }
 
   /** One call, in `project` or in any where the source is on. */
@@ -258,7 +261,7 @@ class Source {
 export class Sources {
   #o
   #latch = new Latch()
-  /** By project: the plugins that give a feed there, as was last said. */
+  /** By project: the plugins that give a feed there, as was last said, or `null` before that. */
   #on = new Map()
   #all = new Map()
   #stopped = false
@@ -277,7 +280,7 @@ export class Sources {
   /** Where Inbox is on. */
   projects(ids) {
     for (const id of this.#on.keys()) if (!ids.includes(id)) this.#on.delete(id)
-    for (const id of ids) if (!this.#on.has(id)) this.#on.set(id, [])
+    for (const id of ids) if (!this.#on.has(id)) this.#on.set(id, null)
     this.look()
   }
 
@@ -288,6 +291,11 @@ export class Sources {
 
   get(plugin) {
     return this.#all.get(plugin)
+  }
+
+  /** Whether it was ever said who is on in a project. */
+  knows(project) {
+    return Boolean(this.#on.get(project))
   }
 
   /** The sources of a project that have items. @returns {Source[]} */
@@ -334,7 +342,7 @@ export class Sources {
 
   #settle() {
     const was = JSON.stringify(this.all().map((s) => [s.plugin, s.projects]))
-    const on = new Set([...this.#on.values()].flat())
+    const on = new Set([...this.#on.values()].flatMap((plugins) => plugins ?? []))
     for (const [plugin, source] of this.#all) {
       if (on.has(plugin)) continue
       source.stop()
@@ -342,7 +350,7 @@ export class Sources {
     }
     for (const plugin of on) {
       const source = this.#all.get(plugin) ?? new Source(plugin, { call: this.#o.call, changed: this.#o.changed, gone: () => this.look() })
-      source.projects = [...this.#on].filter(([, plugins]) => plugins.includes(plugin)).map(([project]) => project)
+      source.projects = [...this.#on].filter(([, plugins]) => plugins?.includes(plugin)).map(([project]) => project)
       if (this.#all.has(plugin)) continue
       this.#all.set(plugin, source)
       void source.run()

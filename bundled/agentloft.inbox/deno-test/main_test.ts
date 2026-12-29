@@ -40,7 +40,7 @@ class Made {
   }
 }
 
-async function started(made: Made[], marks = new Map<string, unknown>()) {
+async function started(made: Made[], marks = new Map<string, unknown>(), collect?: () => Promise<Any[]>) {
   let onPage: Any, onEvent: Any, onSettings: Any, onViews: Any
   const reg = { dispose() {} }
   const posted: Any[] = []
@@ -65,7 +65,7 @@ async function started(made: Made[], marks = new Map<string, unknown>()) {
       watch: (_: string, h: Any) => ((onViews = h), h([]), Promise.resolve(reg)),
     },
     services: {
-      collect: (_: string, { project }: Any) => Promise.resolve(made.filter((m) => m.projects.includes(project)).map((m) => ({ plugin: m.plugin, version: '1.0' }))),
+      collect: (_: string, { project }: Any) => collect?.() ?? Promise.resolve(made.filter((m) => m.projects.includes(project)).map((m) => ({ plugin: m.plugin, version: '1.0' }))),
       on: (_: string, h: Any) => ((onEvent = h), reg),
       use: (_: string, { to }: Any) =>
         new Proxy({}, {
@@ -137,7 +137,7 @@ test('Mark read: at the source, shown at once, with Undo; a refusal is told and 
   const p = await started([mail!, chat!])
   await until('the list', () => p.badges.p1 === 3)
   p.show([OWNER, { principal: { kind: 'guest', access: 'read' }, project: 'p1' }])
-  const { undo } = await p.ask({ do: 'read', source: 'a.mail', id: 'm1', read: true })
+  const { undo } = await p.ask({ do: 'read', source: 'a.mail', id: 'm1', rev: 'm1.1', read: true })
   assertEquals(ids(await p.ask({ do: 'rows', group: 'unread', source: 'a.mail' })), ['m2'])
   await until('the badge', () => p.badges.p1 === 2)
   assertEquals(mail!.of('setRead').map((c) => [c.args, c.options.timeoutMs > 59_000]), [[{ ids: ['m1'], read: true }, true]])
@@ -148,12 +148,34 @@ test('Mark read: at the source, shown at once, with Undo; a refusal is told and 
 
   p.posted.length = 0
   mail!.answers.setRead = () => ({ done: [], refused: [{ id: 'm1', reason: 'busy', text: 'Mail asks to wait.' }] })
-  await p.ask({ do: 'read', source: 'a.mail', id: 'm1', read: true })
+  await p.ask({ do: 'read', source: 'a.mail', id: 'm1', rev: 'm1.1', read: true })
   await until('it is told', () => p.posted.some((m) => m.told))
   // Once: to the owner's page and not to the guest's.
   assertEquals(p.posted.filter((m) => m.told), [{ told: { source: 'a.mail', id: 'm1', text: 'Mail asks to wait.' } }])
   assertEquals(ids(await p.ask({ do: 'rows', group: 'unread', source: 'a.mail' })), ['m1', 'm2'])
-  assertEquals((await p.no({ do: 'read', source: 'b.chat', id: 'c2', read: true }))![1], 'Chat has no read marks.')
+  assertEquals((await p.no({ do: 'read', source: 'b.chat', id: 'c2', rev: 'c2.1', read: true }))![1], 'Chat has no read marks.')
+})
+
+test('Undo of “Mark unread”, and a press on an old row, leave an item alone in which something new came', async () => {
+  const [mail, chat] = both()
+  const p = await started([mail!, chat!])
+  await until('the list', () => p.badges.p1 === 3)
+  p.show([OWNER])
+  const { undo } = await p.ask({ do: 'read', source: 'a.mail', id: 'm3', rev: 'm3.1', read: false })
+  await until('it is unread', () => p.badges.p1 === 4)
+  p.emit(mail!, 'items', { was: 1, list: 9, items: [item('m3', { rev: 'm3.2' })] })
+  await p.ask({ do: 'undo', undo })
+  await until('it is told', () => p.posted.some((m) => m.told?.text === 'Something new came in it.'))
+  assertEquals(await p.no({ do: 'read', source: 'a.mail', id: 'm3', rev: 'm3.1', read: true }), ['refused', 'Something new came in it.'])
+  assertEquals([mail!.of('setRead').length, (await p.ask({ do: 'rows', group: 'unread', source: 'a.mail' })).rows.length], [1, 3])
+})
+
+test('that no source is on is not said before it is known', async () => {
+  const answer = Promise.withResolvers<Any[]>()
+  const p = await started([], new Map(), () => answer.promise)
+  assertEquals(await p.ask({ do: 'look' }), { count: 0, known: false, sources: [] })
+  answer.resolve([])
+  await until('it is known', async () => (await p.ask({ do: 'look' })).known)
 })
 
 test('Snooze: away until its time or something new, kept over a restart, with Undo', async () => {
@@ -223,7 +245,7 @@ test('a guest gets nothing, and what makes no sense does nothing', async () => {
   for (const from of [{ principal: { kind: 'guest', access: 'read' }, project: 'p1' }, { ...OWNER, guest: 'read' }, { principal: { kind: 'later' }, project: 'p1' }]) {
     for (const m of asks) assertEquals((await p.no(m, from))![0], 'refused')
   }
-  for (const m of [null, 7, [], {}, { do: 'delete' }, { do: 'delete', source: 'a.mail', id: 'm1' }, { do: 'read', source: 'a.mail', id: 'm1', read: 'yes' }, { do: 'undo', undo: {} }]) {
+  for (const m of [null, 7, [], {}, { do: 'delete' }, { do: 'delete', source: 'a.mail', id: 'm1' }, { do: 'read', source: 'a.mail', id: 'm1', rev: 'm1.1', read: 'yes' }, { do: 'undo', undo: {} }]) {
     assertEquals(['refused', 'badParams'].includes((await p.no(m))![0]), true)
   }
   assertEquals(ids(await p.ask({ do: 'rows', group: 'constructor', source: 'nobody' })), [])
