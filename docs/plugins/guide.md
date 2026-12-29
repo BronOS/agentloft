@@ -227,6 +227,8 @@ for (const { plugin } of await ctx.services.collect('inbox-source')) {
 
 A plugin that is not on there, or does not provide the service, is refused with the reason `noProvider`.
 
+A contract others can follow is `inbox-feed`, how a plugin gives its items to Inbox: [inbox-feed.md](inbox-feed.md).
+
 **A click counts only for the plugin whose page it was made in.** To let the provider act on it, hand it on, from the
 handler that the click reached:
 
