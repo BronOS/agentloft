@@ -13,12 +13,13 @@ panel exists. Only the panels of plugins that are on from the start were placed;
   page, an overlay, a slot or a file view.
 - **Quietly.** As a panel opened with focus `none`: a button on the strip, marked "new" until it is shown. It covers nothing, takes
   no keys, and the backend starts only when the panel is seen.
-- **Only what comes on.** An enable that changes nothing, a start of the daemon, a restart of the plugin and an update place
-  nothing, so a panel that the person closed or moved stays so. A plugin that was on before this version gets nothing placed. Off
+- **Only what comes on, and only where the plugin is on.** The daemon looks at that again as it places a view, so a plugin switched
+  off at the same moment is left with none. An enable that changes nothing, a start of the daemon, a restart of the plugin and an
+  update place nothing, so a panel that the person closed or moved stays so. A plugin that was on before this version gets nothing placed. Off
   closes a plugin's views, so on again places them again.
 - **An update keeps the panels that are there, where they are.** It closed them before, and nothing would bring them back. Their
-  pages load again from the new code, without what the old code said of them (a title, a badge). A panel that the new version adds
-  is in the plugin's page only.
+  pages load again from the new code, without what the old code said of them (a title, a badge). So does a panel that the plugin
+  opened under a key of its own, or none, with its `params`. A panel that the new version adds is in the plugin's page only.
 - **The placement's key is the view's id.** A plugin that opens its panel with that key gets the same panel, whoever is first.
 - **A way back.** The plugin's page in Settings lists its panels, each with Show, which opens it in this project's window
   (`plugin.panel.open`: the capability `plugin.manage`, so only the owner's; refused where the plugin is off).

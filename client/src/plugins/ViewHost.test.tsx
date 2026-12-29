@@ -414,8 +414,8 @@ describe('a page and the window’s connection', () => {
 
   const reader = { id: 'dev.x.review', permissions: [{ key: 'p:terminals.read', tone: 'other', text: [] }] } as unknown as PluginInfo
   /** What the page of a view hears of the tab on show, as the person goes from 1 to 2 and to none. */
-  const toldTabs = async (opts: { view?: Partial<ViewInfo>; plugins: PluginInfo[]; guest?: boolean }) => {
-    const { showTab } = inWindow(both, { views: [view(5, opts.view)], plugins: opts.plugins, guest: opts.guest ?? false, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+  const toldTabs = async (opts: { view?: Partial<ViewInfo>; plugins: PluginInfo[]; guest?: boolean; page?: boolean }) => {
+    const { showTab } = inWindow(both, { views: [view(5, opts.view)], plugins: opts.plugins, guest: opts.guest ?? false, answer: (m) => (m === 'view.attach' ? { ...ATTACH, ...(opts.page === false ? {} : { shownTab: true }) } : {}) })
     await act(async () => {})
     const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
     const got = heard(port)
@@ -437,6 +437,10 @@ describe('a page and the window’s connection', () => {
     expect(await toldTabs({ plugins: [{ ...reader, id: 'dev.x.another' as PluginInfo['id'] }] })).toEqual([])
     cleanup()
     expect(await toldTabs({ plugins: [reader], guest: true })).toEqual([])
+  })
+
+  it('nothing for a page of a version without the right, though the window still lists the one before it', async () => {
+    expect(await toldTabs({ plugins: [reader], page: false })).toEqual([])
   })
 
   it('no terminal of another project, nor of none', async () => {

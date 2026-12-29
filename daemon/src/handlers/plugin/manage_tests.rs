@@ -495,6 +495,8 @@ struct SettingsViews {
     removed: std::sync::Mutex<Vec<(PluginId, Vec<agentloft_protocol::ProjectId>)>>,
     projects_removed: std::sync::Mutex<Vec<agentloft_protocol::ProjectId>>,
     updated: std::sync::Mutex<Vec<PluginId>>,
+    placed: std::sync::Mutex<Vec<agentloft_protocol::ProjectId>>,
+    raised: std::sync::Mutex<Vec<agentloft_protocol::PlacementId>>,
 }
 
 mod views {
@@ -524,6 +526,12 @@ mod views {
         fn updated(&self, p: &PluginId) {
             self.updated.lock().unwrap().push(p.clone());
         }
+        fn place_panels(&self, _: &PluginId, project: &ProjectId) {
+            self.placed.lock().unwrap().push(project.clone());
+        }
+        fn panel(&self, _: &PluginId, _: &ProjectId, _: &str) -> Result<PlacementId, WireError> {
+            Ok(PlacementId(5))
+        }
         fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {
             Views::open(&NotBuilt, by, p)
         }
@@ -531,6 +539,7 @@ mod views {
             Views::close(&NotBuilt, at, how)
         }
         fn raise(&self, at: PlacementId) -> Result<(), WireError> {
+            self.raised.lock().unwrap().push(at);
             Views::raise(&NotBuilt, at)
         }
         fn set(&self, p: HostViewsSetParams) -> Result<(), WireError> {
@@ -754,6 +763,47 @@ async fn a_caller_gone_mid_revoke_still_gets_it_recorded() {
     .await;
     assert!(revoked, "the revocation was recorded");
     assert!(r.hosts.off_held.lock().unwrap().iter().all(|held| *held), "a turn-off was held at every stop");
+}
+
+/// An approval places the panels where it turned the plugin on itself: a project where the person switched it on while the
+/// old version was stopping had its panels then, and they may have closed one since.
+#[tokio::test]
+async fn an_update_places_no_panel_where_the_person_switched_it_on_meanwhile() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&[], false, None, Some(views.clone()));
+    let dir = folder(&manifest("dev.i.race", "1.0.0", json!({})));
+    approve(&r, &link(&r, dir.path()).await.unwrap(), json!({ "enableIn": r.p1.0 })).await.unwrap();
+    assert_eq!(*views.placed.lock().unwrap(), vec![r.p1.clone()]);
+    write(dir.path(), &manifest("dev.i.race", "1.0.1", json!({})));
+    let staged = link(&r, dir.path()).await.unwrap();
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    *r.hosts.stop_gate.lock().unwrap() = Some(gate.clone());
+    let asked = r.hosts.stops.lock().unwrap().len();
+    let meanwhile = async {
+        while r.hosts.stops.lock().unwrap().len() == asked {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        let on = json!({ "plugin": "dev.i.race", "project": r.p2.0, "on": true });
+        r.call(&owner(), "plugin.enable", on).await.unwrap();
+        assert_eq!(*views.placed.lock().unwrap(), vec![r.p1.clone(), r.p2.clone()]);
+        *r.hosts.stop_gate.lock().unwrap() = None;
+        gate.add_permits(100);
+    };
+    let (done, ()) = tokio::join!(approve(&r, &staged, json!({})), meanwhile);
+    let on = done.unwrap()["plugin"]["on"].as_array().unwrap().len();
+    assert_eq!(on, 2, "still on in both");
+    assert_eq!(views.placed.lock().unwrap().len(), 2, "no panel a second time");
+}
+
+/// Show on the plugin's page: the panel may be an overlay by now, under another one, and its window waits for it on top.
+#[tokio::test]
+async fn the_panel_the_owner_asks_for_comes_up() {
+    let views = std::sync::Arc::new(SettingsViews::default());
+    let r = rig_full(&["one"], false, None, Some(views.clone()));
+    let ask = json!({ "plugin": "dev.t.one", "project": r.p1.0, "view": "v" });
+    let got = r.call(&owner(), "plugin.panel.open", ask).await.unwrap();
+    assert_eq!(got["placement"], 5);
+    assert_eq!(*views.raised.lock().unwrap(), vec![agentloft_protocol::PlacementId(5)]);
 }
 
 /// `project.remove` through the router, as the server calls it; it answers once the backends that served it stopped.

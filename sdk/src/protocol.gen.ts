@@ -2662,7 +2662,12 @@ export type ViewAttachResult = { instance: InstanceId, url: string, nonce: strin
 /**
  * The opener's params: an owner's instance only.
  */
-params?: JsonValue, from: From, };
+params?: JsonValue, from: From, 
+/**
+ * The page may know which tab its window shows (ADR 0073): the version it is of has the right `terminals.read`. Never
+ * for a guest's.
+ */
+shownTab?: boolean, };
 
 export type ViewInstanceParams = { placement: PlacementId, instance: InstanceId, };
 

@@ -705,17 +705,22 @@ impl Plugins {
     /// Installs or updates. The caller has checked the approval, the stage, the downgrade and old-data choices; a
     /// revoked commit is refused here too (the index may have been read between stage and approval).
     pub fn install(&self, i: Install) -> Result<PluginRow, WireError> {
-        self.install_judged(i, None)
+        self.install_judged(i, None).map(|(row, _)| row)
     }
 
-    /// [`Self::install`] of a stage: refused when what it judged (`judged`) is no longer so.
-    pub fn install_judged(&self, i: Install, judged: Option<&Judgment>) -> Result<PluginRow, WireError> {
+    /// [`Self::install`] of a stage: refused when what it judged (`judged`) is no longer so. Answers too the projects that
+    /// this install turned the plugin on in: not one where the person switched it on just before.
+    pub fn install_judged(
+        &self,
+        i: Install,
+        judged: Option<&Judgment>,
+    ) -> Result<(PluginRow, Vec<ProjectId>), WireError> {
         let done = self.install_locked(i, judged);
         self.empty_trash();
         done
     }
 
-    fn install_locked(&self, i: Install, judged: Option<&Judgment>) -> Result<PluginRow, WireError> {
+    fn install_locked(&self, i: Install, judged: Option<&Judgment>) -> Result<(PluginRow, Vec<ProjectId>), WireError> {
         let id = i.manifest.id.clone();
         self.not_revoked(&id, &i.source)?;
         let _edit = self.edits.lock().expect("edits");
@@ -757,6 +762,10 @@ impl Plugins {
         {
             return Err(agent_clash(taken));
         }
+        // Revoked, it was on nowhere: its views closed then.
+        let was_on =
+            before.as_ref().filter(|r| !matches!(r.state, RowState::Removed | RowState::Revoked)).map(|r| &r.on);
+        let came_on = on.iter().filter(|p| !was_on.is_some_and(|was| was.contains(*p))).cloned().collect();
         let row = PluginRow {
             id: id.clone(),
             version: i.manifest.version.clone(),
@@ -786,7 +795,7 @@ impl Plugins {
             })?,
         }
         self.drop_stages(&id);
-        Ok(row)
+        Ok((row, came_on))
     }
 
     /// Accepts a linked plugin's waiting manifest (the person approved it).

@@ -539,8 +539,6 @@ async fn approve(
         )));
     }
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
-    // Revoked, it was on nowhere: its views closed then.
-    let was_on = was.as_ref().filter(|r| r.state != RowState::Revoked).map(|r| r.on.clone()).unwrap_or_default();
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
     // Until the new version is recorded, nothing starts the old one again.
@@ -548,7 +546,7 @@ async fn approve(
     if was.is_some() {
         s.plugins.hosts.stop(&staged.plugin.id, None, StopReason::Update).await;
     }
-    let row = match st.approving {
+    let (row, came_on) = match st.approving {
         Approving::Install(mut install) => {
             install.enable_in = p.enable_in.clone();
             install.delete_old_data = p.old_data == Some(OldDataChoice::Delete);
@@ -575,7 +573,8 @@ async fn approve(
                         "the manifest changed since it was staged: stage it again",
                     ));
                 }
-                mm.approve_pending(&plugin, &hash)
+                // It turns the plugin on nowhere.
+                mm.approve_pending(&plugin, &hash).map(|row| (row, Vec::new()))
             })
             .await
             .map_err(HandlerError)?
@@ -588,7 +587,6 @@ async fn approve(
         s.plugins.hosts.stop(&row.id, None, StopReason::Update).await;
         s.plugins.views.updated(&row.id);
     }
-    let came_on: Vec<ProjectId> = row.on.difference(&was_on).cloned().collect();
     place_panels(s, &row.id, &came_on);
     crate::audit::plugin(
         Some(&call.identity),

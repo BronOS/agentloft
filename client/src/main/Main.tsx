@@ -517,12 +517,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const kept = useSyncExternalStore(store?.subscribe ?? never, () => store?.state ?? null)
   const lists = useMemo(() => listsOf(layout, byId), [layout, byId])
   const rev = (projectId && model.layouts[projectId]?.rev) || 0
+  const used = rev > 0 || layout.main.length > 0
   const panels = useMemo(() => (store && kept ? store.at(lists, rev) : NO_PANEL_STATE), [store, kept, lists, rev])
   // Before the effects that show things in the panels, which ask for what this layout holds.
   useLayoutEffect(() => {
     panelStore.current = store
-    store?.settle(lists, rev)
-  }, [store, lists, rev])
+    store?.settle(lists, rev, used)
+  }, [store, lists, rev, used])
   // The window's size, before each drawing: a panel makes room, or has it again, in the same frame (ADR 0054).
   const box = useRef<HTMLDivElement>(null)
   const { on, width, height } = leastOf(useOwn())

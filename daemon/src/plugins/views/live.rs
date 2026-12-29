@@ -682,13 +682,14 @@ impl Live {
         })
     }
 
-    /// Of an updated plugin's placements, its panels that the new manifest still has, and still lets be where they are.
+    /// Of an updated plugin's placements, its panels that the new manifest still has, and still lets be where they are:
+    /// those on a panel, whatever key its backend opened them under, and its one placed panel wherever the person moved it.
     fn panels_that_stay(&self, plugin: &PluginId) -> Vec<PlacementRecord> {
         let Some(record) = self.records.plugin(plugin) else { return Vec::new() };
         let mut placements = self.placements.placements_of(plugin);
         placements.retain(|r| {
             r.kept()
-                && r.key.as_ref() == Some(&r.view)
+                && (self.host_of(r) == Some(ViewHost::Zone) || r.key.as_ref() == Some(&r.view))
                 && r.project.as_ref().is_some_and(|p| record.on.contains(p))
                 && panels(&record.manifest)
                     .any(|d| d.id == r.view && self.host_of(r).is_some_and(|at| d.hosts.contains(&at)))
@@ -1131,7 +1132,9 @@ impl Views for Live {
             format!("/v/{ticket}/{}@{}/{}#al={nonce}.{theme}.{scheme}", r.plugin.0, record.manifest.version, decl.page);
         let params = if who.guest { None } else { r.params.clone() };
         self.connect(&host_key(&record, r.project.as_ref()), instance);
-        Ok(ViewAttachResult { instance, url, nonce, params, from: who.from })
+        // Of the very version whose page this is, as its address: the windows hear of an update's rights a moment later.
+        let shown_tab = !who.guest && record.rights.protocol.contains(&ProtocolRight::TerminalsRead);
+        Ok(ViewAttachResult { instance, url, nonce, params, from: who.from, shown_tab })
     }
 
     fn detach(&self, connection: ConnectionId, placement: PlacementId, instance: InstanceId) -> Result<(), WireError> {

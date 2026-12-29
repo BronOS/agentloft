@@ -19,6 +19,8 @@ export interface Attached {
   nonce: string
   from: unknown
   params?: unknown
+  /** The daemon says that this very page may know which tab the window shows (ADR 0073). */
+  shownTab?: boolean
   /** The page's message for its backend, with the client's own gesture reading; `req`: the page waits for the answer,
    * which comes back as a `msg` with `re`. */
   /** `req` for a request, `post` for a post that wants its done; neither for one that does not. `act`: the person's act it
@@ -479,7 +481,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
   }, [ready, down])
 
-  const { shownTab } = p
+  // Both the page's own right and what its plugin has by now: around an update they may be of two versions.
+  const shownTab = attached?.shownTab ? p.shownTab : undefined
   useEffect(() => {
     if (ready && shownTab !== undefined) channel.current?.send({ t: 'shownTab', terminal: shownTab })
   }, [ready, shownTab])

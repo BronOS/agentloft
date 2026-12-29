@@ -14,8 +14,9 @@ tab is on show is each window's own, and the daemon does not know it: two window
 - **One rule for the room and for pages** (`ClientView.shownTab`): of the terminals that the selected tab draws, the one the person
   chose last, also while they are in a panel, an overlay or a pane with no terminal. A terminal in a panel or an overlay is
   not a tab, so it is never the answer.
-- **Only with the right `terminals.read`**, as the daemon lists what was approved (`PluginInfo.permissions`). What the page says of
-  itself counts for nothing. Without the right the window says nothing at all.
+- **Only with the right `terminals.read`**, of the very version whose page it is: the daemon says it with the page's address
+  (`view.attach`). While the plugin's list of rights (`PluginInfo.permissions`) says otherwise, as it may for a moment around an
+  update, the page hears nothing. What the page says of itself counts for nothing. Without the right the window says nothing at all.
 - **Only of the page's own project.** Anything else is `null`, and so it is in the settings, where no tab is on show.
 - **Never in a guest's window.**
 - **The right's words say it**: "See your terminals' names and which one is in front, and bring one to the front". An approval is

@@ -90,6 +90,11 @@ describe('a window’s panels at its start', () => {
     fresh.settle(lists({}), 0)
     fresh.settle(lists({ left: ['v1'] }), 1)
     expect([shows(fresh, 'left'), [...fresh.state.news]]).toEqual([['v1'], []])
+    // Rev 0 as well right after the daemon's start, in a project with tabs: that one was in use.
+    const used = memory()
+    createPanelStore({ project: 'p1', focused: null, store: used }).settle(lists({}), 0, true)
+    const later = started({ right: ['v3'] }, used)
+    expect([shows(later, 'right'), [...later.state.news]]).toEqual([[], ['v3']])
   })
 
   it('a terminal or a page that came meanwhile shows, and so does what is asked for', () => {

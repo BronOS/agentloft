@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::{
     CallPayload, ErrorCode, FromPrincipal, HandleOutcome, HostViewsOpenParams, LayoutRefusal, PlacementId, PluginId,
-    PluginScope, ProjectId, SubId, ViewDirtyParams, ViewHost,
+    PluginScope, ProjectId, ProtocolRight, SubId, ViewDirtyParams, ViewHost,
 };
 
 use super::Live;
@@ -342,6 +342,40 @@ fn an_update_closes_all_of_a_plugins_placements() {
             "{sub:?}"
         );
     }
+}
+
+/// A panel on its strip stays, whatever key the backend opened it under, with what it was opened with. Of a view that is
+/// elsewhere, only the plugin's one placed panel does: the rest were the old code's.
+#[test]
+fn an_update_keeps_the_panels_whatever_their_key() {
+    let w = world();
+    let at = |host, by: Option<&str>| w.views.open(&key(), open(&w, host, by)).unwrap().placement;
+    let stay = [at(ViewHost::Zone, None), at(ViewHost::Zone, Some("other")), at(ViewHost::Tab, Some("v"))];
+    for (host, key) in [(ViewHost::Tab, None), (ViewHost::Tab, Some("x")), (ViewHost::Overlay, Some("y"))] {
+        at(host, key);
+    }
+    w.views.updated(&a());
+    let left = w.d.placements_of(&a());
+    assert_eq!(left.iter().map(|r| r.id).collect::<BTreeSet<_>>(), BTreeSet::from(stay));
+    assert!(left.iter().all(|r| r.params.is_some()));
+}
+
+/// The page hears which tab the window shows by the right of the version it is of, as the daemon has it when it gives out
+/// the page's address (ADR 0073).
+#[tokio::test]
+async fn an_attach_says_whether_its_page_may_know_the_shown_tab() {
+    let w = world();
+    let id = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let told = |guest| w.views.attach(attacher(1 + u32::from(guest), guest), id).unwrap().shown_tab;
+    assert!(!told(false), "without the right");
+    let rights = |protocol: &[ProtocolRight]| crate::access::Rights {
+        protocol: protocol.iter().copied().collect(),
+        ..Default::default()
+    };
+    record_with(&w.d, &[&w.p], rights(&[ProtocolRight::TerminalsRead]));
+    assert!(told(false) && !told(true), "the owner's page, never a guest's");
+    record_with(&w.d, &[&w.p], rights(&[ProtocolRight::AgentsSend]));
+    assert!(!told(false), "a version that let it go");
 }
 
 /// A side has no cap: a plugin's panel goes last on a crowded strip, and once. One that cannot be placed fails nothing.

@@ -59,8 +59,9 @@ export interface PanelStore {
   readonly state: PanelState
   /** The state as this layout has it, for drawing; nothing is kept. `rev`: the layout's. */
   at(lists: Lists, rev: number): PanelState
-  /** The window's layout is this one now. */
-  settle(lists: Lists, rev: number): void
+  /** The window's layout is this one now. `used`: the project has been in use, so a panel that comes from here on is new. The
+   * daemon counts its revs anew at each start: at rev 0 only what the project holds tells it from one just added. */
+  settle(lists: Lists, rev: number, used?: boolean): void
   /** The window has this size now, and the centre keeps this much of it. */
   room(size: Size, least: Least): void
   /** A person's own act: puts a panel in sight or away; without `open`, the other of the two. With no room for it, it
@@ -243,13 +244,13 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
       return now
     },
     at: (lists, rev) => follow(now, lists, rev),
-    settle(lists, rev) {
+    settle(lists, rev, used = rev > 0) {
       const was = now
       const next = follow(now, lists, rev)
       if (next.sides !== now.sides || next.moves !== now.moves || next.decided !== now.decided) set(next)
       else now = next
       // Nothing in any panel, in a project that has been in use: what comes from here on is new.
-      if (!now.decided && known === null && rev > 0) {
+      if (!now.decided && known === null && used) {
         known = new Set()
         savePanels(o.project, { known: [] }, storage)
       }

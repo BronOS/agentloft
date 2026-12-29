@@ -84,6 +84,7 @@ fn a_key_opens_once() {
     assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![first, other, unkeyed, again]);
     // The same key in another project is another placement.
     let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab"]);
     assert!(matches!(d.open_placement(new(&q, Some("k"), Spot::Tab)).unwrap(), Opened::New(id) if id != first));
 }
 
@@ -274,6 +275,25 @@ fn a_view_opens_only_in_a_live_project_and_a_listed_host() {
     assert!(d.placements_of(&PluginId("a".into())).is_empty(), "a refusal writes nothing");
     let gone = ProjectId("p_gone".into());
     assert!(matches!(d.open_placement(new(&gone, None, Spot::Tab)), Err(LayoutError::Domain(DomainError::NotFound))));
+}
+
+/// Whoever asked looked at the plugin a moment ago: it may be off in the project by now, and its views there closed.
+#[test]
+fn no_view_opens_where_its_plugin_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab"]);
+    let first = opened(d.open_placement(new(&p, Some("k"), Spot::Tab)));
+    install(&d, &[&q], &["tab"]);
+    let refused =
+        |key| matches!(d.open_placement(new(&p, key, Spot::Tab)), Err(LayoutError::Refused(LayoutRefusal::Gone)));
+    assert!(refused(None) && refused(Some("k")), "nor is the one still there, which is about to close");
+    assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![first], "a refusal changes nothing");
+    opened(d.open_placement(new(&q, None, Spot::Tab)));
+    d.remove_plugin(&PluginId("a".into()));
+    assert!(matches!(d.open_placement(new(&q, None, Spot::Tab)), Err(LayoutError::Refused(LayoutRefusal::Gone))));
 }
 
 /// qa (goal 13): a view split beside a terminal, then moved back to the tab row, is a tab again.

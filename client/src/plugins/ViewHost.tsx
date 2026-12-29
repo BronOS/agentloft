@@ -328,6 +328,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       nonce: a.nonce,
       from: a.from,
       ...(a.params === undefined ? {} : { params: a.params }),
+      ...(a.shownTab ? { shownTab: true } : {}),
       post: (data, gesture, id, act) => {
         const req = id && 'req' in id ? id.req : undefined
         const sent = session.call('view.post', { ...at, data: data as never, gesture, ...(act === undefined ? {} : { act }), ...(req === undefined ? {} : { req }) })

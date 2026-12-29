@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use agentloft_protocol::{Layout, OverlayData, PlacementId, PluginId, ProjectId, SendTo, ViewHost};
+use agentloft_protocol::{Layout, LayoutRefusal, OverlayData, PlacementId, PluginId, ProjectId, SendTo, ViewHost};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
@@ -218,6 +218,11 @@ impl Placements for SqlDomains {
         let (id, after) = {
             let m = self.read();
             m.project(&project).ok_or(DomainError::NotFound)?;
+            // Here, where a plugin switched off meanwhile is known: its record says so before its views close, and they
+            // close under the same mutex.
+            if !m.plugins.get(&plugin).is_some_and(|r| r.on.contains(&project)) {
+                return Err(LayoutError::Refused(LayoutRefusal::Gone));
+            }
             if let Some(k) = &key {
                 let same = |r: &&PlacementRecord| {
                     r.project.as_ref() == Some(&project)
