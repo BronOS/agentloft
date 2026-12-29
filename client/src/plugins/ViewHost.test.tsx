@@ -12,7 +12,7 @@ import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, toldTab, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
@@ -58,8 +58,17 @@ const LAYOUT: Layout = {
 /** The daemon's answer to an attach, as it always gives one: a test that does not answer it itself gets this. */
 const ATTACHED = { instance: 1, url: '/v/tk0/dev.x.review@1.0.0/views/review/index.html', nonce: 'n0', from: { kind: 'person' } }
 
-function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; live?: boolean; answer?: (m: string, p: unknown) => unknown }) {
+function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; plugins?: PluginInfo[]; guest?: boolean; live?: boolean; answer?: (m: string, p: unknown) => unknown }) {
   const closed: number[] = []
+  let shownTab: number | null = 1
+  const heardOf = new Set<() => void>()
+  /** The window shows another terminal's tab. */
+  const showTab = (t: number | null) =>
+    act(async () => {
+      shownTab = t
+      for (const cb of heardOf) cb()
+      await new Promise((r) => setTimeout(r, 0))
+    })
   const win: Win = {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: LAYOUT,
@@ -69,7 +78,13 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
     rooms: new Map(),
     files: new Map(),
     news: new Set(),
-    view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {} },
+    view: {
+      selected: null, shown: {}, focused: null,
+      get shownTab() {
+        return shownTab
+      },
+      onChange: (cb) => (heardOf.add(cb), () => void heardOf.delete(cb)), show: () => {}, showView: () => {}, showPage: () => {}, showRoom: () => {}, showFile: () => {},
+    },
     guest: opts.guest ?? false,
     panels: NO_PANEL_STATE,
     panelStore: null,
@@ -88,10 +103,11 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; guest?: boolean; liv
       guest: opts.guest ?? false,
       live: opts.live ?? true,
       views: opts.views,
+      ...(opts.plugins ? { plugins: opts.plugins } : {}),
       answer: ((m: string, p: unknown) => opts.answer?.(m, p) ?? (m === 'view.attach' ? ATTACHED : undefined)) as never,
     },
   )
-  return { ...r, closed, hosts }
+  return { ...r, closed, hosts, showTab }
 }
 
 describe('a view in its host', () => {
@@ -394,6 +410,39 @@ describe('a page and the window’s connection', () => {
     expect(asked).toEqual([])
     expect(got.find((x) => x.id === 4)).toMatchObject({ error: { code: 'refused', reason: 'notAllowed' } })
     port.close()
+  })
+
+  const reader = { id: 'dev.x.review', permissions: [{ key: 'p:terminals.read', tone: 'other', text: [] }] } as unknown as PluginInfo
+  /** What the page of a view hears of the tab on show, as the person goes from 1 to 2 and to none. */
+  const toldTabs = async (opts: { view?: Partial<ViewInfo>; plugins: PluginInfo[]; guest?: boolean }) => {
+    const { showTab } = inWindow(both, { views: [view(5, opts.view)], plugins: opts.plugins, guest: opts.guest ?? false, answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    for (const t of [1, 2, 2, null]) await showTab(t)
+    await settle()
+    port.close()
+    expect(got.some((x) => x.t === 'init')).toBe(true)
+    return got.flatMap((x) => (x.t === 'shownTab' ? [x.terminal] : []))
+  }
+
+  it('the page hears which tab this window shows: as it opens, then on every change', async () => {
+    expect(await toldTabs({ plugins: [reader] })).toEqual([1, 2, null])
+  })
+
+  it('nothing at all without the right the daemon says was granted, and nothing in a guest’s window', async () => {
+    const other = { ...reader, permissions: [{ key: 'p:terminals.open', tone: 'run', text: [] }] } as unknown as PluginInfo
+    expect(await toldTabs({ plugins: [other] })).toEqual([])
+    cleanup()
+    expect(await toldTabs({ plugins: [{ ...reader, id: 'dev.x.another' as PluginInfo['id'] }] })).toEqual([])
+    cleanup()
+    expect(await toldTabs({ plugins: [reader], guest: true })).toEqual([])
+  })
+
+  it('no terminal of another project, nor of none', async () => {
+    expect(await toldTabs({ plugins: [reader], view: { project: 'p2' } })).toEqual([null])
+    expect(toldTab(1, { ...view(5), project: undefined } as unknown as ViewInfo, reader, undefined, false)).toBeNull()
+    expect(toldTab(1, view(5), reader, 'p1', false)).toBe(1)
   })
 
   it('the page gets the terminal font as a family list with fallbacks, even for a guest who has no settings', async () => {

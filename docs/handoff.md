@@ -12,6 +12,11 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
+## For the next release
+
+- The branch `shown-tab`: a room marks the member whose tab the window shows, and a plugin's page may know that tab
+  (`view.onShownTab`, ADR 0073). Oleg looks at the mark before it is merged. Team's dashboard does not use it yet.
+
 ## 0.5.0: what the plugins of Step 4 need
 
 The owner gave his yes to the release on 2026-12-29, before the last tests ended, and before he had tried Inbox.

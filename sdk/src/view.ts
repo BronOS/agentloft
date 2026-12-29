@@ -21,7 +21,10 @@ export interface ClientView {
   readonly shown: Readonly<Record<NodeId, string>>
   /** The terminal chosen: in the selected tab, or in a panel or the stack; null while a plugin view or a page is chosen. */
   readonly focused: number | null
-  /** Called after each change of the three above; answers a function that stops it. */
+  /** The terminal on show: of those the selected tab draws, the one chosen last, also while a panel, the stack or a pane
+   * with no terminal is chosen; null when it draws none. */
+  readonly shownTab: number | null
+  /** Called after each change of the four above; answers a function that stops it. */
   onChange(cb: () => void): () => void
   /** Picks the tab, the group's member and the pane that hold `terminal`; for a panel's or the stack's, the pane. */
   show(terminal: number): void
@@ -133,6 +136,9 @@ export function createView(o: ViewOptions): ClientView {
   let selected: string | null = null
   let focused: number | null = null
   let shown: Record<NodeId, string> = {}
+  let shownTab: number | null = null
+  /** The terminals chosen, the last one first. */
+  let chosen: readonly number[] = []
   const listeners = new Set<() => void>()
 
   const lives = (l: Layout, t: number) => hosts(l).has(t)
@@ -144,6 +150,13 @@ export function createView(o: ViewOptions): ClientView {
     if (t.kind !== 'split' && t.kind !== 'group') return null
     const ks = kids(t)
     return descend(ks.find((c) => keyOf(c) === shown[t.id]) ?? ks[0]!)
+  }
+
+  /** The terminals a tab or member draws: all of a split's, of a group its shown member's. */
+  const drawn = (t: Top | Item): number[] => {
+    if (t.kind === 'pane') return [t.terminal]
+    if (t.kind === 'split') return t.children.flatMap(drawn)
+    return t.kind === 'group' ? drawn(t.members.find((c) => keyOf(c) === shown[t.id]) ?? t.members[0]!) : []
   }
 
   /** Picks the tab, members and pane of `t` in `l`; false when `t` is not in it. */
@@ -164,6 +177,9 @@ export function createView(o: ViewOptions): ClientView {
     const steps = top && focused !== null ? path(top, focused) : null
     if (steps) shown = { ...shown, ...Object.fromEntries(steps) }
     else if (focused === null || topOf(l, focused) || !lives(l, focused)) focused = top ? descend(top) : null
+    chosen = [...(focused === null ? [] : [focused]), ...chosen.filter((t) => t !== focused && lives(l, t))]
+    const all = top ? drawn(top) : []
+    shownTab = chosen.find((t) => all.includes(t)) ?? (top ? descend(top) : null) ?? all[0] ?? null
   }
 
   /** The view after the layout went from `old` to `l`. */
@@ -193,11 +209,12 @@ export function createView(o: ViewOptions): ClientView {
 
   /** Runs `change`, then tells the listeners if anything they see changed. */
   const changing = (change: () => void) => {
-    const was = { selected, focused, shown }
+    const was = { selected, focused, shown, shownTab }
     change()
     const same =
       was.selected === selected &&
       was.focused === focused &&
+      was.shownTab === shownTab &&
       Object.keys(was.shown).length === Object.keys(shown).length &&
       Object.entries(was.shown).every(([k, v]) => shown[k] === v)
     if (same) shown = was.shown
@@ -252,6 +269,9 @@ export function createView(o: ViewOptions): ClientView {
     },
     get focused() {
       return focused
+    },
+    get shownTab() {
+      return shownTab
     },
     onChange(cb) {
       const own = () => cb()

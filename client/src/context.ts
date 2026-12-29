@@ -3,7 +3,7 @@
 
 import type { Layout, LayoutItem, Leaf, PageInfo, RoomInfo, FileInfo, ProjectInfo, TabInfo, TrashAskData, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import type { ClientView } from '@agentloft/sdk/view.ts'
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
 import type { PanelState, PanelStore } from './main/panelStore.ts'
@@ -132,6 +132,15 @@ export function useWin(): Win {
   const win = useContext(WinContext)
   if (!win) throw new Error('useWin outside the main window')
   return win
+}
+
+const never = () => () => {}
+
+/** The terminal whose tab this window shows (`ClientView.shownTab`), for a room's mark and for the pages that may know it;
+ * null when no terminal's is, and outside a project's window (the settings). */
+export function useShownTab(): number | null {
+  const view = useContext(WinContext)?.view
+  return useSyncExternalStore(view?.onChange ?? never, () => view?.shownTab ?? null)
 }
 
 /**

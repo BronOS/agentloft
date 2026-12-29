@@ -4,7 +4,7 @@
 
 import type { AgentStatus, Methods, RoomDoc, RoomInfo, RoomMember, RoomMessage, RoomParty } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useApp, useHere, useWin, why } from '../context.ts'
+import { useApp, useHere, useShownTab, useWin, why } from '../context.ts'
 import { hideOverlays } from '../main/Overlays.tsx'
 import { RoomItems } from '../main/TabMenu.tsx'
 import { tabStatus } from '../main/tabs.ts'
@@ -192,6 +192,7 @@ type Call = (method: 'room.deliver' | 'room.auto' | 'room.remove' | 'room.delete
 function Member({ room, m, call, onRemove }: { room: RoomInfo; m: RoomMember; call: Call; onRemove: () => void }): ReactNode {
   const { tabs, project, layout } = useWin()
   const { pick } = useHere()
+  const shown = useShownTab() === m.terminal
   const tab = tabs.get(m.terminal)
   const st = tab ? tabStatus(tab) : null
   const wait = waitWords(m, room.paused !== undefined, tab?.agent?.status as AgentStatus | undefined)
@@ -207,7 +208,7 @@ function Member({ room, m, call, onRemove }: { room: RoomInfo; m: RoomMember; ca
     <li className="al-row">
       {st ? <Status st={st.st} label={st.label} /> : null}
       {tab?.agent ? <AgentMark glyph={tab.agent.mark} /> : null}
-      <button type="button" className="al-row-main rgo" title="Go to its tab" onClick={goTo}>
+      <button type="button" className="al-row-main rgo" aria-current={shown || undefined} title="Go to its tab" onClick={goTo}>
         <span className="al-row-title">
           {m.name}
           {m.coordinator ? <small>coordinator</small> : null}

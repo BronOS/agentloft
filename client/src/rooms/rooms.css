@@ -11,6 +11,7 @@
 .room .rmembers .al-row { min-height: var(--al-row-h); height: auto; }
 .room .rmembers .al-row-actions { opacity: 1; }
 .room .rmembers .al-row-title small { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); margin-left: 6px; }
+.room .rmembers .rgo[aria-current] small { color: var(--al-fg-muted); }
 .room .rmembers .al-row-meta { white-space: normal; }
 /* The name is a button whose area is the whole row; the row's own buttons stay above it. */
 .room .rmembers .al-row { position: relative; }

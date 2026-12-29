@@ -180,7 +180,8 @@ shell's chrome, such as the top-bar strip), a **tab** (a pane among terminals; s
 pane), a **file** (the body of a file's pane, ADR 0056) or an **overlay** (the stack over the window; a toolbar of
 actions; in a view overlay the page gets Esc first and, unhandled, Esc closes it, while a terminal overlay keeps Esc for
 its program: ADR 0025). A view may also be a page of its plugin's settings. A view knows its host only through a `host`
-field and its size, and can be moved between the hosts its manifest lists without a reload.
+field and its size, and can be moved between the hosts its manifest lists without a reload. Of the rest of its window it may
+know one thing: which terminal's tab is on show, with the right `terminals.read` (ADR 0073).
 
 **Instances:** every client view gets its own instance of a view. The backend sees each connection with
 `from: { principal, client }`; shared state lives in the backend.

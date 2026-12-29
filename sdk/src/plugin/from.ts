@@ -2,11 +2,14 @@
 // change, the plugin API is not, so nothing here is re-exported from the generated protocol types (a check in
 // deno-host proves the two still match).
 
+import type { TerminalId } from './base.ts'
+
+export type { TerminalId }
+
 /** An id is opaque: compare it, store it, pass it back; never parse or build one. */
 export type ProjectId = string & { readonly __brand: 'ProjectId' }
 /** A plugin's id, as its manifest names it (reverse-DNS). */
 export type PluginId = string & { readonly __brand: 'PluginId' }
-export type TerminalId = number & { readonly __brand: 'TerminalId' }
 /** A view's place in a project: a tab, a zone, a slot, an overlay or the settings page. */
 export type PlacementId = number & { readonly __brand: 'PlacementId' }
 /** A room's id, never reused. */

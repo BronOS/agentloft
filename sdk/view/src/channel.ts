@@ -5,7 +5,7 @@
 
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import type { From } from '../../src/plugin.gen.ts'
-import type { BlobRef, Json, ViewHost } from '../../src/plugin/base.ts'
+import type { BlobRef, Json, TerminalId, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
 import { fileSide, type FileOut } from './file.ts'
@@ -225,6 +225,9 @@ export function createView(env: Env): View {
   const reconnects = new Listeners<[]>()
   const keyHandlers = new Listeners<[Chord, KeyboardEvent]>()
   const escapes = new Listeners<[]>()
+  /** The tab the window shows, once it said so: it never does to a page that may not know. */
+  let shownTab: TerminalId | null | undefined
+  const shownTabs = new Listeners<[TerminalId | null]>()
   let targets: DropTarget[] = []
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
@@ -339,6 +342,13 @@ export function createView(env: Env): View {
       }
       case 'esc': {
         send({ t: 'esc', handled: escape() })
+        return
+      }
+      case 'shownTab': {
+        const terminal = m['terminal']
+        if ((terminal !== null && typeof terminal !== 'number') || terminal === shownTab) return
+        shownTab = terminal as TerminalId | null
+        shownTabs.emit(shownTab)
         return
       }
       case 'file': {
@@ -653,6 +663,11 @@ export function createView(env: Env): View {
     onReconnect: (h) => reconnects.add(h),
     setDirty(dirty) {
       void out({ t: 'dirty', dirty: dirty === true }, 0).catch(() => {})
+    },
+    onShownTab(handler) {
+      const r = shownTabs.add(handler)
+      if (shownTab !== undefined) handler(shownTab)
+      return r
     },
     onKey: (h) => keyHandlers.add(h),
     onEscape: (h) => escapes.add(h),

@@ -337,6 +337,15 @@ const state = await view.request({ q: 'state' })
 - **Keys**: the page gets the keys it declared in the manifest (`onKey`); the app's own shortcuts are forwarded to the
   window, so they work with focus in the frame. **Escape** goes to the page first: return `true` from `onEscape` when
   the page used it (closed its own popup), else the window closes the overlay.
+- **The tab on show**: `view.onShownTab((terminal) => …)` tells which terminal's tab this window shows, for a mark in a list
+  of agents: once with the current one, then on every change. The number is the terminal's id, as `ctx.terminals` and
+  `ctx.agents` have it; `null` means that no terminal of your view's project is on show. Side by side in a split it is the
+  one the person chose last, also while they are in a panel or in your page. A terminal in a panel or an overlay is never
+  it. It is about this window alone: another one may show another tab. Your manifest needs the right `terminals.read`.
+  Without it, in a guest's window and in a window older than this, the handler is never called: draw no mark until it is.
+  An older agentloft has no such method, so ask first: `if (typeof view.onShownTab === 'function')`. For the look a room's
+  members have, link `al.css` and put `aria-current="true"` on the `.al-row`, or on the button in it that is the
+  `.al-row-main`.
 - **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. Copy only
   through `view.copy`: `document.execCommand('copy')` in a page is not supported and may be blocked later. A link in a
   nested frame opens the same way if that document loads `/sdk/1/frame-links.js`: only the page's own frames, and

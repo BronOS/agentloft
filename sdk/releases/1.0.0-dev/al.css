@@ -374,6 +374,25 @@
   .al-row[aria-current='page'] {
     background: var(--al-accent-soft);
   }
+  /* The one of the list that is on show elsewhere in the window: a line at its start, as on a panel's strip, and its name
+   * in bold, never the colour alone. */
+  .al-row:is([aria-current='true'], :has(> .al-row-main[aria-current='true'])) {
+    position: relative;
+    background: var(--al-accent-soft);
+  }
+  .al-row:is([aria-current='true'], :has(> .al-row-main[aria-current='true']))::before {
+    content: '';
+    position: absolute;
+    inset: 7px auto 7px 0;
+    border-left: 3px solid var(--al-accent);
+    border-radius: 2px;
+  }
+  .al-row:is([aria-current='true'], :has(> .al-row-main[aria-current='true'])) .al-row-title {
+    font-weight: 700;
+  }
+  .al-row:is([aria-current='true'], :has(> .al-row-main[aria-current='true'])) .al-row-meta {
+    color: var(--al-fg-muted);
+  }
   .al-row-main {
     flex: 1;
     min-width: 0;

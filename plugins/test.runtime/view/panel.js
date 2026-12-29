@@ -58,6 +58,10 @@ view.onReconnect(() => {
   send({ t: 'hello' })
 })
 
+// Every terminal it hears of, in order: `null` is no terminal's tab, "not told" is no word at all.
+const shownTabs = []
+view.onShownTab((terminal) => show('shown-tab', shownTabs.push(String(terminal)) && shownTabs.join(' ')))
+
 let pending = null
 view.onMessage((msg) => {
   log(msg)
