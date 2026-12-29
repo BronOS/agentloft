@@ -2354,7 +2354,12 @@ guest?: GuestAccess,
  * Set on a service call that carries the owner's click, handed on by the calling plugin (still the principal): the
  * window of that click. It allows one act there: the plugin's own sign-in, or its own view to the front.
  */
-handed?: number, };
+handed?: number, 
+/**
+ * Set on a call that an agent's command started further up a service chain (the principal is then the plugin that
+ * called): the agent's terminal. It says who began it, and grants nothing.
+ */
+agent?: TerminalId, };
 
 export type PluginErrorCode = "refused" | "badParams" | "limited" | "failed" | "timeout" | "cancelled" | "unavailable";
 
@@ -3213,7 +3218,11 @@ export type HostServicesCallResult = { result: JsonValue, };
 
 export type HostServiceParams = { name: string, project?: ProjectId, };
 
-export type ServiceProvider = { plugin: PluginId, version: string, };
+export type ServiceProvider = { plugin: PluginId, 
+/**
+ * The plugin's name, as the owner approved it.
+ */
+name: string, version: string, };
 
 export type HostServicesAvailableResult = { 
 /**

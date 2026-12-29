@@ -19,6 +19,7 @@ fn guest_cause(project: &ProjectId) -> CallFrom {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     }
 }
 
@@ -114,6 +115,7 @@ fn agent_cause(terminal: agentloft_protocol::TerminalId, project: &ProjectId) ->
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     }
 }
 

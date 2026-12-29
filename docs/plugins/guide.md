@@ -579,6 +579,10 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   agent and listed as `name`. It names the tab while the person has given it no title of their own (their title always
   wins), and a guest never sees it. The bundled `aloft agent open --name <name>` sets it, and an agent's `aloft agent
   send` signs each text with its own tab's name (`From the agent in tab "<name>":`).
+- **An agent behind another plugin's call.** When that handler calls a service, the provider gets `from.agent`, the agent's
+  terminal, also through several plugins (ADR 0068). The principal stays the plugin that called, and what your backend may do is
+  not narrowed by it: use it to say who asks, or to keep an answer to one agent. It is the call that the plugin's handler
+  was answering: work it left behind has none, so a missing `agent` means that the plugin asks by itself.
 - **Limits of an agent's act.** An isolated agent (started from a guest's work, or of no known origin) cannot run a
   plugin's command at all: a guest's agent arrives with `from.guest` set, and one of no known origin is refused
   commands. Any cap on what agents do (opens, sends, rounds between two agents, waits) is yours to keep: the daemon

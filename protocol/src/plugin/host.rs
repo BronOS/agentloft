@@ -203,6 +203,8 @@ pub struct HostServiceParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ServiceProvider {
     pub plugin: PluginId,
+    /// The plugin's name, as the owner approved it.
+    pub name: String,
     pub version: String,
 }
 

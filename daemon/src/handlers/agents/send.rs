@@ -262,7 +262,15 @@ fn from_person(connection: ConnectionId, who: &Identity, project: Option<Project
         Identity::LocalShell => FromPrincipal::LocalShell,
         _ => FromPrincipal::Owner,
     };
-    CallFrom { principal, client: Some(connection.0), project, chain: Vec::new(), guest: None, handed: None }
+    CallFrom {
+        principal,
+        client: Some(connection.0),
+        project,
+        chain: Vec::new(),
+        guest: None,
+        handed: None,
+        agent: None,
+    }
 }
 
 /// The line a view declares with its send default, as its windows see it (none while its plugin may not send).

@@ -407,8 +407,8 @@ describe('ctx', () => {
   })
   it('services and files read the answer, not the envelope', T, async () => {
     const { rpc, ctx } = setup()
-    rpc.answer('host.services.available', { provider: { plugin: 'dev.example.viewer', version: '1.0' } })
-    assert.deepEqual(await ctx.services.available('file-opener'), { plugin: 'dev.example.viewer', version: '1.0' })
+    rpc.answer('host.services.available', { provider: { plugin: 'dev.example.viewer', name: 'Viewer', version: '1.0' } })
+    assert.deepEqual(await ctx.services.available('file-opener'), { plugin: 'dev.example.viewer', name: 'Viewer', version: '1.0' })
     rpc.answer('host.services.available', { provider: null })
     assert.equal(await ctx.services.available('file-opener'), null)
     rpc.answer('host.files.stat', { stat: null })

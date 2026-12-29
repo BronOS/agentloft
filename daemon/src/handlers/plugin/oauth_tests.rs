@@ -2,8 +2,15 @@ use super::*;
 
 #[test]
 fn only_an_owner_act_with_a_client_signs_in() {
-    let from =
-        |principal, client| CallFrom { principal, client, project: None, chain: vec![], guest: None, handed: None };
+    let from = |principal, client| CallFrom {
+        principal,
+        client,
+        project: None,
+        chain: vec![],
+        guest: None,
+        handed: None,
+        agent: None,
+    };
     assert_eq!(owner_client(Some(&from(FromPrincipal::Owner, Some(3))), None), Ok(3));
     assert_eq!(owner_client(Some(&from(FromPrincipal::Owner, Some(3))), Some(3)), Ok(3));
     assert_eq!(

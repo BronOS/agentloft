@@ -254,7 +254,7 @@ async fn only_a_provider_emits() {
 async fn available_collect_and_watch_name_the_providers() {
     let r = rig();
     let one = r.call(inbox(), "host.services.available", json!({"name": "calendar"})).await.unwrap();
-    assert_eq!(one, json!({"provider": {"plugin": CAL, "version": "1.2"}}));
+    assert_eq!(one, json!({"provider": {"plugin": CAL, "name": CAL, "version": "1.2"}}));
     let all = r.call(inbox(), "host.services.collect", json!({"name": "calendar"})).await.unwrap();
     assert_eq!(all["providers"].as_array().unwrap().len(), 2);
     // A watch needs the backend running; its first signal is the snapshot, the next follows the pick.
@@ -265,7 +265,8 @@ async fn available_collect_and_watch_name_the_providers() {
     let sub = r.call(inbox(), "host.services.watch", json!({"name": "calendar"})).await.unwrap()["sub"].clone();
     until(|| r.seen.lock().unwrap().signals.len() == 1).await;
     // The shape the host library reads (`ListSignal::Snapshot`, as every watch of a whole state).
-    let first = agentloft_protocol::ListSignal::Snapshot(json!({"provider": {"plugin": CAL, "version": "1.2"}}));
+    let first =
+        agentloft_protocol::ListSignal::Snapshot(json!({"provider": {"plugin": CAL, "name": CAL, "version": "1.2"}}));
     assert_eq!(r.seen.lock().unwrap().signals[0], serde_json::to_value(first).unwrap());
     r.registry.pick("p1", "calendar", CAL2);
     until(|| r.seen.lock().unwrap().signals.len() == 2).await;
@@ -350,6 +351,7 @@ async fn a_guest_cause_holds_down_a_service_chain() {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     };
     let (sup, k) = (r.sup.clone(), key(INBOX, Some("p1")));
     let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
@@ -419,6 +421,7 @@ async fn a_guest_cause_stays_in_its_project() {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     };
     let (sup, k) = (r.sup.clone(), key(APP, None));
     let what = CallPayload::Action { action: "wait".into(), target: ActionTarget::Project(ProjectId("p1".into())) };
@@ -505,7 +508,15 @@ async fn a_call_names_its_provider() {
 // ---- a click handed on ------------------------------------------------------------------------------------------
 
 fn from(principal: FromPrincipal, client: Option<u32>) -> CallFrom {
-    CallFrom { principal, client, project: Some(ProjectId("p1".into())), chain: Vec::new(), guest: None, handed: None }
+    CallFrom {
+        principal,
+        client,
+        project: Some(ProjectId("p1".into())),
+        chain: Vec::new(),
+        guest: None,
+        handed: None,
+        agent: None,
+    }
 }
 
 fn owner() -> Option<CallFrom> {

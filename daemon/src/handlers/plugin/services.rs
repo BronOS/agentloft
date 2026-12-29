@@ -130,7 +130,11 @@ fn tell_when_nothing_came(s: &State, window: ConnectionId, provider: &PluginId, 
 }
 
 fn summary(record: &PluginRecord, name: &str) -> ServiceProvider {
-    ServiceProvider { plugin: record.id.clone(), version: rules::version(record, name) }
+    ServiceProvider {
+        plugin: record.id.clone(),
+        name: record.manifest.name.clone(),
+        version: rules::version(record, name),
+    }
 }
 
 /// What a guest's cause leaves on the next call down a chain: its client and its access (the principal there is the
@@ -187,6 +191,7 @@ async fn call_service(
         chain,
         guest,
         handed,
+        agent: call.cause.as_ref().and_then(CallFrom::agent_behind),
     };
     let what = CallPayload::Service { name: p.name, method: p.method, args: p.args };
     if let (Some(window), Some(act)) = (handed, &act) {
@@ -237,6 +242,7 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
     rules::may_emit(scope_of(s), &me.id)?;
     let chain = rules::chain(cause.as_ref(), &me.id)?;
     let (client, guest) = guest_cause(cause.as_ref());
+    let agent = cause.as_ref().and_then(CallFrom::agent_behind);
     let registry = &s.plugins.registry;
     for id in registry.on_in(&project) {
         if id == me.id || p.to.as_ref().is_some_and(|to| *to != id) {
@@ -259,6 +265,7 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
             chain: chain.clone(),
             guest,
             handed: None,
+            agent,
         };
         let what = CallPayload::ServiceEvent { name: p.name.clone(), event: p.event.clone(), data: p.data.clone() };
         // An answered call, pending while its handler runs: what the handler asks for, `for` it, is the emitter's act.

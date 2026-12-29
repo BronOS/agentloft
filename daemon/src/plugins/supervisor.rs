@@ -1082,6 +1082,7 @@ impl Hosts for Supervisor {
             chain: Vec::new(),
             guest: None,
             handed: None,
+            agent: None,
         }))
     }
 
