@@ -292,6 +292,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
   its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
   `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
+- A plugin's panels are placed where it comes on and never again by a restart or an update: what the person closed or moved stays so
+  (ADR 0072; `daemon/tests/plugins_panels.rs`, `client/e2e/plugin-panels.spec.ts`).
 - A press in a plugin's page is the person's by mouse, finger and key, also where its frame is in a process of its own, and a page that
   takes the keys by itself gets none typed in a terminal (`client/e2e/frame-press.spec.ts`; the Playwright project `isolated`, full
   Chromium, since the headless shell cannot show it).

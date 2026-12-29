@@ -12,6 +12,14 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
+## For the next release: a plugin's panels show up
+
+On the branch `plugin-panels` (ADR 0072). When a plugin comes on in a project, each of its panels is on the strip, marked "new"; the
+plugin's page in Settings lists them with Show. An update now leaves a plugin's panels where they are.
+- The owner looks at the page in Settings before it goes into `main`.
+- Vault and Team still open their panel themselves, once per project. It is the same panel (their key is the view's id), but one
+  closed before their backend first ran comes back once. Their own opening can go when they need this version.
+
 ## 0.5.0: what the plugins of Step 4 need
 
 The owner gave his yes to the release on 2026-12-29, before the last tests ended, and before he had tried Inbox.
