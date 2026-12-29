@@ -54,7 +54,7 @@ downloads on 2026-12-27, in Safari and in the desktop app: all work; on 2026-12-
 a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Notes on a file in an overlay, sent to an
 agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the person's login shell (ADR 0062) are in
 0.4.0; the owner tried both on 2026-12-28. What the plugins of Step 4 need is in 0.5.0 (ADRs 0063 to 0069): plugins that call each
-other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. For the next release (ADRs 0070 to 0074): files a plugin keeps itself, a plugin's panels
+other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. In 0.6.0 (ADRs 0070 to 0074): files a plugin keeps itself, a plugin's panels
 shown when it comes on, the mark on the room member whose tab is shown, pictures of plugins, and a tab taking a size nobody owns. Open
 items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the

@@ -1,27 +1,27 @@
-# Handoff: what is next (2026-12-29, 0.5.0 with what Inbox, Team and Vault need)
+# Handoff: what is next (2026-12-29, 0.6.0: plugins' panels, pictures and own files)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
 ## Next
 
-1. The owner tries Inbox and Gmail, first with made-up mails in a throwaway copy, then with his own Gmail. They are plugins in
-   repositories of their own (`../agentloft-inbox`, `../agentloft-gmail`) and need 0.5.0. Then Secretary, Google Chat and Jira,
-   Calendar (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
+1. The owner uses Inbox and Gmail every day (`../agentloft-inbox`, `../agentloft-gmail`, linked). They go on GitHub as 1.0.0 with his
+   yes, with their pictures, the `mail` icon and a guide to setting up Gmail. Then Secretary, Google Chat and Jira, Calendar
+   (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
 2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault's is `use-a-card` of `../agentloft-vault`. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
-## For the next release
+## 0.6.0: plugins' panels, pictures and own files
 
-Oleg saw and approved the looks of all of it on 2026-12-29. It is together on the branch `panel-badge`.
+Oleg saw and approved the looks of all of it on 2026-12-29, and asked for the release the same day.
 - From his daily use: the number on a panel's icon is a filled badge; an overlay clicked for again comes up from under another one; a tab
   shown takes the window's size when nobody owns it (ADR 0071); a web page's icon is a globe; Claude Code and Codex have drawn icons.
-- Files a plugin keeps itself open as any other (ADR 0070). Vault's half waits on its branch `open-files` for this release.
+- Files a plugin keeps itself open as any other (ADR 0070). Vault's half is its branch `open-files`, which needs 0.6.0.
 - When a plugin comes on in a project, each of its panels is on the strip, marked "new"; its page in Settings lists them with Show. An
   update leaves a plugin's panels where they are (ADR 0072). Vault and Team still open their panel themselves, once per project. It is the
   same panel (their key is the view's id), but one closed before their backend first ran comes back once. Their own opening can go when
-  they need this version.
+  they need 0.6.0.
 - A room marks the member whose tab the window shows, and a plugin's page may know that tab (`view.onShownTab`, ADR 0073). Team's
   dashboard does not use it yet.
 - Settings › Plugins shows each plugin's card, and its page a screenshot (ADR 0074). Made and waiting for their own repositories: cards of
