@@ -4,6 +4,8 @@
 //! end (at most 1 MiB) before anything connects: a pipe that never closes, as a tool's shell gives, never holds a
 //! command. Ctrl+C asks the daemon to abort the run; the exit code is the plugin's.
 //!
+//! An answer may have the command go on (ADR 0075, `goes_on.rs`): then what the caller typed after `--` runs here.
+//!
 //! What the plugin prints is made inert before it reaches the terminal: ESC, the C1 controls and every C0 control but
 //! tab and newline are dropped, so a plugin cannot set the clipboard (`ESC]52;`), plant a link (`ESC]8;`) or move the
 //! cursor over what the person reads.
@@ -12,6 +14,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use agentloft_protocol::CommandGoesOn;
+use agentloft_protocol::plugin::own_command;
 use futures_util::SinkExt;
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
@@ -65,6 +69,8 @@ pub struct Ran {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub code: i32,
+    /// The caller's own command goes on with this.
+    pub run: Option<CommandGoesOn>,
 }
 
 /// Runs `name` with `argv` through `ws`; `interrupt` resolving (Ctrl+C) sends `command.abort` once and waits for the
@@ -115,7 +121,14 @@ fn ran(result: &Value) -> Result<Ran, String> {
         }
     };
     let code = result["code"].as_i64().and_then(|c| i32::try_from(c).ok()).ok_or("the daemon sent no exit code")?;
-    Ok(Ran { stdout: bytes("stdout")?, stderr: bytes("stderr")?, code })
+    let run = match result.get("run") {
+        None | Some(Value::Null) => None,
+        // The error of a value that is no string would quote it.
+        Some(on) => {
+            Some(serde_json::from_value(on.clone()).map_err(|_| "the daemon sent a command to run that is none")?)
+        }
+    };
+    Ok(Ran { stdout: bytes("stdout")?, stderr: bytes("stderr")?, code, run })
 }
 
 async fn send(ws: &mut Ws, msg: Value) -> Result<(), String> {
@@ -152,7 +165,10 @@ pub async fn fall_through(
     let _ = out.write_all(inert(&ran.stdout).as_bytes());
     let _ = err.write_all(inert(&ran.stderr).as_bytes());
     let _ = out.flush();
-    Ok(Some(ran.code))
+    let Some(on) = ran.run else { return Ok(Some(ran.code)) };
+    on.check(argv)?;
+    let own = own_command(argv).ok_or("no command after --")?;
+    crate::goes_on::run(own, &on, name, out, err).await.map(Some)
 }
 
 #[cfg(test)]
@@ -191,7 +207,7 @@ mod tests {
     #[test]
     fn an_answer_is_read() {
         let r = ran(&json!({"stdout": crate::base64::encode(b"hi\n"), "stderr": "", "code": 3})).unwrap();
-        assert_eq!(r, Ran { stdout: b"hi\n".to_vec(), stderr: vec![], code: 3 });
+        assert_eq!(r, Ran { stdout: b"hi\n".to_vec(), stderr: vec![], code: 3, run: None });
         assert!(ran(&json!({"stdout": "!!", "code": 0})).is_err());
         assert!(ran(&json!({"stdout": ""})).is_err());
     }

@@ -242,3 +242,45 @@ export default definePlugin({
     let (code, out, err) = ran.await.unwrap();
     assert_eq!((code, out.as_str()), (Some(0), "in=hi\n"), "{err}");
 }
+
+/// The caller's own command goes on with what the plugin gave (ADR 0075), as a person runs it: in this folder, with its own input
+/// and end, the value in the variable that was named and hidden in what it prints.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_caller_s_own_command_goes_on() {
+    let w = World::new().await;
+    let m = manifest("dev.al.give", "1.0.0", json!({"contributes": {"commands": [{"name": "give", "summary": "s"}]}}));
+    let dir = w.plugin("give", &m);
+    std::fs::write(
+        dir.join("main.ts"),
+        r#"import { definePlugin } from 'agentloft:plugin'
+export default definePlugin({
+  activate(ctx) {
+    ctx.commands.register('give', async ({ argv }) =>
+      ({ stderr: 'given\n', code: 9, run: { env: { [argv[0]]: 'made-up-value' }, hide: ['made-up-value'] } }))
+  },
+})
+"#,
+    )
+    .unwrap();
+    let state = w.call("state.sync", json!({})).await.unwrap();
+    let project = state["projects"][0]["id"].clone();
+    let staged = w.call("plugin.link", json!({"path": dir})).await.unwrap();
+    w.call("plugin.approve", json!({"stage": staged["stage"], "enableIn": project})).await.unwrap();
+    let (data, here) = (w.folder.0.join("data"), w.folder.0.join("p"));
+    let run = |args: &'static [&'static str], input: Option<&'static [u8]>| {
+        let (data, here) = (data.clone(), here.clone());
+        tokio::task::spawn_blocking(move || run_aloft(&data, &here, args, input))
+    };
+    let script = "cat; pwd; echo \"$1 ${#T} $T\"; echo \"$T\" >&2; exit 5";
+    let args: &'static [&'static str] =
+        Box::leak(Box::new(["give", "T", "--env", "T=x", "--", "sh", "-c", script, "sh", "a  b"]));
+    let (code, out, err) = run(args, Some(b"typed\n")).await.unwrap();
+    let folder = here.canonicalize().unwrap();
+    assert_eq!(out, format!("typed\n{}\na  b 13 [hidden by give]\n", folder.display()), "{err}");
+    assert_eq!((code, err.as_str()), (Some(5), "given\n[hidden by give]\n"));
+    // A plugin that gives a variable nobody asked for, or answers a caller that typed no command: nothing runs.
+    for args in [&["give", "PATH", "T=x", "--", "echo", "ran"][..], &["give", "T", "T=x"]] {
+        let (code, out, err) = run(args, Some(b"")).await.unwrap();
+        assert!(code != Some(0) && out.is_empty() && !err.contains("made-up"), "{args:?}: {code:?} {out} {err}");
+    }
+}

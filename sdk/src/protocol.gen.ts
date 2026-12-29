@@ -2894,7 +2894,21 @@ stdout: string,
 /**
  * Base64.
  */
-stderr: string, code: number, };
+stderr: string, code: number, 
+/**
+ * The command goes on as one of the caller's own (ADR 0075): `aloft` starts what the caller typed after `--`.
+ */
+run?: CommandGoesOn, };
+
+export type CommandGoesOn = { 
+/**
+ * By the name of the variable; each is in the caller's arguments before `--`, as `NAME=…`.
+ */
+env: { [key in string]: string }, 
+/**
+ * What `aloft` hides wherever the command prints it.
+ */
+hide?: Array<string>, };
 
 export type CommandAbortParams = { run: number, };
 

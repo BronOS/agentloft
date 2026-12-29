@@ -603,6 +603,23 @@ export interface CommandResult {
   readonly stdout?: string | Uint8Array
   readonly stderr?: string | Uint8Array
   readonly code?: number
+  /**
+   * Has `aloft` go on with the command the caller typed after `--` (`aloft <name> --env TOKEN=… -- gh pr list`), in the caller's own
+   * place: its folder, its terminal's environment, its sandbox. Its exit code is then `aloft`'s, not `code`. You give values and choose
+   * nothing: `env` may have only variables that are in the caller's arguments before `--` as `NAME=…`. For an agent or a shell alone.
+   */
+  readonly run?: CommandGoesOn
+}
+
+/** @input */
+export interface CommandGoesOn {
+  /** At most 32. */
+  readonly env: Readonly<Record<string, string>>
+  /**
+   * Texts `aloft` replaces wherever the command prints them, as `[hidden by <name>]`: at most 128. Only as they are: one that the
+   * command prints in another form is not recognised, so give the forms you know of too.
+   */
+  readonly hide?: readonly string[]
 }
 
 export interface Commands {

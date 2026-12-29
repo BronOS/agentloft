@@ -19,6 +19,7 @@ pub mod base64;
 pub mod browser;
 pub mod command;
 pub mod file;
+pub mod goes_on;
 pub mod hook;
 pub mod overlay;
 pub mod package;

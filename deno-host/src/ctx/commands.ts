@@ -35,7 +35,9 @@ export function commands(host: Host, router: Router): Commands {
         if (!Number.isInteger(code) || code < 0 || code > 255) {
           throw bad("an exit code is a whole number from 0 to 255");
         }
-        return { stdout: encode(stdout), stderr: encode(stderr), code };
+        const answer = { stdout: encode(stdout), stderr: encode(stderr), code };
+        // The daemon checks it: only for variables the caller named, and only when it typed a command.
+        return r.run ? { ...answer, run: { env: { ...r.run.env }, hide: [...(r.run.hide ?? [])] } } : answer;
       });
     },
   };

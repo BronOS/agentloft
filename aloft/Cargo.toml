@@ -11,10 +11,10 @@ agentloft-protocol = { version = "0.1.0", path = "../protocol" }
 futures-util = "0.3.34"
 libc = "0.2.191"
 serde_json = "1.0.157"
-tokio = { version = "1.54.2", features = ["rt", "macros", "net", "time", "signal"] }
+tokio = { version = "1.54.2", features = ["rt", "macros", "net", "time", "signal", "process", "io-util"] }
 tokio-tungstenite = "0.30.0"
 
 [dev-dependencies]
-agentloft-daemon = { version = "0.6.0", path = "../daemon" }
+agentloft-daemon = { version = "0.7.0", path = "../daemon" }
 tempfile = "3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "test-util"] }

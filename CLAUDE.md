@@ -291,6 +291,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
   may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
 - A file a plugin keeps itself (ADR 0070) has an address no path is like, opens only in a signed-in window (never for an agent or
   the local shell), and is in no file or draft of agentloft's (`daemon/tests/files_own.rs`, `client/e2e/files-own.spec.ts`).
+- A plugin's command that goes on as the caller's own (ADR 0075) starts only what the caller typed, with values only for variables it
+  named, for an agent or a shell alone, and the values are in no log or file (`a_plugin_gives_values_and_chooses_nothing`,
+  `protocol/src/plugin/command.rs`; `daemon/tests/plugins_goes_on.rs`, `aloft/tests/command.rs`).
 - What a note on a file says never goes to the page that shows the file: it hears where the note is
   (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
   only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,

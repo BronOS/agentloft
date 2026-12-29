@@ -642,6 +642,11 @@ const outcome = await sent.outcome                          // { outcome: 'deliv
   answers within 25 s; exit code 2, "still running", means the agent runs it again, and its `--timeout` counts across
   those calls (exit code 4 past it). Write your own long commands the same way: answer in time, keep the state
   between calls in the backend.
+- **A command can go on as the caller's own** (ADR 0075). For `aloft mine --env TOKEN=work -- gh pr list`, answer
+  `{ run: { env: { TOKEN: value }, hide: [value] } }`: `aloft` starts `gh pr list` in the caller's folder and sandbox with the variable set,
+  hides the texts of `hide` in what it prints, and ends with its exit code. You give values and choose nothing: a variable the caller did
+  not name as `NAME=…` before `--`, or a caller that typed no command there, fails the call. For an agent or a shell alone. The command can
+  read what you gave, so never say that the agent cannot get it.
 - **An agent that runs shell commands can act as you in agentloft**, as it can on your machine (a double fork out of
   its terminal's session makes it the local shell; `<data>/local-token` signs in as the owner): isolated mode and the
   CLIs' own sandboxes are the boundary (ADR 0034).

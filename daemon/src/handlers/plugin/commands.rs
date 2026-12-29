@@ -131,6 +131,8 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
         project: (record.manifest.scope == PluginScope::Project).then(|| project.clone()),
     };
     let client = matches!(call.identity, Identity::Owner { .. }).then_some(call.connection.0);
+    // Only `aloft` can go on with a command, in its caller's own place: any other caller would only be handed the values.
+    let goes_on = matches!(kind, CommandCaller::Agent | CommandCaller::LocalShell).then(|| p.argv.clone());
     let from =
         CallFrom { principal, client, project: Some(project), chain: Vec::new(), guest, handed: None, agent: None };
     let what = CallPayload::Command { run: p.run, name: p.name, argv: p.argv, stdin: p.stdin, cwd: p.cwd };
@@ -142,6 +144,10 @@ async fn run(s: &Arc<State>, call: Call, p: CommandRunParams) -> Result<CommandR
     };
     let result: CommandRunResult = serde_json::from_value(answer)
         .map_err(|_| WireError::new(ErrorCode::Failed, "the command answered no { stdout, stderr, code }"))?;
+    if let Some(on) = &result.run {
+        let argv = goes_on.ok_or_else(|| refused("only an agent or a shell can go on with a command of its own"))?;
+        on.check(&argv).map_err(|why| WireError::new(ErrorCode::Failed, format!("the plugin's answer: {why}")))?;
+    }
     for out in [&result.stdout, &result.stderr] {
         let bytes = STANDARD
             .decode(out)

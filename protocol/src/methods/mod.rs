@@ -791,6 +791,7 @@ registry! {
         crate::plugin::PluginKey,
         crate::plugin::CommandRunParams,
         crate::plugin::CommandRunResult,
+        crate::plugin::CommandGoesOn,
         crate::plugin::CommandAbortParams,
         crate::plugin::CommandInfo,
         crate::plugin::CommandListResult,

@@ -1179,6 +1179,26 @@
         }
       }
     },
+    "CommandGoesOn": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "env": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Readonly<Record<string, string>>"
+        },
+        "hide": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "readonly string[]"
+        }
+      }
+    },
     "CommandResult": {
       "kind": "interface",
       "typeParams": "",
@@ -1190,6 +1210,12 @@
           "optional": true,
           "readonly": true,
           "type": "number"
+        },
+        "run": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "CommandGoesOn"
         },
         "stderr": {
           "kind": "property",
