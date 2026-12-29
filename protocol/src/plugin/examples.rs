@@ -92,6 +92,8 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.secrets.get" | "host.secrets.delete" | "host.settings.secret" => json!({"key": "k"}),
         "host.secrets.set" => json!({"key": "k", "value": "v"}),
         "host.notify" => json!({"text": "x"}),
+        "host.files.openOwn" | "host.files.saveOwn" => json!({"project": "p1", "key": "k", "client": 1}),
+        "host.files.ownChanged" => json!({"key": "k"}),
         "host.files.read" | "host.files.list" | "host.files.stat" | "host.files.watch" | "host.files.remove" => {
             json!({"root": root, "path": "x"})
         }
