@@ -100,6 +100,10 @@ function attachSize(f: ReturnType<typeof view>['f']) {
   return { cols: a.cols, rows: a.rows }
 }
 
+const fits = (f: ReturnType<typeof view>['f']) => f.calls.filter((c) => c.method === 'terminal.fit').length
+const ownedBy = (owner: number | null) => (f: ReturnType<typeof fakeClient>) =>
+  f.answerWith((m) => Promise.resolve(m === 'terminal.attach' ? { cols: 60, rows: 24, chunk: 0, owner } : {}))
+
 describe('TerminalView', () => {
   it('a stopped tab shows Run again, which calls terminal.restart, and is not attached', async () => {
     const { f } = view(tab({ state: { kind: 'stopped' } }))
@@ -286,6 +290,107 @@ describe('TerminalView', () => {
       rerender(tab({ run: 2 }))
       await act(async () => {})
       expect(f.calls.filter((c) => c.method === 'terminal.fit')).toHaveLength(1)
+    })
+
+    describe('of a tab whose size nobody owns', () => {
+      let here = { focus: true, visible: true }
+      /** The window's word that the pane's place changed, once the 100 ms it waits are over. */
+      let moved: () => Promise<void>
+      let room = 700
+      beforeEach(() => {
+        size = { w: 800, h: 600 }
+        here = { focus: true, visible: true }
+        room = 700
+        vi.spyOn(document, 'hasFocus').mockImplementation(() => here.focus)
+        vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => (here.visible ? 'visible' : 'hidden'))
+        // The view's own box is the pane's and the notices' above it.
+        vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+          return this.matches('.cb') ? room : size.h
+        })
+        vi.stubGlobal(
+          'ResizeObserver',
+          class {
+            constructor(cb: () => void) {
+              moved = () =>
+                act(async () => {
+                  cb()
+                  await vi.advanceTimersByTimeAsync(120)
+                })
+            }
+            observe() {}
+            disconnect() {}
+          },
+        )
+      })
+
+      it('the window the person is in takes it by showing the tab, once', async () => {
+        const { f, rerender } = view(tab(), true, 7, ownedBy(null))
+        await frame()
+        expect(f.calls.map((c) => c.method)).toEqual(['terminal.attach', 'terminal.fit'])
+        await act(async () => f.emit('terminal.size', { terminal: 3, cols: 90, rows: 30, owner: 7 }))
+        await moved()
+        expect(fits(f)).toBe(1)
+        rerender(tab({ terminal: 4 }))
+        await act(async () => void (await vi.advanceTimersByTimeAsync(200)))
+        expect(f.calls.at(-1)).toEqual({ method: 'terminal.fit', params: { terminal: 4 } })
+        expect(fits(f)).toBe(2)
+      })
+
+      it('a window in the background or out of sight takes nothing, nor when the person comes back to it', async () => {
+        for (const away of [{ focus: false, visible: true }, { focus: true, visible: false }]) {
+          here = away
+          const { f } = view(tab(), true, 7, ownedBy(null))
+          await frame()
+          await moved()
+          here = { focus: true, visible: true }
+          await moved()
+          expect(fits(f)).toBe(0)
+          cleanup()
+        }
+      })
+
+      it('one that another window owns is not taken, nor when that window lets go', async () => {
+        const { f } = view(tab(), true, 7, ownedBy(9))
+        await frame()
+        await moved()
+        expect(screen.getByText('Sized for another screen')).toBeTruthy()
+        await act(async () => f.emit('terminal.size', { terminal: 3, cols: 60, rows: 24, owner: null }))
+        // The notice goes, and the pane under it grows.
+        size.h += 40
+        await moved()
+        expect(fits(f)).toBe(0)
+        // The person makes room for it.
+        room += 200
+        await moved()
+        expect(fits(f)).toBe(1)
+      })
+
+      it('a new connection alone takes nothing', async () => {
+        here.focus = false
+        const { f, session } = view(tab(), true, 7, ownedBy(null))
+        await frame()
+        await moved()
+        here.focus = true
+        await act(async () => session.connect(null))
+        // A word about the lost connection, for as long as it lasts.
+        room -= 30
+        await moved()
+        const next = fakeClient(8)
+        ownedBy(null)(next)
+        await act(async () => session.connect(next.client))
+        room += 30
+        await moved()
+        expect(next.attaches()).toEqual([3])
+        expect(fits(f) + fits(next)).toBe(0)
+      })
+
+      it('a guest’s window never does', async () => {
+        const { f } = view(tab(), false, 7, ownedBy(null))
+        await frame()
+        room += 100
+        await moved()
+        expect(fits(f)).toBe(0)
+      })
     })
 
     it('a guest never takes the size', async () => {

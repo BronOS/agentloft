@@ -249,7 +249,8 @@ the skeleton spike). The daemon:
 - answers the program's terminal queries itself (cursor position, device attributes); clients never reply, and their
   replies are dropped;
 - does flow control, pausing pty reads while every viewer is behind;
-- keeps one size owner: the last person to type, or "Fit to this screen". Only a person's gesture takes it.
+- keeps one size owner: the last person to type, or "Fit to this screen". Only a person's gesture takes it. While nobody owns
+  it, showing the terminal in the window the person is in is such a gesture, and so is giving it another place there (ADR 0070).
 
 A terminal runs an argv (no shell) or the login shell. Where it sits (tab, pane, bottom Terminal panel) is layout,
 not a kind.
