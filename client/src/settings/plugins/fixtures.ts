@@ -83,6 +83,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
     approve: async () => ({ plugin: plugin() }),
     discard: async () => {},
     enable: async () => {},
+    openPanel: async () => 7,
     uninstall: async () => {},
     restart: async () => {},
     status: async () => [],

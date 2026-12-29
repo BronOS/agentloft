@@ -8,7 +8,7 @@ import type { Client } from '@agentloft/sdk/client.ts'
 import type { Group, ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { expect, test, type Page } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
-import { freshProject, guestClient, open } from './goals/layout-helpers.ts'
+import { freshProject, guestClient, open, showIn } from './goals/layout-helpers.ts'
 import {
   copyPlugin,
   gitPlugin,
@@ -125,6 +125,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await signInTrusted(context, page, daemon)
       const zone = await openView(owner, harbor, 'zone', `desk-${scheme}`)
       await showProject(page, daemon, harbor)
+      await showIn(page, 'right', /^Probe panel/)
       await untilReady(page, zone)
       expect(await axe(page), 'panel').toEqual([])
       await probeOk(owner, harbor, ['close-view', `desk-${scheme}`]).catch(() => {})

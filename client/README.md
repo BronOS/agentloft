@@ -28,7 +28,7 @@ at compile time, so a client always matches its daemon.
   0053): `shown.ts` holds the rules as plain functions, `panelStore.ts` what this window shows (kept in the browser's
   storage beside the sizes, `sizes.ts`; which panel holds what, and in which order, is the daemon's layout),
   `PanelStrip.tsx` and `stripDrag.ts` the icons and their drag, `things.tsx` a thing's name, marks and menu, `Panels.tsx`
-  the panels. The tabs are the head of the centre's card (ADR 0066): `TabLine.tsx` is the row with + and the count, `TabRow.tsx`
+  the panels. A plugin's view that came since this browser last looked opens nothing and is marked new (ADR 0072). The tabs are the head of the centre's card (ADR 0066): `TabLine.tsx` is the row with + and the count, `TabRow.tsx`
   the tabs in it. `Centre.tsx` draws it at every width; on a phone the card is only what is under it. There a panel covers all of
   the centre: `covered.ts` puts it away for a tab the person puts on show, and keeps the keys from a terminal under it. The agent keeps a minimum size (ADR 0054): `room.ts` works out from the window's size whether each open
   panel is beside the centre, over it or away, and how far its line may go. Nothing of that is stored; the pins are, with
