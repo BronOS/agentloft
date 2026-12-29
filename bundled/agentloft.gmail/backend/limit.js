@@ -5,7 +5,7 @@
  * What Gmail's calls cost, in Google's quota units; a person has 6,000 a minute in one Google app:
  * https://developers.google.com/workspace/gmail/api/reference/quota
  */
-export const UNITS = { profile: 1, labels: 1, history: 2, threads: 10, thread: 40, wholeThread: 120, setUnread: 10 }
+export const UNITS = { profile: 1, labels: 1, history: 2, threads: 10, thread: 40, wholeThread: 120, attachment: 20, setUnread: 10 }
 /** Up to where each kind of work may fill the minute: reading the list leaves room for a mail's text, and that for a mark. */
 export const CEILING = { list: 4_800, text: 5_400, mark: 5_900 }
 export const MINUTE = 60_000
