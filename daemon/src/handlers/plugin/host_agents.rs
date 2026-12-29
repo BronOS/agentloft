@@ -51,7 +51,7 @@ pub(super) fn reach(
 }
 
 /// The agent whose act a call is, when it is one.
-fn agent_of(cause: Option<&CallFrom>) -> Option<agentloft_protocol::TerminalId> {
+pub(super) fn agent_of(cause: Option<&CallFrom>) -> Option<agentloft_protocol::TerminalId> {
     match cause.map(|c| &c.principal) {
         Some(agentloft_protocol::FromPrincipal::Agent { terminal }) => Some(*terminal),
         _ => None,
@@ -147,6 +147,14 @@ fn agent_name(asked: Option<String>) -> Result<Option<String>, HandlerError> {
     Ok(Some(name.to_string()))
 }
 
+/// The folder a plugin names for an agent. One answer for every refusal, so it learns nothing of what is outside.
+fn folder_in(s: &State, project: &ProjectId, asked: &str) -> Result<std::path::PathBuf, HandlerError> {
+    let folder = s.model.project(project).ok_or_else(|| refused("no such project"))?.folder;
+    let found = crate::agents::start::inside(&folder, std::path::Path::new(asked)).filter(|_| !asked.is_empty());
+    let why = "cwd is not a folder in the project's folder";
+    found.ok_or_else(|| HandlerError(WireError::new(ErrorCode::BadParams, why)))
+}
+
 fn refused(why: &str) -> HandlerError {
     HandlerError(WireError::new(ErrorCode::Refused, why))
 }
@@ -182,6 +190,7 @@ pub(super) async fn start_agent(
             At::Overlay { size, opener: Opener::Plugin { plugin: key.plugin.clone() } }
         }
     };
+    let cwd = p.cwd.map(|c| folder_in(s, &project, &c)).transpose()?;
     let open = crate::state::Open {
         project,
         launch: Launch::Agent { agent: p.agent, model: p.model, effort: p.effort },
@@ -191,9 +200,10 @@ pub(super) async fn start_agent(
         entry: None,
         size: None,
         colours: Default::default(),
-        cwd: None,
+        cwd,
         file: None,
         name: agent_name(p.name)?,
+        mode: p.mode,
     };
     let (terminal, _) = crate::agents::start::open(s.clone(), who, cause, open).await?;
     let sub = super::host_terminals::outcome(s, &key, terminal)?;

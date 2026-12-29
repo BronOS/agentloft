@@ -30,7 +30,7 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.rooms.create" => json!({"title": "x"}),
         "host.rooms.list" => json!({}),
         "host.rooms.open" => json!({"room": 1, "agent": "claude", "name": "x"}),
-        "host.rooms.invite" => json!({"room": 1, "name": "x"}),
+        "host.rooms.invite" | "host.rooms.remove" => json!({"room": 1, "name": "x"}),
         "host.rooms.send" => json!({"room": 1, "to": "all", "text": "x"}),
         "host.rooms.log" | "host.rooms.docs" | "host.rooms.end" | "host.rooms.delete" => json!({"room": 1}),
         "host.rooms.doc" => json!({"room": 1, "path": "shared/a"}),

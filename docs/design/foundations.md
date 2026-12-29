@@ -335,7 +335,7 @@ most 64 hooks and 2 MiB queued; while its adapter restarts they wait and replay 
 **Messaging between agents (rooms' core):** pull only, through the send gate alone (ADR 0044). Core types one fixed line
 that says how many messages wait; message text enters an agent only through its own `aloft room read`, fenced with a
 per-delivery nonce and acked before it is dequeued. Plugins make rooms; an agent is opened into one or joins by
-redeeming an invite. Pause, resume, remove and end are the person's, as is the auto-delivery mark, which is on at every
+redeeming an invite. Pause, resume, remove and end are the person's (a plugin removes only a member it opened, ADR 0069), as is the auto-delivery mark, which is on at every
 join (ADR 0016). A room pauses itself after a set number of deliveries without the person (Settings › Rooms, 100 by
 default) and at every restart. Messages and documents are in the store. A Codex agent runs `aloft room`, and only that,
 outside its sandbox without asking (ADR 0045).

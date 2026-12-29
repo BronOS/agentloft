@@ -40,6 +40,10 @@ pub struct Detected {
     pub models: Vec<AgentModel>,
     #[serde(default)]
     pub efforts: Vec<Choice>,
+    /// Named ways to run the agent that a plugin may ask for when it opens one (`code`, "Code Mode").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Choice>>")]
+    pub modes: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,
@@ -64,6 +68,10 @@ pub struct LaunchInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub effort: Option<String>,
+    /// One of `detect`'s `modes`, on a resume too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<String>,
     pub isolated: bool,
     /// The skill folder core built; absent when isolated or when no plugin on here has skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,6 +303,14 @@ pub struct HostAgentsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<String>,
+    /// The folder it starts in: a path in the project's folder, relative to it or whole. Absent: the project's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    /// One of its adapter's named modes (`detect`'s `modes`), for the agent's whole life.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<String>,
 }
 
 method!(
@@ -463,6 +479,7 @@ mod tests {
             terminal: TerminalId(1),
             model: None,
             effort: None,
+            mode: None,
             isolated: false,
             skills: None,
             home: None,

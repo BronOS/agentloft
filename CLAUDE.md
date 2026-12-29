@@ -277,6 +277,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - Room delivery is a property test against a model: at most one line waits per member, none while the room is paused or
   the member's automatic delivery is off (`delivery_property`, `daemon/src/rooms/book_tests.rs`). No room text reaches
   stderr or `access.log` (`daemon/tests/rooms.rs`).
+- A plugin closes only the tab of a member it opened into its room, and never one the person ever typed in or sent a text to, across
+  restarts (ADR 0069; `a_plugin_lets_go_of_the_members_it_opened`, `what_the_person_did_in_a_member_s_tab_outlives_the_daemon`,
+  `daemon/tests/rooms.rs`).
 - A file page's key goes only to the window that loads it: in no file, log, event or frame to anyone else
   (`a_file_page_s_key_goes_only_to_the_window_that_loads_it`, `daemon/tests/no_secret_anywhere.rs`).
 - The window's CSP frames only its own origin, so a plugin's page cannot leave with what it shows; only `/page-frame`

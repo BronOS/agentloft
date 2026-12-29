@@ -1,7 +1,7 @@
 # 0044. Rooms deliver through the send gate alone, and keep their documents in the store
 
 Status: accepted (2026-12-22, Step 3.5; Oleg approved the design of rooms). Replaces the Stop-hook delivery that
-foundations §4 and `docs/v1-invariants.md` §3 took over from cc-cockpit.
+foundations §4 and `docs/v1-invariants.md` §3 took over from cc-cockpit. ADR 0069 lets a plugin remove a member it opened.
 
 ## Context
 In cc-cockpit an agent learned of room messages in two ways: an answer to Claude's Stop hook ("messages are waiting"),

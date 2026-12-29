@@ -46,7 +46,7 @@ pub(crate) fn origin_from(text: &str) -> AgentOrigin {
 pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<TerminalId, AgentRow>> {
     let mut stmt = c.prepare(
         "SELECT terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at,
-                label, mark, name
+                label, mark, name, typed, mode
          FROM agents",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -56,6 +56,7 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
             (r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, Option<String>>(7)?),
             (r.get::<_, u32>(8)?, r.get::<_, Option<u32>>(9)?, r.get::<_, Option<i64>>(10)?),
             (r.get::<_, Option<String>>(11)?, r.get::<_, Option<String>>(12)?, r.get::<_, Option<String>>(13)?),
+            (r.get::<_, bool>(14)?, r.get::<_, Option<String>>(15)?),
         ))
     })?;
     let mut out = HashMap::new();
@@ -66,6 +67,7 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
             (origin, isolated, session),
             (run, pid, started_at),
             (label, mark, name),
+            (typed, mode),
         ) = row?;
         out.insert(
             TerminalId(id),
@@ -82,6 +84,8 @@ pub(super) fn load(c: &rusqlite::Connection) -> rusqlite::Result<HashMap<Termina
                 label,
                 mark,
                 name,
+                typed,
+                mode,
             }
             .fail_closed(),
         );
@@ -200,13 +204,13 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
     tx.execute(
         "INSERT INTO agents
              (terminal_id, adapter, agent, model, effort, origin_json, isolated, session, run, pid, started_at, label,
-              mark, name)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+              mark, name, typed, mode)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (terminal_id) DO UPDATE SET
              adapter = excluded.adapter, agent = excluded.agent, model = excluded.model, effort = excluded.effort,
              origin_json = excluded.origin_json, isolated = excluded.isolated, session = excluded.session,
              run = excluded.run, pid = excluded.pid, started_at = excluded.started_at, label = excluded.label,
-             mark = excluded.mark, name = excluded.name",
+             mark = excluded.mark, name = excluded.name, typed = excluded.typed, mode = excluded.mode",
         params![
             id.0,
             row.adapter.as_ref().map(|p| &p.0),
@@ -222,6 +226,8 @@ pub(super) fn save(tx: &rusqlite::Transaction<'_>, id: TerminalId, row: &AgentRo
             row.label,
             row.mark,
             row.name,
+            row.typed,
+            row.mode,
         ],
     )?;
     Ok(())
@@ -265,6 +271,7 @@ impl SqlDomains {
         let _emit = self.emitting();
         let before = self.read().agents.get(&id).cloned().ok_or(DomainError::NotFound)?;
         row.isolated |= before.isolated;
+        row.typed |= before.typed;
         let row = row.fail_closed();
         self.store.transact(|tx| {
             save(tx, id, &row)?;
@@ -272,6 +279,22 @@ impl SqlDomains {
         })?;
         if let Some(slot) = self.write().agents.get_mut(&id) {
             *slot = row;
+        }
+        Ok(())
+    }
+
+    /// The person typed in tab `id`: only that column, so nothing else kept of the tab meanwhile is lost.
+    pub(crate) fn set_agent_typed(&self, id: TerminalId) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        if self.read().agents.get(&id).is_none_or(|r| r.typed) {
+            return Ok(());
+        }
+        self.store.transact(|tx| {
+            tx.execute("UPDATE agents SET typed = 1 WHERE terminal_id = ?1", [id.0])?;
+            Ok::<_, DomainError>(())
+        })?;
+        if let Some(row) = self.write().agents.get_mut(&id) {
+            row.typed = true;
         }
         Ok(())
     }
@@ -342,6 +365,8 @@ mod tests {
             label: None,
             mark: None,
             name: None,
+            typed: false,
+            mode: None,
         }
     }
 
@@ -368,6 +393,28 @@ mod tests {
         for bad in ["", "{}", r#"{"kind":"plugin"}"#, r#"{"kind":"agent","terminal":-1}"#, r#"{"kind":"owner!"}"#] {
             assert_eq!(origin_from(bad), AgentOrigin::Unknown, "{bad}");
         }
+    }
+
+    /// That the person typed there is kept at once and for good: over a row read before it, and across a restart.
+    #[test]
+    fn that_the_person_typed_is_kept_for_the_tab_s_life() {
+        let data = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let (typed, untouched);
+        {
+            let d = SqlDomains::open(data.path(), clock()).unwrap();
+            let p = d.add(work.path().to_path_buf()).unwrap().id;
+            typed = agent_tab(&d, &p, AgentRow { mode: Some("code".into()), ..row(AgentOrigin::Owner, false) });
+            untouched = agent_tab(&d, &p, row(AgentOrigin::Owner, false));
+            let before = d.agent_row(typed).unwrap();
+            d.agent_typed(typed).unwrap();
+            d.put_agent(typed, before).unwrap();
+            assert!(d.agent_row(typed).unwrap().typed);
+        }
+        let d = SqlDomains::open(data.path(), clock()).unwrap();
+        let kept = d.agent_row(typed).unwrap();
+        assert_eq!((kept.typed, kept.mode.as_deref()), (true, Some("code")));
+        assert!(!d.agent_row(untouched).unwrap().typed);
     }
 
     /// The row lives with its terminal: kept across a reopen, its isolation never lifted, a stale run's session
@@ -419,6 +466,7 @@ mod tests {
             signed_in: Some(true),
             models: vec![],
             efforts: vec![],
+            modes: vec![],
             note: None,
             unusable: None,
         };

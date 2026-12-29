@@ -123,6 +123,8 @@ export function agents(host: Host, router: Router, routes: OutcomeRoutes): Agent
         effort: options.effort,
         place: options.place,
         name: options.name,
+        cwd: options.cwd,
+        mode: options.mode,
       }, options);
       return opened(host, r);
     },

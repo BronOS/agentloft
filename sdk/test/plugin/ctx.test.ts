@@ -437,6 +437,13 @@ describe('ctx', () => {
     assert.equal(await ctx.rooms.docs(room).get('shared/plan.md'), 'plan')
     assert.deepEqual(rpc.of('host.rooms.doc')[0]!.params, { room: 3, path: 'shared/plan.md' })
     await rejectsWith(ctx.rooms.send(room, 'all', 5 as unknown as string), 'badParams')
+    rpc.answer('host.rooms.remove', { closed: true })
+    assert.deepEqual(await ctx.rooms.remove(room, 'bob', { close: true }), { closed: true })
+    assert.deepEqual(rpc.of('host.rooms.remove')[0]!.params, { room: 3, name: 'bob', close: true })
+    rpc.answer('host.rooms.open', { terminal: 9, sub: 1 })
+    await ctx.rooms.open(room, { agent: 'claude', name: 'bob', cwd: 'trees/bob', mode: 'code' })
+    const { cwd, mode } = rpc.of('host.rooms.open')[0]!.params as { cwd: string; mode: string }
+    assert.deepEqual([cwd, mode], ['trees/bob', 'code'])
   })
 
   it('errors and deadlines', T, async () => {

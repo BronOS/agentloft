@@ -12,6 +12,15 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
    it works.
 
+## In main for the next release: what Team needs (2026-12-29)
+
+`rooms.remove` with `close`, and `cwd` and `mode` for an agent a plugin opens (ADR 0069), beside what Inbox and Vault brought. Team's
+own half is the branch `let-go` of `../agentloft-team`; its messages say "agentloft 0.5". The owner tries `aloft team fire`, a
+member in a worktree and Code Mode after the update: no real agent has run them yet.
+
+The suites on the Mac before the merge, all green: `cargo test` 2,179; the client 1,287; the SDK 294; the desktop's own 148 and
+66 of its windows; Playwright 1,065 in Chromium and WebKit.
+
 ## 0.4.0: notes on a file, and two fixes in terminals
 
 The owner asked for all of it on 2026-12-28, tried it the same day in a throwaway copy with the stand-in, and approved

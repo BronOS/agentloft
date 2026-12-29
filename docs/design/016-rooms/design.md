@@ -45,6 +45,7 @@ already waits for a half-typed prompt and for the person's own turn. So:
 
 ## 3. Pause
 
+- A plugin takes out only a member it opened, and closes its tab only when the person never typed there (ADR 0069).
 - Pause, Resume, Remove, End and "Deliver automatically" are methods only an owner's window may call. An agent, a
   plugin, a guest and the `aloft` command cannot. They widen no access, so the desktop app shows no system dialog.
 - **Auto-pause:** the room counts typed lines since the person last pressed Enter in a member's tab or pressed Resume.
@@ -145,7 +146,7 @@ more of them as settings in Step 4.
 
 - A property test of delivery against a model: at most one line waiting, none while paused, after removal or with
   automatic delivery off, and every message read at least once and never lost, also across a restart.
-- The grant matrix: only an owner's window pauses, resumes or removes; a plugin reaches its own rooms only.
+- The grant matrix: only an owner's window pauses, resumes or removes any member; a plugin reaches its own rooms only.
 - The fence: no message text can forge a header or an end line. No room text in the gate, stderr or `access.log`.
 - End to end in Chromium, WebKit and Electron with stand-in agents, one as Claude and one as Codex: the brief's six
   checks.

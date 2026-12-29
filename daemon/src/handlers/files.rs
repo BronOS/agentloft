@@ -204,6 +204,7 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
         colours: s.appearance(call.connection).unwrap_or_default(),
         cwd: None,
         name: None,
+        mode: None,
         file: Some(TabFile {
             path: run.file.path.clone(),
             agent_opens: u32::from(run.from.is_some()),

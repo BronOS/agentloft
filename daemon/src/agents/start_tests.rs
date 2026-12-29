@@ -247,6 +247,7 @@ fn open_launch(p: &ProjectId, launch: Launch) -> Open {
         cwd: None,
         file: None,
         name: None,
+        mode: None,
     }
 }
 
@@ -318,6 +319,7 @@ async fn an_unlisted_model_starts_nothing() {
         signed_in: Some(true),
         models: vec![AgentModel { id: "opus".into(), label: "Opus".into(), efforts: vec![choice("max")] }],
         efforts: vec![],
+        modes: vec![],
         note: None,
         unusable: None,
     };
@@ -326,6 +328,31 @@ async fn an_unlisted_model_starts_nothing() {
     assert_eq!(refused, Err(Refused::NotListed(detect::NotListed::Model("gpt-4".into()))));
     let refused = start(&r, AgentOrigin::Owner, open(&r.p, Some("opus"), Some("low"))).await;
     assert_eq!(refused, Err(Refused::NotListed(detect::NotListed::Effort("low".into()))));
+    assert!(r.hosts.kinds().is_empty(), "the adapter was never asked");
+    no_tab_left(&r);
+}
+
+/// A guest's work runs in no named mode: isolation was checked against the agent's plain one.
+#[tokio::test]
+async fn an_isolated_agent_takes_no_mode() {
+    let r = rig(true, Backends::default(), Default::default());
+    let code = Choice { id: "code".into(), label: "Code Mode".into() };
+    let detected = Detected {
+        installed: true,
+        version: None,
+        signed_in: Some(true),
+        models: vec![],
+        efforts: vec![],
+        modes: vec![code],
+        note: None,
+        unusable: None,
+    };
+    r.d.set_detected(&PluginId(ADAPTER.into()), &detected, 1).unwrap();
+    let asked = Open { mode: Some("code".into()), ..open(&r.p, None, None) };
+    assert_eq!(start(&r, guest(), asked).await, Err(Refused::IsolatedInMode));
+    let unlisted = Open { mode: Some("other".into()), ..open(&r.p, None, None) };
+    let refused = start(&r, AgentOrigin::Owner, unlisted).await;
+    assert_eq!(refused, Err(Refused::NotListed(detect::NotListed::Mode("other".into()))));
     assert!(r.hosts.kinds().is_empty(), "the adapter was never asked");
     no_tab_left(&r);
 }
@@ -372,6 +399,8 @@ fn a_guest_origin_never_launders_into_owner() {
         label: None,
         mark: None,
         name: None,
+        typed: false,
+        mode: None,
     };
     let tab = |origin| {
         let launch = Launch::Agent { agent: AgentId(AGENT.into()), model: None, effort: None };
@@ -416,7 +445,7 @@ fn a_guest_origin_never_launders_into_owner() {
     }
 }
 
-/// A resume tells the adapter the session and never a model or an effort.
+/// A resume tells the adapter the session and the mode, and never a model or an effort.
 #[test]
 fn resume_input_has_no_model() {
     let row = AgentRow {
@@ -432,6 +461,8 @@ fn resume_input_has_no_model() {
         label: None,
         mark: None,
         name: None,
+        typed: false,
+        mode: Some("code".into()),
     };
     let (p, dir) = (ProjectId("p".into()), std::path::Path::new("/w"));
     let session = SessionId::parse("s-1").unwrap();
@@ -439,8 +470,9 @@ fn resume_input_has_no_model() {
         panic!()
     };
     assert_eq!((r.launch.model, r.launch.effort, r.session_id), (None, None, session));
+    assert_eq!(r.launch.mode.as_deref(), Some("code"));
     let CallPayload::AgentLaunch(l) = launch_input(&row, TerminalId(3), &p, dir, None, None, None) else { panic!() };
-    assert_eq!((l.model.as_deref(), l.effort.as_deref()), (Some("opus"), Some("max")));
+    assert_eq!((l.model.as_deref(), l.effort.as_deref(), l.mode.as_deref()), (Some("opus"), Some("max"), Some("code")));
 }
 
 /// An earlier run is ended only when its leader is the process kept: a pid now another program's is never touched.
@@ -655,6 +687,7 @@ async fn a_failed_check_is_failed_until_one_answers() {
         signed_in: None,
         models: vec![],
         efforts: vec![],
+        modes: vec![],
         note: None,
         unusable: None,
     };
@@ -763,6 +796,7 @@ fn an_agent_shows_what_its_last_check_found() {
         signed_in,
         models: vec![AgentModel { id: "opus".into(), label: "Opus".into(), efforts: vec![] }],
         efforts: vec![Choice { id: "high".into(), label: "High".into() }],
+        modes: vec![],
         note: Some("words".into()),
         unusable: None,
     };
@@ -805,6 +839,8 @@ pub(crate) fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, lea
         label: None,
         mark: None,
         name: None,
+        typed: false,
+        mode: None,
     }
 }
 

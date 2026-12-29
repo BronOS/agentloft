@@ -149,6 +149,7 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
         ...(signedIn === undefined ? {} : { signedIn }),
         models: [...MODELS],
         efforts: f.efforts,
+        modes: [{ id: "code", label: "Code Mode" }],
       };
       if (f.missing.length) {
         // Unusable until updated: core shows the agent as failed with these words.
@@ -165,15 +166,14 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
       const sessionId = crypto.randomUUID();
       const argv = argvFor(input, sessionId, null);
       gate(f, argv);
-      // No env: the person's own subprocess scrub stands; the daemon knows a token-less aloft by its terminal.
-      return { argv, sessionId };
+      return { argv, sessionId, ...envOf(input) };
     },
 
     async resume(input: ResumeInput): Promise<AdapterLaunch> {
       const f = await need();
       const argv = argvFor(input, input.sessionId, input.sessionId);
       gate(f, argv);
-      return { argv };
+      return { argv, ...envOf(input) };
     },
 
     onHook(input: HookInput): HookAnswer {
@@ -202,6 +202,12 @@ export function claudeAdapter(ctxOf: () => Ctx): AgentAdapter {
       return kept.reply;
     },
   };
+}
+
+/** What the mode needs, and nothing else: the person's own subprocess scrub stands; the daemon knows a token-less aloft by
+ * its terminal. */
+function envOf(input: LaunchInput): { env?: Record<string, string> } {
+  return input.mode === "code" ? { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } } : {};
 }
 
 /** The subagent a hook came from (its agent_id), or null for the agent's own. */

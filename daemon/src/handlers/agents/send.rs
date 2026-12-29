@@ -55,6 +55,8 @@ pub fn register(r: &mut Router<State>) {
             notes: p.file.is_some() || item.is_some(),
         };
         // The owner reaches every project.
+        // Before it goes: a plugin that lets this agent go now leaves the tab.
+        s.keep_typed(p.terminal);
         let sent = send(s, caller, AgentsSend::NAME, AgentsSend::CAPABILITY, req, &|_| true)?;
         Ok(AgentsSendResult { send: sent.id })
     });
@@ -92,6 +94,11 @@ pub fn register(r: &mut Router<State>) {
             typed: None,
             notes: false,
         };
+        // The person's own command, through a plugin (`aloft agent send` in their shell).
+        let by = caller.cause().filter(|c| !c.is_guest()).map(|c| c.principal);
+        if reached && matches!(by, Some(FromPrincipal::Owner | FromPrincipal::LocalShell)) {
+            s.keep_typed(p.terminal);
+        }
         let sent = send(s, caller, HostAgentsSend::NAME, HostAgentsSend::CAPABILITY, req, &may)?;
         Ok(AgentsSendResult { send: sent.id })
     });

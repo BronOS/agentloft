@@ -4,14 +4,14 @@
 use agentloft_protocol::{
     Capability, ErrorCode, HostAgentsOpenParams, HostRoomsCreate, HostRoomsCreateResult, HostRoomsDelete, HostRoomsDoc,
     HostRoomsDocs, HostRoomsEnd, HostRoomsInvite, HostRoomsInviteResult, HostRoomsList, HostRoomsListResult,
-    HostRoomsLog, HostRoomsOpen, HostRoomsPutDoc, HostRoomsSend, LayoutItem, MoveTo, RoomInfo, RoomMemberPlace,
-    RoomParty, WireError,
+    HostRoomsLog, HostRoomsOpen, HostRoomsPutDoc, HostRoomsRemove, HostRoomsRemoveResult, HostRoomsSend, LayoutItem,
+    MoveTo, RoomInfo, RoomMemberPlace, RoomParty, WireError,
 };
 use agentloft_protocol::{Empty, RoomDocResult, RoomDocsResult, RoomId, RoomMessagesResult};
 use futures_util::FutureExt;
 
 use super::files::host_of;
-use super::host_agents::{reach, start_agent};
+use super::host_agents::{agent_of, agent_reaches, reach, start_agent};
 use crate::access::{Identity, Resolved, allows};
 use crate::ports::{DomainError, LayoutChange};
 use crate::rooms::book::{MAX_MEMBERS, Member};
@@ -102,6 +102,8 @@ pub fn register(r: &mut Router<State>) {
                 effort: p.effort,
                 place: p.place,
                 name: Some(p.name.clone()),
+                cwd: p.cwd,
+                mode: p.mode,
             };
             let opened = start_agent(&s, &call.identity, call.cause.as_ref(), open, otherwise).await?;
             let mut member = Member::new(p.name, p.coordinator);
@@ -122,6 +124,34 @@ pub fn register(r: &mut Router<State>) {
             Ok(opened)
         }
         .boxed()
+    });
+    // Only a member this room's plugin opened: one that joined by itself is the person's to take out (ADR 0069).
+    r.add::<HostRoomsRemove>(|s, caller, p| {
+        let cause = caller.cause();
+        let room = own(s, &caller.identity, cause.as_ref(), p.room)?;
+        let member = room.members.into_iter().find(|m| m.name == p.name);
+        let member = member.ok_or_else(|| bad("that room has no member of this name"))?;
+        if !member.opened {
+            return Err(HandlerError(WireError::new(
+                ErrorCode::Refused,
+                "that member joined by itself: the person takes it out",
+            )));
+        }
+        let t = member.terminal;
+        // An agent's act closes only a tab it reaches: not one the person moved into a panel.
+        let mut closed = p.close && agent_reaches(s, cause.as_ref(), t) && s.bar_untyped(t);
+        let unbar = || s.terminal(t).inspect(|l| l.unbar_keys());
+        if let Err(e) = s.desk.let_go(t, agent_of(cause.as_ref()), closed) {
+            unbar();
+            return Err(e.into());
+        }
+        if closed && let Err(e) = s.close(t) {
+            eprintln!("rooms: terminal {} of a member let go did not close: {}", t.0, e.0.message);
+            unbar();
+            s.desk.tell_removed(t);
+            closed = false;
+        }
+        Ok(HostRoomsRemoveResult { closed })
     });
     r.add::<HostRoomsInvite>(|s, caller, p| {
         let room = own(s, &caller.identity, caller.cause().as_ref(), p.room)?;

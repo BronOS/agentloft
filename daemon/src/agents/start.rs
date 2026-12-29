@@ -42,6 +42,8 @@ pub enum Refused {
     /// A guest's act: no agent starts for one.
     GuestCause,
     NotListed(detect::NotListed),
+    /// A named mode for an agent that must be isolated: isolation is a promise no other mode was checked against.
+    IsolatedInMode,
     /// The start needs isolation and the adapter has no isolated mode.
     NoIsolatedMode,
     /// A guest's work in a folder the agent does not trust (an error or no answer in time is the same).
@@ -59,6 +61,8 @@ impl Refused {
             Refused::GuestCause => "a guest's act starts no agent".into(),
             Refused::NotListed(detect::NotListed::Model(m)) => format!("the model {m} is not in the agent's list"),
             Refused::NotListed(detect::NotListed::Effort(e)) => format!("the effort {e} is not in the agent's list"),
+            Refused::NotListed(detect::NotListed::Mode(m)) => format!("the mode {m} is not in the agent's list"),
+            Refused::IsolatedInMode => "an isolated agent runs in no other mode".into(),
             Refused::NoIsolatedMode => "this agent has no isolated mode, which a guest's work needs".into(),
             Refused::Untrusted => "the agent does not trust this folder for a guest's work".into(),
             Refused::Adapter(why) => format!("the agent's adapter: {why}"),
@@ -198,6 +202,13 @@ pub fn origin_of(state: &State, who: &Identity, cause: Option<&CallFrom>) -> Res
     })
 }
 
+/// `asked` as the disk has it now, when it is a folder in the project's: links followed on both sides.
+pub fn inside(project: &Path, asked: &Path) -> Option<PathBuf> {
+    let real = |p: &Path| p.canonicalize().ok().filter(|p| p.is_dir());
+    let root = real(project)?;
+    real(&project.join(asked)).filter(|d| d.starts_with(root))
+}
+
 /// Whether an origin may reach outside its terminal; any other is isolated.
 pub fn unbound(origin: &AgentOrigin) -> bool {
     matches!(origin, AgentOrigin::Owner | AgentOrigin::Plugin(_) | AgentOrigin::Agent(_))
@@ -255,6 +266,7 @@ pub fn launch_input(
         terminal: id,
         model: if resume.is_some() { None } else { row.model.clone() },
         effort: if resume.is_some() { None } else { row.effort.clone() },
+        mode: row.mode.clone().filter(|_| !row.isolated),
         isolated: row.isolated,
         skills: skills.map(text),
         home: home.map(text),
@@ -454,7 +466,8 @@ pub async fn open_as(
     by: Identity,
     open: crate::state::Open,
 ) -> Result<(TerminalId, bool), Refused> {
-    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name, file: _ } = open;
+    let crate::state::Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name, mode, file: _ } =
+        open;
     let crate::ports::Launch::Agent { agent, model, effort } = launch else {
         return Err(Refused::Unavailable("not an agent's launch".into()));
     };
@@ -462,12 +475,16 @@ pub async fn open_as(
     let cached = detect::cached(state.records.as_ref(), adapter.id());
     let (model, effort) =
         detect::choice(cached.as_ref(), model.as_deref(), effort.as_deref()).map_err(Refused::NotListed)?;
+    let mode = detect::mode(cached.as_ref(), mode).map_err(Refused::NotListed)?;
     let folder = state.model.project(&project).ok_or_else(|| Refused::Unavailable("no such project".into()))?.folder;
     let dir = cwd.clone().unwrap_or(folder);
     if !dir.is_dir() {
         return Err(Refused::Unavailable(format!("the folder {} is not a directory", dir.display())));
     }
     let isolated = !unbound(&origin);
+    if isolated && mode.is_some() {
+        return Err(Refused::IsolatedInMode);
+    }
     admit(&state, &adapter, isolated, &dir).await?;
     if state.is_shutting_down() {
         return Err(Refused::Unavailable(crate::state::SHUTTING_DOWN.into()));
@@ -485,6 +502,8 @@ pub async fn open_as(
         label: None,
         mark: None,
         name,
+        typed: false,
+        mode,
     };
     let launch = crate::ports::Launch::Agent { agent, model: row.model.clone(), effort: row.effort.clone() };
     let title = title.or_else(|| Some(adapter.decl.label.clone()));
@@ -750,7 +769,12 @@ async fn run_again_inner(
     if old.as_ref().is_some_and(|l| l.is_closing() || l.exited().is_none()) {
         return Err(gone("the tab is still running"));
     }
-    let dir = state.dir_of(&record).filter(|d| d.is_dir()).ok_or_else(|| gone("the tab's folder is gone"))?;
+    // The folder it was opened in, or none: an agent of a worktree that is gone never works in the main checkout instead.
+    let dir = match &record.cwd {
+        Some(cwd) => state.model.project(&record.project).and_then(|p| inside(&p.folder, cwd)),
+        None => state.dir_of(&record).filter(|d| d.is_dir()),
+    };
+    let dir = dir.ok_or_else(|| gone("the tab's folder is gone"))?;
     let row = state.records.agent_row(id).ok_or((Refused::NoAdapter(AgentId(String::new())), AgentNote::NoAdapter))?;
     let no_adapter = || (Refused::NoAdapter(row.agent.clone()), AgentNote::NoAdapter);
     let adapter = match &row.adapter {

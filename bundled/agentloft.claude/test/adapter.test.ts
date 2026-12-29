@@ -101,6 +101,7 @@ Deno.test("detect: its calls, signed in, models and efforts", async () => {
     signedIn: true,
     models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }, { id: "haiku", label: "Haiku" }],
     efforts: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }],
+    modes: [{ id: "code", label: "Code Mode" }],
   });
 });
 
@@ -182,6 +183,9 @@ Deno.test("launch and resume", async () => {
   eq(l.homeFiles, undefined);
   const r = await a.resume({ ...INPUT, sessionId: "s-9" });
   eq([r.argv.slice(0, 3), r.env, r.sessionId], [["claude", "--resume", "s-9"], undefined, undefined]);
+  const env = { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" };
+  eq((await a.launch({ ...INPUT, mode: "code" })).env, env);
+  eq((await a.resume({ ...INPUT, mode: "code", sessionId: "s-9" })).env, env, "a resumed run is in it too");
   const none = standIn({ path: null });
   let code = "";
   try {

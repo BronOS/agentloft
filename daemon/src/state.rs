@@ -207,6 +207,8 @@ pub struct Open {
     pub cwd: Option<std::path::PathBuf>,
     /// The agent's name its opener (a plugin) gave it: never the person's title. Agents only.
     pub name: Option<String>,
+    /// The adapter's named mode a plugin asked for. Agents only.
+    pub mode: Option<String>,
     /// The file its command runs for: a terminal that runs the same command for it is answered instead.
     pub file: Option<agentloft_protocol::TabFile>,
 }
@@ -550,7 +552,7 @@ impl State {
 
     /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
     pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
-        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _, file } = open;
+        let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _, mode: _, file } = open;
         if let Launch::Agent { agent, .. } = &launch {
             return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
         }
@@ -1049,6 +1051,22 @@ impl State {
     /// Whether tab `id` has no process (stopped, or its folder missing).
     pub fn is_dormant(&self, id: TerminalId) -> bool {
         self.dormant.lock().expect("dormant lock").contains_key(&id)
+    }
+
+    /// Keeps that the person typed in agent tab `id`, or sent its agent a text: once, and for the tab's life. False: the
+    /// store would not, and the next key tries again.
+    pub fn keep_typed(&self, id: TerminalId) -> bool {
+        let kept = self.records.agent_typed(id);
+        if let Err(e) = &kept {
+            eprintln!("agents: terminal {}: that the person typed there was not kept: {e:?}", id.0);
+        }
+        kept.is_ok()
+    }
+
+    /// Whether a plugin may close agent tab `id`: the person never typed there, in any run. No key goes in from here on.
+    /// What is not known counts as typed.
+    pub fn bar_untyped(&self, id: TerminalId) -> bool {
+        self.records.agent_row(id).is_some_and(|r| !r.typed) && self.terminal(id).is_none_or(|l| l.bar_keys())
     }
 
     /// `terminal.close`: claims the tab (from then on no run of it registers, so a Run again or a restore that is

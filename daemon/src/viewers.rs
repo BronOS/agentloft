@@ -161,6 +161,10 @@ struct Inner {
     answer: Option<Answer>,
     /// How often somebody typed here in this run: an input with a key in it, not only a terminal's replies.
     keyed: u64,
+    /// That somebody typed here is kept with the tab.
+    keys_kept: bool,
+    /// A plugin closes this tab, where nobody typed: no key goes in any more.
+    barred: bool,
     /// The person's latest submit in this run.
     submit: Option<crate::agents::Submit>,
     /// When the person last pressed Enter or Ctrl-C in this run.
@@ -826,6 +830,28 @@ impl Live {
         self.lock().keyed
     }
 
+    /// Whether somebody typed here in this run and it is not kept yet ([`Live::keys_kept`]).
+    pub fn keys_to_keep(&self) -> bool {
+        let inner = self.lock();
+        inner.keyed > 0 && !inner.keys_kept
+    }
+
+    pub fn keys_kept(&self) {
+        self.lock().keys_kept = true;
+    }
+
+    /// Lets nobody type here from now on, when nobody has in this run: a plugin closes the tab. False: somebody typed.
+    pub fn bar_keys(&self) -> bool {
+        let mut inner = self.lock();
+        inner.barred |= inner.keyed == 0;
+        inner.barred
+    }
+
+    /// The close failed: the tab is the person's again.
+    pub fn unbar_keys(&self) {
+        self.lock().barred = false;
+    }
+
     /// The size, and the colours, are the typist's: before what they type.
     pub fn about_to_type(&self, connection: ConnectionId, colours: Option<Colours>) -> Result<(), HandlerError> {
         {
@@ -858,6 +884,9 @@ impl Live {
             let mut inner = self.lock();
             if inner.exited.is_some() {
                 return Err(HandlerError::failed("terminal exited"));
+            }
+            if inner.barred {
+                return Err(HandlerError::failed("terminal closed"));
             }
             let Some(data) = keys(&inner.gate_view(&self.terminal), inner.keyed) else { return Ok(false) };
             let data = &*data;

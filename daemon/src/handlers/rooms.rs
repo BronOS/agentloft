@@ -69,7 +69,7 @@ pub fn register(r: &mut Router<State>) {
     r.add::<RoomJoin>(|s, caller, p| join(s, terminal(caller)?, p.invite.trim()));
     r.add::<RoomLeave>(|s, caller, _| {
         let (terminal, _) = seat(s, caller)?;
-        let does = s.rooms.leave_room(terminal, Some("it left the room"), s.desk.now())?;
+        let does = s.rooms.leave_room(terminal, Some("it left the room"), None, s.desk.now())?;
         s.desk.act(does);
         Ok(Empty {})
     });
