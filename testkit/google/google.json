@@ -1,9 +1,15 @@
 {
   "email": "sam@harbor.example",
+  "now": "2026-12-28T12:00:00Z",
+  "labels": [
+    {
+      "id": "Label_7",
+      "name": "Work/Clients"
+    }
+  ],
   "threads": [
     {
       "id": "18f0a1",
-      "historyId": "1000",
       "messages": [
         {
           "id": "18f0a1",
@@ -12,7 +18,6 @@
             "INBOX"
           ],
           "snippet": "The deploy is off until Monday.",
-          "historyId": "1000",
           "internalDate": "1798106400000",
           "payload": {
             "mimeType": "text/plain",
@@ -44,7 +49,6 @@
             "UNREAD"
           ],
           "snippet": "One more thing: the logs are in the usual folder.",
-          "historyId": "1000",
           "internalDate": "1798279200000",
           "payload": {
             "mimeType": "text/plain",
@@ -72,7 +76,6 @@
     },
     {
       "id": "18f0b1",
-      "historyId": "1000",
       "messages": [
         {
           "id": "18f0b1",
@@ -83,7 +86,6 @@
             "CATEGORY_UPDATES"
           ],
           "snippet": "Your invoice for December is ready.",
-          "historyId": "1000",
           "internalDate": "1798365600000",
           "payload": {
             "mimeType": "text/plain",
@@ -111,16 +113,15 @@
     },
     {
       "id": "18f0c1",
-      "historyId": "1000",
       "messages": [
         {
           "id": "18f0c1",
           "threadId": "18f0c1",
           "labelIds": [
-            "INBOX"
+            "INBOX",
+            "Label_7"
           ],
           "snippet": "Lunch on Thursday?",
-          "historyId": "1000",
           "internalDate": "1798192800000",
           "payload": {
             "mimeType": "text/plain",

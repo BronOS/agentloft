@@ -257,3 +257,51 @@ test('a sign-in that ends at Google, and an API that is off', async ({ context, 
   await expect(who(page)).toHaveText('sam@harbor.example')
   await expect(card(page).locator('#problem')).toBeHidden()
 })
+
+test('From: Inbox, Primary only, or a label by its name; one that Gmail does not have is said, and put right', async ({ context, page }) => {
+  await start(context, page)
+  await signedIn(context, page)
+  const from = page.getByRole('combobox', { name: 'From', exact: true })
+  const label = page.getByRole('textbox', { name: 'Label', exact: true })
+  await expect(from).toHaveValue('inbox')
+  await expect(from.getByRole('option')).toHaveText(['Inbox', 'Inbox, Primary only', 'A label…'])
+  await expect(card(page).locator('#problem')).toBeHidden()
+  await shots(page, 'from-inbox')
+  await from.selectOption('primary')
+  await expect(card(page).locator('#problem')).toBeHidden()
+
+  // The label is asked for in words before one is written.
+  await from.selectOption('label')
+  await expect(problem(page)).toContainText('Which label?')
+  await label.fill('Work/Client')
+  await label.press('Enter')
+  await expect(problem(page)).toContainText('Gmail has no label “Work/Client”')
+  await expect(who(page)).toHaveText('sam@harbor.example')
+  await shots(page, 'from-missing-label')
+  const { violations } = await new AxeBuilder({ page }).include('.sv').analyze()
+  expect(violations).toEqual([])
+
+  // Made in Gmail meanwhile: Check again is enough.
+  g.gmail({ labels: [{ id: 'Label_7', name: 'Work/Client' }] })
+  await button(page, 'Check again').click()
+  await expect(card(page).locator('#problem')).toBeHidden()
+  g.gmail({})
+  await label.fill('Work/Clients')
+  await label.press('Enter')
+  // Whichever the first look finds, the list is the label's in the end, and nothing is wrong with it.
+  await expect.poll(() => g.written().some(([f, text]) => f.includes('agentloft.db') && text.includes('Lunch'))).toBe(true)
+  await expect(card(page).locator('#problem')).toBeHidden()
+  await shots(page, 'from-label')
+
+  // The list is kept in the plugin's storage, and a mail is in no log.
+  const mail = ['Lunch on Thursday', 'tom@harbor.example', 'mira@harbor.example', 'Your invoice for December']
+  for (const s of mail) {
+    expect(g.daemon.stderr().includes(s), 'the daemon wrote a mail to stderr').toBe(false)
+    expect(g.written().filter(([f, text]) => !f.includes('agentloft.db') && text.includes(s)).map(([f]) => f)).toEqual([])
+  }
+  // Sign out takes it away.
+  await button(page, 'Sign out').click()
+  await expect(who(page)).toHaveText('Not signed in')
+  await page.reload()
+  await expect(card(page).locator('#problem')).toBeHidden()
+})

@@ -189,23 +189,23 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
   `bundled/agentloft.gmail/backend/{poll,model,feed,readstate,mime,entities,limit}.js` with tests
 - Modify: `bundled/agentloft.gmail/{plugin.json,backend/main.ts}`
 
-- [ ] `inbox-feed` version 1 written down as a contract: methods, events, items and states as in the design, and a limit for
+- [x] `inbox-feed` version 1 written down as a contract: methods, events, items and states as in the design, and a limit for
       each field, so that a page of 200 of the largest items fits in one message. A page names the list's generation: a list
       that changed is read again from the start. `open` takes where and the agent for Send; `signIn` answers at once, and how
       it ended comes as `sync`
-- [ ] ➕ the setting **From**, as in the approved mock-up (`docs/ux/screens/inbox.html`, Gmail's settings, "Which mail"): Inbox
+- [x] ➕ the setting **From**, as in the approved mock-up (`docs/ux/screens/inbox.html`, Gmail's settings, "Which mail"): Inbox
       (the default), Inbox with Primary only, or a label by its name; a label that is not there is said in plain words, and
       `describe()` names what is taken. Left out of task 5 because the plan did not name it
-- [ ] polling as before: history first, the whole list on a change, after a 404 and every tenth time; 429, `rateLimitExceeded`
+- [x] polling as before: history first, the whole list on a change, after a 404 and every tenth time; 429, `rateLimitExceeded`
       and 5xx make it wait longer, and it honours `Retry-After`
-- [ ] the last list is kept in storage in parts, so it is there after a restart; signed out or in error, it stays and the
+- [x] the last list is kept in storage in parts, so it is there after a restart; signed out or in error, it stays and the
       state says so
-- [ ] `setRead` marks at Gmail and tells the feed at once; when Gmail refuses, the item goes back and the caller hears why;
+- [x] `setRead` marks at Gmail and tells the feed at once; when Gmail refuses, the item goes back and the caller hears why;
       `content` gives a mail's text, and nothing when that is switched off
-- [ ] events go to each project where Gmail is on, only what changed, many items in one event; past 100 changed items one
+- [x] events go to each project where Gmail is on, only what changed, many items in one event; past 100 changed items one
       `sync` in their place; an event refused as `limited` ends in a `sync` too, never in a lost change
-- [ ] tests: paging of 1,000 items, a mail that changes while it is marked, two marks at once
-- [ ] suites green
+- [x] tests: paging of 1,000 items, a mail that changes while it is marked, two marks at once
+- [x] suites green
 
 ### Task 7: Gmail: showing one mail [model: opus]
 

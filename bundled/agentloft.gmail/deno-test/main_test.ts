@@ -33,6 +33,11 @@ async function started(kept: Record<string, string> = {}) {
   const marks = new Map<string, unknown>()
   const asked: { provider: { authUrl: string }; done: (t: unknown) => void }[] = []
   const reg = { dispose() {} }
+  let service: Record<string, Handler> = {}
+  let settings: Record<string, unknown> = { clientId: ID, from: 'inbox', label: '', days: '7', minutes: 2, fullText: true }
+  let onSettings: Handler = () => {}
+  const logged: string[] = []
+  const events: { project: string; event: string; data: { state?: { state: string } } }[] = []
   const ctx = {
     secrets: {
       get: (k: string) => Promise.resolve(secrets.get(k) ?? null),
@@ -44,12 +49,21 @@ async function started(kept: Record<string, string> = {}) {
         get: (k: string) => Promise.resolve(marks.has(k) ? { value: marks.get(k), revision: 1 } : null),
         set: (k: string, v: unknown) => (marks.set(k, v), Promise.resolve()),
         delete: (k: string) => (marks.delete(k), Promise.resolve()),
+        list: ({ prefix }: { prefix: string }) =>
+          Promise.resolve({ keys: [...marks.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, revision: 1 })) }),
       },
     },
+    services: {
+      provide: (name: string, impl: Record<string, Handler>) => ((service = impl), assertEquals(name, 'inbox-feed'), reg),
+      // deno-lint-ignore no-explicit-any -- whatever the plugin sends
+      emit: (_: string, event: string, data: any, { project }: { project: string }) => (events.push({ project, event, data }), Promise.resolve()),
+    },
+    projects: { watch: (h: Handler) => (h([{ id: 'p1' }, { id: 'p2' }]), Promise.resolve(reg)) },
+    log: { warn: (line: string) => void logged.push(line) },
     settings: {
-      get: () => Promise.resolve({ clientId: ID }),
+      get: () => Promise.resolve(settings),
       secret: () => Promise.resolve('GOCSPX-made-up'),
-      watch: (h: Handler) => (h({ clientId: ID }), Promise.resolve(reg)),
+      watch: (h: Handler) => ((onSettings = h), h(settings), Promise.resolve(reg)),
     },
     oauth: {
       authorize: (provider: { authUrl: string }) => new Promise((done) => asked.push({ provider, done })),
@@ -63,8 +77,20 @@ async function started(kept: Record<string, string> = {}) {
   }
   // deno-lint-ignore no-explicit-any -- a fake of the parts it uses
   await plugin.activate(ctx as any)
-  return { ask: (m: unknown) => on.account!(m), posted, secrets, asked }
+  return {
+    ask: (m: unknown) => on.account!(m),
+    posted,
+    secrets,
+    asked,
+    marks,
+    events,
+    logged,
+    /** A call of Inbox's. */
+    call: (method: string, args: unknown = {}, from: object = { principal: { kind: 'plugin', plugin: 'agentloft.inbox' } }) => Promise.resolve().then(() => service[method]!(args, from)),
+    set: (more: object) => onSettings(settings = { ...settings, ...more }),
+  }
 }
+const KEPT = { account: JSON.stringify({ clientId: ID, grant: 'G-1' }) }
 const settle = () => new Promise((go) => setTimeout(go, 20))
 
 Deno.test('the stand-in has the exports of the real one', async () => {
@@ -114,4 +140,62 @@ Deno.test('the read mark goes to the thread, and a thread that is gone says so',
   assertEquals(await labels(), [true, true])
   const gone = await call('setUnread', { thread: 'gone', unread: true }, { token: 'AT-1' }).catch((e) => e)
   assertEquals(gone.kind, 'notFound')
+})
+
+Deno.test('Inbox takes the list, marks and reads a mail, and hears of it in every project', async () => {
+  const p = await started(KEPT)
+  await settle()
+  const page = await p.call('snapshot')
+  assertEquals(page.items.map((i: { title: string }) => i.title), ['Your invoice for December', 'Re: The deploy is off until Monday', 'Lunch'])
+  assertEquals([page.total, page.state.state], [3, 'ok'])
+  assertEquals([...new Set(p.events.map((e) => e.project))].sort(), ['p1', 'p2'])
+  assertEquals(await p.call('describe'), { name: 'Gmail', scope: 'Inbox, last 7 days', gives: 'items', can: ['setRead', 'content', 'signIn'] })
+  const { id, rev } = page.items[1]
+  assertEquals((await p.call('content', { id, rev })).parts.length, 2)
+  const told = p.events.length
+  assertEquals(await p.call('setRead', { ids: [id], read: !page.items[1].read }), { done: [id], refused: [] })
+  await settle()
+  assertEquals(p.events.slice(told).map((e) => e.event), ['items', 'items'])
+  await plugin.deactivate?.()
+  // What is kept has no text of a mail.
+  assertEquals([p.marks.has('list'), JSON.stringify([...p.marks.values()]).includes('look at the retry')], [true, false])
+  assertEquals(p.logged, [])
+  assertEquals((await p.ask({ do: 'signOut' })).account.state, 'signedOut')
+  await settle()
+  assertEquals([[...p.marks.keys()].filter((k) => k === 'list' || k.startsWith('part/')), (await p.call('snapshot')).total], [[], 0])
+})
+
+Deno.test('a label that is missing is on the settings page and in the state', async () => {
+  const p = await started(KEPT)
+  await settle()
+  p.set({ from: 'label', label: 'Wrok' })
+  await settle()
+  assertEquals((await p.ask({ do: 'look' })).account.problem.title, 'Gmail has no label “Wrok”')
+  assertEquals((await p.call('snapshot')).state.text, 'Gmail has no label “Wrok”')
+  p.set({ label: 'work/clients' })
+  await settle()
+  assertEquals([(await p.ask({ do: 'look' })).account.problem, (await p.call('snapshot')).total], [null, 1])
+})
+
+Deno.test('a guest gets nothing, whichever plugin the call came through; open is not there yet', async () => {
+  const p = await started(KEPT)
+  await settle()
+  for (const from of [{ principal: { kind: 'plugin', plugin: 'agentloft.inbox' }, guest: 'read' }, { principal: { kind: 'guest' } }]) {
+    for (const method of ['describe', 'snapshot', 'setRead', 'content', 'signIn', 'open']) {
+      assertEquals((await p.call(method, {}, from).catch((e) => e)).code, 'refused')
+    }
+  }
+  assertEquals((await p.call('open', { id: '18f0a1', where: 'tab', agent: null }).catch((e) => e)).code, 'unavailable')
+  assertEquals(p.asked.length, 0)
+})
+
+Deno.test('Inbox starts the sign-in, and a sync says how it ended', async () => {
+  const p = await started()
+  await settle()
+  const told = p.events.length
+  assertEquals((await p.call('signIn')).started, true)
+  assertEquals(p.asked.length, 1)
+  p.asked[0]!.done(token('AT-1'))
+  await settle()
+  assertEquals(p.events.slice(told).filter((e) => e.event === 'sync').at(-1)!.data.state!.state, 'ok')
 })

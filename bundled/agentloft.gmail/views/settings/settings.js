@@ -57,7 +57,7 @@ press('sign-in', () => ask('signIn'))
 press('problem-sign-in', () => ask('signIn'))
 press('cancel', () => ask('cancel'))
 press('sign-out', () => ask('signOut'))
-press('problem-again', () => ask('check'))
+press('problem-again', () => ask('recheck'))
 press('problem-page', () => page && view.openUrl(page).catch(() => {}))
 for (const a of document.querySelectorAll('a[href]')) {
   a.addEventListener('click', (e) => {

@@ -33,7 +33,7 @@ export async function googleDaemon(): Promise<GoogleDaemon> {
   const root = mkdtempSync('/tmp/al-google-')
   const plugin = join(root, GMAIL)
   cpSync(join(ROOT, 'bundled', GMAIL), plugin, { recursive: true })
-  for (const f of ['google.js', 'google.json']) cpSync(join(STAND_IN, f), join(plugin, 'backend', f))
+  for (const f of ['google.js', 'google.json', 'mailbox.js']) cpSync(join(STAND_IN, f), join(plugin, 'backend', f))
   let daemon: Daemon
   try {
     daemon = await startDaemon({

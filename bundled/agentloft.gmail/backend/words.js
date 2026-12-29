@@ -112,6 +112,19 @@ const WORDS = {
     text: 'It has a problem, or was asked too often. Press Check again in a few minutes. If it still says so, your Google app may have used up its limit for today. You are still signed in.',
     again: true,
   },
+  // Which mail is taken: From is a label, and Gmail has none of that name.
+  noLabel: {
+    tone: 'warn',
+    title: 'Gmail has no label {label}',
+    text: 'Check its name in the settings above, and write it as it stands in Gmail. A label inside another one has both names: Work/Clients. After a change in Gmail, press Check again.',
+    again: true,
+  },
+  pickLabel: {
+    tone: 'warn',
+    title: 'Which label?',
+    text: 'From is set to a label. Write its name in the settings above, then press Check again.',
+    again: true,
+  },
   // An account without Gmail is said to get 400 "Mail service not enabled". Google does not document it
   // (https://developers.google.com/workspace/gmail/api/guides/handle-errors), so this only says that it may be so.
   odd: {
@@ -123,9 +136,9 @@ const WORDS = {
 }
 export const WHYS = Object.keys(WORDS)
 
-/** The words for a reason: { why, title, text, tone, again, signIn, page? }; null for none. */
-export function say(why) {
+/** The words for a reason: { why, title, text, tone, again, signIn, page? }; null for none. `label`: the one that is missing. */
+export function say(why, { label } = {}) {
   if (!why) return null
-  const { page, again = false, ...words } = WORDS[why] ?? WORDS.failed
-  return { why, ...words, again, signIn: !again, ...(page ? { page: PAGES[page] } : {}) }
+  const { page, again = false, title, ...words } = WORDS[why] ?? WORDS.failed
+  return { why, title: title.replace('{label}', () => (label ? `“${label}”` : 'of that name')), ...words, again, signIn: !again, ...(page ? { page: PAGES[page] } : {}) }
 }

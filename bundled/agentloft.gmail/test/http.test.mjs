@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { call, gate, GmailError, requestOf, ROUTE_NAMES } from '../backend/http.js'
+import { call, gate, GmailError, requestOf, retryOf, ROUTE_NAMES } from '../backend/http.js'
 
 const ME = 'https://gmail.googleapis.com/gmail/v1/users/me/'
 const token = 'AT-SECRET'
@@ -26,6 +26,16 @@ const why = async (work) => {
 test('every address the plugin can call is one of these', { timeout: 2000 }, async () => {
   const all = {
     profile: [[{}, 'GET', 'profile']],
+    history: [[{ start: '1000' }, 'GET', 'history?startHistoryId=1000&maxResults=1']],
+    labels: [[{}, 'GET', 'labels']],
+    threads: [
+      [{ labels: ['INBOX'], q: 'newer_than:7d' }, 'GET', 'threads?maxResults=500&labelIds=INBOX&q=newer_than%3A7d'],
+      [{ labels: ['Label_7&x=1'], q: 'a b', page: 'p&q#' }, 'GET', 'threads?maxResults=500&labelIds=Label_7%26x%3D1&q=a+b&pageToken=p%26q%23'],
+    ],
+    thread: [
+      [{ thread: '18c2f' }, 'GET', 'threads/18c2f?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject'],
+      [{ thread: '18c2f', full: true }, 'GET', 'threads/18c2f?format=full'],
+    ],
     setUnread: [
       [{ thread: '18c2f', unread: false }, 'POST', 'threads/18c2f/modify', { removeLabelIds: ['UNREAD'] }],
       [{ thread: '18c2f', unread: true }, 'POST', 'threads/18c2f/modify', { addLabelIds: ['UNREAD'] }],
@@ -72,7 +82,9 @@ test('nothing but the read mark can be written, and nothing can lead elsewhere',
   for (const [method, url, body] of no) assert.throws(() => gate({ method, url, body }), { kind: 'unsafe' }, `${method} ${url} ${body}`)
   for (const thread of ['', '../messages/send', 'a/b', 'a?b', 'a#b', '%2e', 'é', 'a'.repeat(65), 7, null, undefined]) {
     assert.throws(() => requestOf('setUnread', { thread, unread: true }), { kind: 'unsafe' }, String(thread))
+    assert.throws(() => requestOf('thread', { thread }), { kind: 'unsafe' }, String(thread))
   }
+  for (const start of ['', 'x', '1&a=1', '-1', null, undefined]) assert.throws(() => requestOf('history', { start }), { kind: 'unsafe' }, String(start))
   for (const unread of [undefined, null, 'true', 1, ['INBOX']]) assert.throws(() => requestOf('setUnread', { thread: 'a', unread }), { kind: 'unsafe' })
   for (const name of ['send', 'constructor', '__proto__', '']) assert.equal((await why(call(name, {}, { token }))).kind, 'unsafe')
   assert.deepEqual(asked, [])
@@ -122,6 +134,20 @@ test('what went wrong, by Google’s reasons, in our words', { timeout: 5000 }, 
   assert.equal((await why(call('profile', {}, { token }))).retryMs, undefined)
   answer = () => new Response('<html>a proxy’s page</html>', { status: 403 })
   assert.equal((await why(call('profile', {}, { token }))).kind, 'refused')
+})
+
+test('Retry-After, as seconds and as a date', () => {
+  const of = (more) => retryOf(new Headers(more))
+  const date = 'Mon, 28 Dec 2026 12:00:00 GMT'
+  assert.equal(of({}), undefined)
+  assert.equal(of({ 'retry-after': '120' }), 120_000)
+  // By Google's clock, not by this computer's.
+  assert.equal(of({ 'retry-after': 'Mon, 28 Dec 2026 12:02:00 GMT', date }), 120_000)
+  assert.equal(of({ 'retry-after': 'Mon, 28 Dec 2026 11:00:00 GMT', date }), 0)
+  const soon = of({ 'retry-after': new Date(Date.now() + 60_000).toUTCString() })
+  assert.ok(soon > 50_000 && soon <= 60_000, String(soon))
+  for (const broken of ['', 'soon', '-5x', 'NaN']) assert.equal(of({ 'retry-after': broken, date }), undefined, broken)
+  assert.equal(of({ 'retry-after': '99999999999' }), 86_400_000, 'a day at most')
 })
 
 test('an answer that is no JSON, is too long, never comes, or is given up', { timeout: 5000 }, async () => {

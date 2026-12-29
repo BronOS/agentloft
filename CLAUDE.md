@@ -109,16 +109,18 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `qa-agent`, `qa-send`, `qa-rooms`); see its README. None ships to users.
 - `bundled/`: the plugins that ship with the daemon (`agentloft.editor` and `agentloft.files`, the text editor and the
   tree of files, both on from the start: ADR 0059; `agentloft.gmail`, so far its sign-in at Google with the person's own
-  Google app and its settings page: `backend/http.js` is its only way to Gmail; `agentloft.claude`, `agentloft.codex`,
-  `agentloft.reply`, and
+  Google app, its settings page and its feed for Inbox: `backend/http.js` is its only way to Gmail, `source.js` looks and
+  answers, `feed.js` numbers the list and tells what changed; `agentloft.claude`, `agentloft.codex`, `agentloft.reply`, and
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
   under test knobs sees only the `bundledRoots` a test names.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
   the tests, so no test runs a real CLI; see its README.
-- `testkit/google/`: Google for the tests of `agentloft.gmail`: the sign-in and token server, and the file that takes the
-  place of the plugin's `backend/google.js`. No test reaches Google or uses a real account (`client/e2e/google.ts`).
+- `testkit/google/`: Google for the tests of `agentloft.gmail`: the sign-in and token server, the file that takes the
+  place of the plugin's `backend/google.js`, and `mailbox.js`, a mailbox that answers as Gmail's reference says. No test reaches Google or uses a real account (`client/e2e/google.ts`).
+- `testkit/inbox-feed/`: the contract `inbox-feed` (`docs/plugins/inbox-feed.md`) for the tests of both sides: good and bad
+  examples, and a small reader that follows a source's list.
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
@@ -149,7 +151,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
   install there. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
-- `docs/plugins/guide.md`: writing a plugin against the SDK.
+- `docs/plugins/guide.md`: writing a plugin against the SDK; `docs/plugins/inbox-feed.md`: the contract of a source for Inbox.
 
 ## Commands
 

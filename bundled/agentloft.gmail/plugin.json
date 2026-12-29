@@ -14,6 +14,7 @@
     "oauth": ["accounts.google.com"]
   },
   "contributes": {
+    "services": { "provides": { "inbox-feed": "1.0" } },
     "views": [{ "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] }],
     "settings": {
       "fields": [
@@ -25,6 +26,24 @@
           "maxLength": 200
         },
         { "key": "clientSecret", "type": "secret", "label": "Its secret", "description": "Kept sealed on this computer." },
+        {
+          "key": "from",
+          "type": "choice",
+          "label": "From",
+          "options": [
+            { "id": "inbox", "label": "Inbox" },
+            { "id": "primary", "label": "Inbox, Primary only" },
+            { "id": "label", "label": "A label…" }
+          ],
+          "default": "inbox"
+        },
+        {
+          "key": "label",
+          "type": "string",
+          "label": "Label",
+          "description": "Its name, as Gmail shows it. Used when From is a label.",
+          "maxLength": 300
+        },
         {
           "key": "days",
           "type": "choice",

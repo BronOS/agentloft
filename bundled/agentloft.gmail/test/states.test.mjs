@@ -112,7 +112,8 @@ test('each state: who it says is signed in, what is wrong, and the buttons', lim
     assert.equal(buttonsOf(page).filter((b) => b === 'Sign in').length <= 1, true, state)
     if (problem) seen.add(problem)
   }
-  assert.deepEqual(WHYS.filter((w) => !seen.has(w)), [], 'a reason that no state here shows')
+  // These two are about which mail is taken: test/source.test.mjs.
+  assert.deepEqual(WHYS.filter((w) => !seen.has(w)), ['noLabel', 'pickLabel'], 'a reason that no state here shows')
 })
 
 test('no words ask for a button that is not there, whatever the state', () => {

@@ -11,6 +11,10 @@ import { API, send } from './google.js'
 const ME = '/gmail/v1/users/me/'
 const TIMEOUT_MS = 20_000
 const MAX_BYTES = 8 * 1024 * 1024
+/** The headers the list needs; the others stay at Gmail. */
+const HEADERS = ['From', 'To', 'Cc', 'Subject']
+/** Longer than any wait Google asks for ("multiple hours"), so that a broken header does not stop the plugin for good. */
+const MAX_RETRY_MS = 24 * 3_600_000
 /** The only two bodies ever sent. */
 const READ = JSON.stringify({ removeLabelIds: ['UNREAD'] })
 const UNREAD = JSON.stringify({ addLabelIds: ['UNREAD'] })
@@ -38,15 +42,40 @@ function idOf(id) {
   return id
 }
 
+const historyOf = (id) => {
+  if (!/^[0-9]{1,30}$/.test(String(id))) throw unsafe('not a history id of Gmail’s')
+  return String(id)
+}
+
+/** `?a=1&b=2`: a list is the same name again for each value, and what is `undefined` is left out. */
+function query(values) {
+  const q = new URLSearchParams()
+  for (const [name, value] of Object.entries(values)) {
+    for (const v of Array.isArray(value) ? value : [value]) if (v !== undefined) q.append(name, String(v))
+  }
+  return `?${q}`
+}
+
 function unreadBody(unread) {
   if (typeof unread !== 'boolean') throw unsafe('unread is true or false')
   return unread ? UNREAD : READ
 }
 
-/** Every address the plugin can call. */
+/** Every address the plugin can call. Each is a page of https://developers.google.com/workspace/gmail/api/reference/rest/v1 */
 const ROUTES = {
-  /** Whose mailbox it is: { emailAddress, … }. */
+  /** users/getProfile. Whose mailbox it is, and where its history stands: { emailAddress, historyId }. */
   profile: { method: 'GET', path: () => 'profile' },
+  /** users.history/list. One record is enough to know that something changed since `start`; 404 when that is too long ago. */
+  history: { method: 'GET', path: (a) => `history${query({ startHistoryId: historyOf(a.start), maxResults: 1 })}` },
+  /** users.labels/list. All labels: { labels: [{ id, name, type }] }. */
+  labels: { method: 'GET', path: () => 'labels' },
+  /** users.threads/list. The threads with all of `labels` that `q` finds, 500 a page: { threads: [{ id, historyId }], nextPageToken }. */
+  threads: { method: 'GET', path: (a) => `threads${query({ maxResults: 500, labelIds: a.labels, q: a.q, pageToken: a.page })}` },
+  /** users.threads/get. A thread with its messages: their headers and labels, or `full`, with their text. */
+  thread: {
+    method: 'GET',
+    path: (a) => `threads/${idOf(a.thread)}${query(a.full ? { format: 'full' } : { format: 'metadata', metadataHeaders: HEADERS })}`,
+  },
   /** Marks a thread read or unread: { thread, unread }. */
   setUnread: { method: 'POST', path: (a) => `threads/${idOf(a.thread)}/modify`, body: (a) => unreadBody(a.unread) },
 }
@@ -136,8 +165,7 @@ function refusal(res, text) {
   const is = (...names) => reasonsOf(text).some((r) => names.includes(r))
   if (status === 401) return new GmailError('auth', 'Gmail does not take the sign-in.', { status })
   if (status === 429 || status >= 500 || (status === 403 && is('rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded'))) {
-    const seconds = Number(res.headers.get('retry-after') ?? NaN)
-    return new GmailError('busy', 'Gmail asks to wait.', { status, retryMs: seconds >= 0 ? seconds * 1000 : undefined })
+    return new GmailError('busy', 'Gmail asks to wait.', { status, retryMs: retryOf(res.headers) })
   }
   if (status === 403 && is('accessNotConfigured', 'SERVICE_DISABLED')) {
     return new GmailError('apiOff', 'The Gmail API is off in the Google app.', { status })
@@ -148,6 +176,16 @@ function refusal(res, text) {
   if (status === 404) return new GmailError('notFound', 'It is no longer in Gmail.', { status })
   if (status === 403) return new GmailError('refused', 'Gmail refuses access to this mailbox.', { status })
   return new GmailError('bad', `Gmail answered ${status}.`, { status })
+}
+
+/**
+ * How long `Retry-After` asks to wait, in ms: seconds, or a date (https://www.rfc-editor.org/rfc/rfc9110#field.retry-after).
+ * A date is counted from the answer's own, since this computer's clock may be wrong.
+ */
+export function retryOf(headers) {
+  const value = headers.get('retry-after')?.trim() ?? ''
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - (Date.parse(headers.get('date') ?? '') || Date.now())
+  return Number.isNaN(ms) ? undefined : Math.min(Math.max(ms, 0), MAX_RETRY_MS)
 }
 
 /** Google's reasons in an error's body: `errors[].reason` and `details[].reason`. */
