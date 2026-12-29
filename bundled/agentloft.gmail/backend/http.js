@@ -49,6 +49,12 @@ function idOf(id) {
   return id
 }
 
+/** An attachment's id is Google's own, of some hundred letters, and another one each time the message is read. */
+function attachmentOf(id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,2048}$/.test(id)) throw unsafe('not an attachment of Gmail’s')
+  return id
+}
+
 const historyOf = (id) => {
   if (!/^[0-9]{1,30}$/.test(String(id))) throw unsafe('not a history id of Gmail’s')
   return String(id)
@@ -83,6 +89,8 @@ const ROUTES = {
     method: 'GET',
     path: (a) => `threads/${idOf(a.thread)}${query(a.full ? { format: 'full' } : { format: 'metadata', metadataHeaders: HEADERS })}`,
   },
+  /** users.messages.attachments/get. The bytes of a part that a message only names: { size, data }, in base64url. */
+  attachment: { method: 'GET', path: (a) => `messages/${idOf(a.message)}/attachments/${attachmentOf(a.attachment)}` },
   /** Marks a thread read or unread: { thread, unread }. */
   setUnread: { method: 'POST', path: (a) => `threads/${idOf(a.thread)}/modify`, body: (a) => unreadBody(a.unread) },
 }

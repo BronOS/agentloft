@@ -25,6 +25,8 @@ const token = (accessToken: string) => ({
   grantedScopes: [SCOPE],
 })
 
+const OWNER = { principal: { kind: 'device' }, client: 7, project: 'p1' }
+
 /** A ctx that keeps its handlers, so a test can play the page and the host. */
 async function started(kept: Record<string, string> = {}) {
   const on: Record<string, Handler> = {}
@@ -37,6 +39,11 @@ async function started(kept: Record<string, string> = {}) {
   let settings: Record<string, unknown> = { clientId: ID, from: 'inbox', label: '', days: '7', minutes: 2, fullText: true }
   let onSettings: Handler = () => {}
   const logged: string[] = []
+  /** The views opened, the buttons' states, and what was opened in the browser. */
+  const views: { options: Record<string, unknown>; placement: number; meta?: string; closed?: boolean }[] = []
+  const buttons: { label: string; busy: boolean; view: number }[] = []
+  const links: { url: string; client: unknown }[] = []
+  let refuseAgent = false
   const events: { project: string; event: string; data: { state?: { state: string } } }[] = []
   const ctx = {
     secrets: {
@@ -70,9 +77,28 @@ async function started(kept: Record<string, string> = {}) {
       refresh: () => Promise.resolve(token('AT-2')),
       forget: () => Promise.resolve(),
     },
+    net: { fetchPublic: () => Promise.reject(new Error('not in this test')) },
+    blobs: { put: () => Promise.resolve({ $blob: 'b' }) },
+    links: { open: (url: string, { client }: { client: unknown }) => (links.push({ url, client }), Promise.resolve()) },
+    actions: {
+      on: (id: string, h: Handler) => ((on[`action ${id}`] = h), reg),
+      update: (id: string, { target, label, busy }: { target: { view: number }; label: string; busy: boolean }) => {
+        if (id === 'read') buttons.push({ label, busy, view: target.view })
+        return Promise.resolve()
+      },
+    },
     views: {
+      open: (options: Record<string, unknown>) => {
+        if (refuseAgent && options.sendTo) return Promise.reject(Object.assign(new Error('no such agent'), { code: 'refused' }))
+        const v = { options, placement: views.length + 1 } as (typeof views)[number]
+        views.push(v)
+        return Promise.resolve({ placement: v.placement, setMeta: (m: string) => ((v.meta = m), Promise.resolve()) })
+      },
+      list: () =>
+        Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, close: () => ((v.closed = true), Promise.resolve()) }))),
+      onItemText: (view: string, h: Handler) => ((on[`text ${view}`] = h), reg),
       onMessage: (view: string, h: Handler) => ((on[view] = h), reg),
-      watch: (_: string, h: Handler) => (h([{ post: (m: unknown) => (posted.push(m), Promise.resolve()) }]), Promise.resolve(reg)),
+      watch: (view: string, h: Handler) => (view === 'mail' ? ((on.pages = h), h([])) : h([{ post: (m: unknown) => (posted.push(m), Promise.resolve()) }]), Promise.resolve(reg)),
     },
   }
   // deno-lint-ignore no-explicit-any -- a fake of the parts it uses
@@ -80,6 +106,16 @@ async function started(kept: Record<string, string> = {}) {
   return {
     ask: (m: unknown) => on.account!(m),
     posted,
+    views,
+    buttons,
+    links,
+    /** The agents there are, or none that is offered. */
+    noAgent: () => (refuseAgent = true),
+    /** What the mail's page, its header's buttons and core ask. */
+    mail: (m: unknown, page: object) => on.mail!(m, page),
+    press: (id: string, view: number, from: object = OWNER) => on[`action ${id}`]!({ view }, from),
+    text: (key: string, from: object = OWNER) => on['text mail']!({ key, placement: 1, from }),
+    pages: (list: object[]) => on.pages!(list),
     secrets,
     asked,
     marks,
@@ -153,7 +189,7 @@ Deno.test('Inbox takes the list, marks and reads a mail, and hears of it in ever
   assertEquals(page.items.map((i: { title: string }) => i.title), ['Your invoice for December', 'Re: The deploy is off until Monday', 'Lunch'])
   assertEquals([page.total, page.state.state], [3, 'ok'])
   assertEquals([...new Set(p.events.map((e) => e.project))].sort(), ['p1', 'p2'])
-  assertEquals(await p.call('describe'), { name: 'Gmail', scope: 'Inbox, last 7 days', gives: 'items', can: ['setRead', 'content', 'signIn'] })
+  assertEquals(await p.call('describe'), { name: 'Gmail', scope: 'Inbox, last 7 days', gives: 'items', can: ['open', 'setRead', 'content', 'signIn'] })
   const { id, rev } = page.items[1]
   assertEquals((await p.call('content', { id, rev })).parts.length, 2)
   const told = p.events.length
@@ -179,15 +215,67 @@ Deno.test('a label that is missing is on the settings page and in the state', as
   assertEquals([(await p.ask({ do: 'look' })).account.problem, (await p.call('snapshot')).total], [null, 1])
 })
 
-Deno.test('a guest gets nothing, whichever plugin the call came through; open is not there yet', async () => {
+Deno.test('a guest gets nothing, whichever plugin the call came through', async () => {
   const p = await started(KEPT)
   for (const from of [{ principal: { kind: 'plugin', plugin: 'agentloft.inbox' }, guest: 'read' }, { principal: { kind: 'guest' } }]) {
     for (const method of ['describe', 'snapshot', 'setRead', 'content', 'signIn', 'open']) {
       assertEquals((await p.call(method, {}, from).catch((e) => e)).code, 'refused')
     }
   }
-  assertEquals((await p.call('open', { id: '18f0a1', where: 'tab', agent: null }).catch((e) => e)).code, 'unavailable')
-  assertEquals(p.asked.length, 0)
+  for (const from of [{ principal: { kind: 'guest' } }, { principal: { kind: 'device' }, guest: 'read' }]) {
+    const page = { instance: 'i', placement: 1, from, post: () => Promise.resolve() }
+    for (const ask of [() => p.mail({ do: 'hello', thread: '18f0a1' }, page), () => p.text('18f0a1', from), () => p.press('read', 1, from), () => p.press('web', 1, from)]) {
+      assertEquals((await Promise.resolve().then(ask).catch((e) => e)).code, 'refused')
+    }
+  }
+  assertEquals([p.asked.length, p.views.length, p.links.length], [0, 0, 0])
+})
+
+Deno.test('open: one view for a conversation, with the agent asked for or the person’s pick; its page, its buttons and its text', async () => {
+  const p = await started(KEPT)
+  await until('the list is read', async () => (await listed(p)).total === 3)
+  const bad = [null, {}, { id: 7, where: 'tab', agent: null }, { id: '18f0a1', where: 'zone', agent: null }, { id: '18f0a1', where: 'tab', agent: 7 }]
+  for (const args of bad) assertEquals((await p.call('open', args).catch((e) => e)).code, 'badParams')
+  for (const id of ['../x', 'ffff', '']) assertEquals((await p.call('open', { id, where: 'tab', agent: null }).catch((e) => e)).code, 'notFound')
+  assertEquals(p.views.length, 0)
+  // An earlier test may have read it.
+  await p.call('setRead', { ids: ['18f0a1'], read: false })
+
+  assertEquals(await p.call('open', { id: '18f0a1', where: 'overlay', agent: 'claude' }), null)
+  const [{ options, meta }] = p.views as [(typeof p.views)[number]]
+  const { params, ...rest } = options as { params: { thread: string; account: string } }
+  assertEquals(rest, { view: 'mail', host: 'overlay', key: '18f0a1', title: 'Re: The deploy is off until Monday', focus: 'take', sendTo: { newTab: { agent: 'claude' } } })
+  assertEquals([params.thread, typeof params.account, meta], ['18f0a1', 'string', 'Mira'])
+
+  // deno-lint-ignore no-explicit-any -- what a page is told
+  const told: any[] = []
+  const page = { instance: 'i1', placement: 1, from: OWNER, post: (m: unknown) => (told.push(m), Promise.resolve()) }
+  p.pages([page])
+  let head = p.mail({ do: 'hello', thread: params.thread, account: params.account }, page)
+  await until('the mail is there', () => (head = told.findLast((m) => m.head)?.head ?? head).state === 'ready')
+  assertEquals([head.title, head.messages.length], ['Re: The deploy is off until Monday', 2])
+  assertEquals(JSON.stringify(p.mail({ do: 'body', thread: '18f0a1', id: '18f0a1' }, page).tree).includes('look at the retry'), true)
+  for (const m of [null, 7, { do: 'body' }, { do: 'body', thread: '../x', id: 1 }, { do: 'delete', thread: '18f0a1' }]) assertEquals(p.mail(m, page) ?? null, null)
+  assertEquals((await p.text('18f0a1')).startsWith('A conversation of 2 messages'), true)
+
+  assertEquals(p.buttons.at(-1), { label: 'Mark read', busy: false, view: 1 })
+  await p.press('web', 1)
+  assertEquals(p.links, [{ url: 'https://mail.google.com/mail/?authuser=sam%40harbor.example#all/18f0a1', client: 7 }])
+  await p.press('web', 99)
+  await p.press('read', 99)
+  assertEquals(p.links.length, 1)
+  await p.press('read', 1)
+  assertEquals([p.buttons.at(-1)?.label, p.views[0]!.closed], ['Mark unread', true])
+
+  // An agent that is not offered leaves the pick to the person. In a tab a mail that is read stays.
+  p.noAgent()
+  await p.call('open', { id: '18f0a1', where: 'tab', agent: 'nobody' })
+  assertEquals([p.views.length, p.views[1]!.options.host, p.views[1]!.options.sendTo], [2, 'tab', undefined])
+  await p.press('read', 2)
+  await p.press('read', 2)
+  assertEquals([p.buttons.at(-1)?.label, p.views[1]!.closed], ['Mark unread', undefined])
+  assertEquals(p.logged, [])
+  await plugin.deactivate?.()
 })
 
 Deno.test('Inbox starts the sign-in, and a sync says how it ended', async () => {

@@ -11,11 +11,19 @@
   "author": "agentloft",
   "capabilities": {
     "net": ["gmail.googleapis.com", "accounts.google.com", "oauth2.googleapis.com", "public"],
-    "oauth": ["accounts.google.com"]
+    "oauth": ["accounts.google.com"],
+    "protocol": ["links.open"]
   },
   "contributes": {
     "services": { "provides": { "inbox-feed": "1.0" } },
-    "views": [{ "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] }],
+    "views": [
+      { "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] },
+      { "id": "mail", "page": "views/mail/index.html", "title": "Mail", "hosts": ["overlay", "tab"], "notes": true }
+    ],
+    "actions": [
+      { "id": "read", "label": "Mark read", "place": "viewFrame", "view": "mail", "icon": "check" },
+      { "id": "web", "label": "Open in Gmail", "place": "viewFrame", "view": "mail", "icon": "external" }
+    ],
     "settings": {
       "fields": [
         {

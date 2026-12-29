@@ -46,7 +46,7 @@ test('the first list: what an item says, and one sync', limit, async () => {
     labels: ['Important', 'Work/Clients'],
   })
   assert.deepEqual(state(w), { state: 'ok', text: '', at: new Date(START).toISOString() })
-  assert.deepEqual(w.source.describe(), { name: 'Gmail', scope: 'Inbox, last 7 days', gives: 'items', can: ['setRead', 'content', 'signIn'] })
+  assert.deepEqual(w.source.describe(), { name: 'Gmail', scope: 'Inbox, last 7 days', gives: 'items', can: ['open', 'setRead', 'content', 'signIn'] })
   agrees(w)
 })
 
@@ -944,7 +944,7 @@ test('a text: whole, only when switched on, only of the mail that was asked for'
   slow.open()
   assert.equal(await late, null)
   await w.settle()
-  assert.deepEqual([w.events.slice(told).map((e) => e.event), w.source.describe().can], [['sync'], ['setRead', 'signIn']])
+  assert.deepEqual([w.events.slice(told).map((e) => e.event), w.source.describe().can], [['sync'], ['open', 'setRead', 'signIn']])
   const at = w.count('whole')
   assert.equal(await w.source.content({ id: 'a', rev: 'a3' }), null)
   assert.equal(w.count('whole'), at)

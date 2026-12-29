@@ -58,10 +58,11 @@ type it. All of it may change with the source's settings: a `sync` follows, and 
   than on the page before, drops what it has, and goes on from there. So pages of two lists are never mixed.
 - A list has 1,000 items at most, the newest first by `time`. What is left out is said in the state's text.
 
-**`open`** shows the item in the source's own view. `where` is `overlay` or `tab`. `agent` is the adapter that Send in that view goes
-to when the person picks no other (`"agentloft.claude"`), or `null`: the source passes it on as `sendTo: { newTab: { agent } }`, in a view with
+**`open`** shows the item in the source's own view, and answers `null`. `where` is `overlay` or `tab`. `agent` is the agent that Send in that
+view goes to when the person picks no other, by its adapter's `contributes.agent.id` (`"claude"`, not the plugin's id), or `null`: the source passes it on as `sendTo: { newTab: { agent } }`, in a view with
 [`notes: true`](guide.md#notes-on-what-a-view-shows). Call it with `{ hand: true }` from the person's click, so that
-the view may come to the front. `notFound` when the item is gone.
+the view may come to the front, and the source opens it before it waits for anything. `notFound` when the item is gone. An agent that is not
+offered in the project is no reason to refuse: the source opens the view without it, and the person picks one.
 
 **`setRead`** marks up to 100 items at the service, and shows it in the list at once, before the service has answered.
 

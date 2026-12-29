@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { PluginId } from '@agentloft/sdk/protocol.gen.ts'
 import type { BrowserContext } from '@playwright/test'
+import { PictureServers } from '../../testkit/google/pictures.ts'
 import { CLIENT, GoogleSignIn } from '../../testkit/google/server.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { KNOBS } from './goals/plugin-helpers.ts'
@@ -19,6 +20,8 @@ const STAND_IN = join(ROOT, 'testkit', 'google')
 export type GoogleDaemon = {
   daemon: Daemon
   google: GoogleSignIn
+  /** Where the pictures of the mails are. */
+  pictures: PictureServers
   /** Changes what the Gmail API answers from now on (google.js says what there is). */
   gmail: (change: object) => void
   /** Plays Google in this browser; answers the other pages of Google's it was sent to. */
@@ -28,20 +31,29 @@ export type GoogleDaemon = {
   stop: () => Promise<void>
 }
 
-export async function googleDaemon(): Promise<GoogleDaemon> {
+/** `also`: other bundled plugins, by their folders. */
+export async function googleDaemon({ also = [] }: { also?: string[] } = {}): Promise<GoogleDaemon> {
   const google = await new GoogleSignIn().start()
+  const pictures = await new PictureServers().start()
   const root = mkdtempSync('/tmp/al-google-')
   const plugin = join(root, GMAIL)
   cpSync(join(ROOT, 'bundled', GMAIL), plugin, { recursive: true })
   for (const f of ['google.js', 'google.json', 'mailbox.js']) cpSync(join(STAND_IN, f), join(plugin, 'backend', f))
+  for (const name of also) cpSync(join(ROOT, 'bundled', name), join(root, name), { recursive: true })
   let daemon: Daemon
   try {
     daemon = await startDaemon({
       keepStderr: true,
-      plugins: { ...KNOBS, bundledRoots: [root], netAllow: [google.at], netNames: { 'accounts.google.com:80': google.at, 'oauth2.googleapis.com:80': google.at } },
+      plugins: {
+        ...KNOBS,
+        bundledRoots: [root],
+        netAllow: [google.at, pictures.at],
+        netNames: { 'accounts.google.com:80': google.at, 'oauth2.googleapis.com:80': google.at, [`${PictureServers.HOST}:80`]: pictures.at },
+      },
     })
   } catch (e) {
     google.stop()
+    pictures.stop()
     throw e
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -51,6 +63,7 @@ export async function googleDaemon(): Promise<GoogleDaemon> {
   return {
     daemon,
     google,
+    pictures,
     gmail: (change) => writeFileSync(answers, JSON.stringify({ ...first, ...change })),
     browse: async (context) => {
       const other: string[] = []
@@ -73,6 +86,7 @@ export async function googleDaemon(): Promise<GoogleDaemon> {
         .map((f) => [f, readFileSync(f, 'latin1')]),
     stop: async () => {
       google.stop()
+      pictures.stop()
       await daemon.stop()
     },
   }

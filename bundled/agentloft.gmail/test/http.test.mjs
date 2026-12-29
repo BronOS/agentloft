@@ -36,6 +36,7 @@ test('every address the plugin can call is one of these', { timeout: 2000 }, asy
       [{ thread: '18c2f' }, 'GET', 'threads/18c2f?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject'],
       [{ thread: '18c2f', full: true }, 'GET', 'threads/18c2f?format=full'],
     ],
+    attachment: [[{ message: '18c2f', attachment: 'ANGjdJ_a-9'.repeat(40) }, 'GET', `messages/18c2f/attachments/${'ANGjdJ_a-9'.repeat(40)}`]],
     setUnread: [
       [{ thread: '18c2f', unread: false }, 'POST', 'threads/18c2f/modify', { removeLabelIds: ['UNREAD'] }],
       [{ thread: '18c2f', unread: true }, 'POST', 'threads/18c2f/modify', { addLabelIds: ['UNREAD'] }],
@@ -84,6 +85,11 @@ test('nothing but the read mark can be written, and nothing can lead elsewhere',
     assert.throws(() => requestOf('setUnread', { thread, unread: true }), { kind: 'unsafe' }, String(thread))
     assert.throws(() => requestOf('thread', { thread }), { kind: 'unsafe' }, String(thread))
   }
+  for (const id of ['', '../x', 'a/b', 'a?b', 'a#b', '%2e', '..', 'é', 7, null, undefined]) {
+    assert.throws(() => requestOf('attachment', { message: '18c2f', attachment: id }), { kind: 'unsafe' }, String(id))
+    assert.throws(() => requestOf('attachment', { message: id, attachment: 'a' }), { kind: 'unsafe' }, String(id))
+  }
+  assert.throws(() => requestOf('attachment', { message: '18c2f', attachment: 'a'.repeat(2049) }), { kind: 'unsafe' })
   for (const start of ['', 'x', '1&a=1', '-1', null, undefined]) assert.throws(() => requestOf('history', { start }), { kind: 'unsafe' }, String(start))
   for (const unread of [undefined, null, 'true', 1, ['INBOX']]) assert.throws(() => requestOf('setUnread', { thread: 'a', unread }), { kind: 'unsafe' })
   for (const name of ['send', 'constructor', '__proto__', '']) assert.equal((await why(call(name, {}, { token }))).kind, 'unsafe')
@@ -98,11 +104,22 @@ test('no other file of the plugin reaches the network or knows of its fetch', ()
       .map((e) => join(e.parentPath, e.name)),
   )
   assert.ok(files.length > 5)
-  const out = /\bfetch\b|fetchPublic|WebSocket|WebTransport|EventSource|XMLHttpRequest|sendBeacon|\bDeno\b|node:|\bimport\s*\(|<form|<iframe|<img/
+  const out = /\bfetch\b|WebSocket|WebTransport|EventSource|XMLHttpRequest|sendBeacon|\bDeno\b|node:|\bimport\s*\(|<form|<iframe|<img/
   const name = (f) => f.slice(root.length)
   const code = (f) => readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')
   assert.deepEqual(files.filter((f) => out.test(code(f))).map(name), ['backend/google.js'])
+  // Pictures of strangers come from the daemon, without the token: main.ts has its call, pictures.js alone makes it.
+  assert.deepEqual(files.filter((f) => /ctx\.net/.test(code(f))).map(name), ['backend/main.ts'])
+  assert.deepEqual(files.filter((f) => /\bfetchPublic\(/.test(code(f))).map(name), ['backend/main.ts', 'backend/pictures.js'])
   assert.deepEqual(files.filter((f) => /import\s*{[^}]*\bsend\b[^}]*}/.test(code(f))).map(name), ['backend/http.js'])
+})
+
+test('no page puts a text in as HTML, or a link where a browser finds it', () => {
+  const root = fileURLToPath(new URL('../views', import.meta.url))
+  for (const f of readdirSync(root, { recursive: true }).filter((f) => /^mail.*\.(js|html)$/.test(f))) {
+    const code = readFileSync(join(root, f), 'utf8')
+    assert.doesNotMatch(code, /innerHTML|outerHTML|insertAdjacent|srcdoc|DOMParser|setHTML|parseHTML|document\.write|createContextualFragment|\.href\s*=(?!=)|cssText|\bon[a-z]+\s*=\s*["']/, f)
+  }
 })
 
 test('what went wrong, by Google’s reasons, in our words', { timeout: 5000 }, async () => {

@@ -1,0 +1,85 @@
+/* One conversation, as in docs/ux/screens/inbox.html (an opened item). The mail's own parts are all inside .body and have no class
+   but .pic and .quote, so nothing of a mail can look like the page's own parts around it. */
+html { height: 100%; }
+body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg); font: 14px/1.55 var(--al-font-ui); overflow-wrap: break-word; }
+[hidden] { display: none !important; }
+
+#told { padding: 0 28px 0 40px; }
+#notice { max-width: 72ch; margin-top: 14px; }
+#waiting { margin: 22px 0; max-width: 72ch; color: var(--al-fg-muted); }
+
+/* The left 40 px are for the numbers of the notes: nothing of a mail reaches them. */
+#mail { box-sizing: border-box; padding: 22px 28px 40px 40px; }
+#mail > * { max-width: 760px; }
+#title { margin: 0 0 14px; font-size: var(--al-text-xl); line-height: 1.3; }
+#count { margin: -8px 0 14px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+
+.msg { padding: 12px 0; border-top: 1px solid var(--al-border); }
+.msg > :is(header, summary) { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; margin-bottom: 6px; }
+.msg > :is(header, summary) h2 { margin: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
+.msg > :is(header, summary) :is(time, .address) { color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow-wrap: anywhere; }
+.msg > header time, .msg > summary time { flex: none; font-variant-numeric: tabular-nums; }
+.msg > summary { cursor: default; margin: -6px 0; padding: 6px 0; border-radius: var(--al-radius-s); list-style: none; }
+.msg > summary::-webkit-details-marker { display: none; }
+.msg > summary::before, .quote > summary::before { content: ''; flex: none; align-self: center; width: 5px; height: 5px; margin: 0 3px 0 1px; border: solid var(--al-fg-subtle); border-width: 0 1.5px 1.5px 0; rotate: -45deg; }
+.msg[open] > summary::before, .quote[open] > summary::before { rotate: 45deg; translate: 0 -1px; }
+.msg > summary:hover { background: color-mix(in srgb, var(--al-fg) 5%, transparent); }
+.msg[open] > summary { margin-bottom: 0; }
+summary:focus-visible, .body:focus-visible, .body [role='link']:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+
+.bar { margin: 4px 0 12px; padding: 8px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.bar:focus, .body:focus:not(:focus-visible) { outline: none; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.line + .line { margin-top: 6px; }
+.line span { flex: 1 1 24ch; }
+.aside { margin: 8px 0; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; font-size: var(--al-text-s); }
+.files li { max-width: 100%; box-sizing: border-box; padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); overflow-wrap: anywhere; }
+.files span { margin-left: 7px; color: var(--al-fg-subtle); }
+
+/* ---- the mail's own ---- */
+
+/* Its frame: what is wider scrolls inside, and nothing is drawn outside of it. */
+.body { overflow-x: auto; contain: layout paint; overscroll-behavior-x: contain; unicode-bidi: isolate; }
+/* Colours of its own were chosen for white paper, so that is what they get, in the dark theme too. */
+.body.paper { color-scheme: only light; box-sizing: border-box; padding: 16px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: #fff; color: #202124; }
+.body :not(td, th, tr, thead, tbody) { max-width: 100%; }
+.body * { box-sizing: border-box; unicode-bidi: isolate; }
+.body p { margin: 0 0 12px; }
+.body > p:last-child { margin-bottom: 0; }
+.body :is(h3, h4, h5, h6) { margin: 14px 0 8px; font-weight: 650; line-height: 1.3; }
+.body :is(ul, ol) { margin: 0 0 12px; padding-left: 26px; }
+.body pre { margin: 0 0 12px; white-space: pre-wrap; }
+.body :is(pre, code) { font-family: var(--al-font-mono); font-size: .93em; }
+.body blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--al-border-strong); }
+.body hr { margin: 12px 0; border: 0; border-top: 1px solid var(--al-border-strong); }
+.body table { border-spacing: 0; font: inherit; color: inherit; text-align: inherit; }
+.body :is(td, th) { padding: 1px; }
+.body table:not([role='presentation']) :is(td, th) { padding: 3px 8px 3px 1px; vertical-align: top; text-align: start; }
+.body [role='link'] { color: var(--al-accent); text-decoration: underline; cursor: pointer; }
+.body.paper [role='link'] { color: #0b57d0; }
+/* Where a link goes, when its text says otherwise. */
+.body [role='link'][data-goes]::after { content: ' (goes to ' attr(data-goes) ')'; display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: var(--al-radius-s); background: #fff1d6; color: #5c3a00; font: 500 12px/1.5 var(--al-font-ui); letter-spacing: 0; text-transform: none; white-space: normal; overflow-wrap: anywhere; }
+
+.body img { height: auto; max-width: 100%; vertical-align: middle; }
+.pic { display: inline-block; vertical-align: middle; width: var(--w, auto); min-height: min(var(--h, 0px), 160px); overflow: hidden; border: 1px dashed color-mix(in srgb, currentcolor 35%, transparent); border-radius: 3px; font-size: 12px; line-height: 1.4; }
+.pic::before { content: attr(data-alt); display: block; padding: 2px 6px; overflow-wrap: anywhere; opacity: .75; }
+.pic[data-alt='']:not([style*='--w']) { display: none; }
+
+.quote { margin: 4px 0 12px; }
+.quote > summary { display: flex; gap: 6px; width: fit-content; padding: 2px 8px 2px 4px; border-radius: var(--al-radius-s); cursor: default; list-style: none; font-size: 12px; opacity: .8; }
+.quote > summary::-webkit-details-marker { display: none; }
+.quote > summary::before { border-color: currentcolor; }
+.quote[open] { padding-left: 12px; border-left: 3px solid color-mix(in srgb, currentcolor 20%, transparent); }
+
+/* ---- over the page ---- */
+
+#goes { position: fixed; z-index: 2; left: 0; bottom: 0; max-width: min(100%, 90ch); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--al-border-strong); border-width: 1px 1px 0 0; border-top-right-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg-muted); font-size: var(--al-text-s); overflow-wrap: anywhere; max-height: 40vh; overflow: hidden; pointer-events: none; }
+#news { position: sticky; bottom: 12px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 8px 10px 8px 14px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font-size: var(--al-text-s); }
+#news:empty { display: none; }
+
+@media (max-width: 520px) {
+  #mail { padding: 16px 12px 32px 38px; }
+  #told { padding: 0 12px; }
+  .body.paper { padding: 10px; }
+}

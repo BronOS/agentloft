@@ -124,8 +124,10 @@ export class Source {
   /**
    * @param {{ account: import('./account.js').Account, storage: object, emit: (project: string, event: string, data: object) => Promise<void>,
    *   time: import('./limit.js').Time, warn: (what: string) => void, changed: () => void,
-   *   refusal: (code: string, message: string, more?: object) => Error, random?: () => number }} o
-   *   `refusal` makes the errors a caller gets; `changed` is told when `problem` may be another
+   *   refusal: (code: string, message: string, more?: object) => Error, random?: () => number,
+   *   mails?: { holds(id: string): boolean, seen(id: string, thread: object | null): void, shown(): void } }} o
+   *   `refusal` makes the errors a caller gets; `changed` is told when `problem` may be another; `mails` are the opened ones
+   *   (mails.js): each hears what a look finds of its thread, and that the list may be another
    */
   constructor(o) {
     this.#o = { random: Math.random, ...o }
@@ -235,7 +237,7 @@ export class Source {
       name: 'Gmail',
       scope: scopeText(this.#scope ?? this.#settings?.scope ?? scopeOf()),
       gives: 'items',
-      can: ['setRead', ...(this.#settings?.fullText ? ['content'] : []), ...(s.hasClient ? ['signIn'] : [])],
+      can: ['open', 'setRead', ...(this.#settings?.fullText ? ['content'] : []), ...(s.hasClient ? ['signIn'] : [])],
     }
   }
 
@@ -257,7 +259,8 @@ export class Source {
     const done = []
     const refused = []
     const one = async (id) => {
-      const there = this.#box.has(id)
+      // One that is open can be marked after it left the list too.
+      const there = this.#box.has(id) || this.#o.mails?.holds(id)
       try {
         if (!there) throw new GmailError('notFound', 'It is not in the list.')
         await this.#own(() => this.#marks.set(id, read))
@@ -285,10 +288,9 @@ export class Source {
       throw this.#o.refusal('limited', `At most ${TEXT.aMinute} texts a minute.`, { retryMs: Math.ceil(this.#texts[0] + MINUTE - now) })
     }
     this.#texts.push(now)
-    const how = { ceiling: CEILING.text, units: UNITS.wholeThread, maxBytes: TEXT.bytes, timeoutMs: TEXT.timeoutMs }
     let thread
     try {
-      thread = await this.#own(() => this.#oneText(() => this.#ask('thread', { thread: id, full: true }, how)))
+      thread = await this.whole(id)
     } catch (e) {
       if (e?.kind === 'notFound' || e?.kind === 'cancelled') return null
       const [reason, text] = whyOf(e)
@@ -297,6 +299,30 @@ export class Source {
     // Switched off, signed out or answered meanwhile.
     if (!there()) return null
     return { rev, ...textsOf(thread) }
+  }
+
+  // For an opened mail (mails.js). All of it is asked for the account there is, at the pace of a text.
+
+  /** What the list says of a thread, with the mark on its way: { title, from, read }; undefined when it is not in it. */
+  item(id) {
+    const kept = this.#box.get(id)
+    return kept && { title: kept.title, from: kept.from, read: this.#marks.of(id, kept.read) }
+  }
+
+  /** A thread with its text, as Gmail answers it. */
+  whole(id) {
+    const how = { ceiling: CEILING.text, units: UNITS.wholeThread, maxBytes: TEXT.bytes, timeoutMs: TEXT.timeoutMs }
+    return this.#own(() => this.#oneText(() => this.#ask('thread', { thread: id, full: true }, how)))
+  }
+
+  /** The same without its text: which messages there are. */
+  outline(id) {
+    return this.#own(() => this.#ask('thread', { thread: id }, { ceiling: CEILING.text }))
+  }
+
+  /** The bytes of a part, in base64: `args` as the route takes them. */
+  attachment(args, options) {
+    return this.#own(() => this.#ask('attachment', args, { ceiling: CEILING.text, ...options }))
   }
 
   // The list
@@ -308,6 +334,7 @@ export class Source {
     this.#feed.set([...this.#box.values()].map((k) => itemOf(k, { read: this.#marks.of(k.id, k.read), place, names: this.#names })))
     this.#unkept = true
     this.#keepLatch.wake()
+    this.#o.mails?.shown()
   }
 
   #tell() {
@@ -610,6 +637,7 @@ export class Source {
           // As one that cannot be read.
         }
         cycle.seen.add(id)
+        this.#o.mails?.seen(id, thread)
         const had = this.#box.get(id)
         if (!kept) return this.#doubts.failed(id, history)
         if (!this.#marks.believes(id, beat)) {
@@ -627,6 +655,7 @@ export class Source {
       // Gone, or not there yet: the list tells.
       lost: (id, history) => {
         this.#box.delete(id)
+        this.#o.mails?.seen(id, null)
         this.#doubts.failed(id, history)
         showNow()
       },
@@ -670,7 +699,7 @@ export class Source {
     // For the word about this minute that is kept.
     this.#unkept = true
     this.#keepLatch.wake()
-    const alone = name === 'thread' || name === 'setUnread'
+    const alone = name === 'thread' || name === 'setUnread' || name === 'attachment'
     const answer = await account.call(name, args, { ...options, ...(signal ? { signal } : {}), alone })
     here()
     return answer
@@ -719,7 +748,7 @@ export class Source {
 }
 
 /** Whether one history id of Gmail's is from before another; no when either is missing. */
-const isOlder = (a, b) => /^[0-9]+$/.test(a) && b !== '' && (a.length === b.length ? a < b : a.length < b.length)
+export const isOlder = (a, b) => /^[0-9]+$/.test(a) && b !== '' && (a.length === b.length ? a < b : a.length < b.length)
 
 /** A thread's messages as text, oldest first. When it is too long the first one and the newest stay, and `cut` says so. */
 function textsOf(thread) {

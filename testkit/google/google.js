@@ -13,8 +13,9 @@ const mailbox = new Mailbox()
 /** The threads as the file had them last: one that is the same there keeps the marks it got here. */
 let filed = new Map()
 
-function file({ email, now, labels = [], threads }) {
+function file({ email, now, labels = [], attachments = {}, threads }) {
   mailbox.email = email
+  mailbox.attachments = attachments
   // The mails have fixed dates, and so has the day on which they are read.
   mailbox.now = () => Date.parse(now)
   mailbox.label(...labels)
@@ -25,7 +26,8 @@ function file({ email, now, labels = [], threads }) {
 }
 
 /**
- * `google.json`: { email, now, threads (as Gmail's `threads.get` answers them), labels?: [{ id, name }], refuse?: true (401, as for
+ * `google.json`: { email, now, threads (as Gmail's `threads.get` answers them), labels?: [{ id, name }], attachments?:
+ * { [attachmentId]: base64url }, refuse?: true (401, as for
  * a token that was taken away), fail?: { status, reason, retryAfter? } }.
  */
 export async function send(url, init) {

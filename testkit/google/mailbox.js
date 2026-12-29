@@ -7,7 +7,7 @@
 
 const ME = '/gmail/v1/users/me/'
 /** https://developers.google.com/workspace/gmail/api/reference/quota */
-const UNITS = { profile: 1, labels: 1, history: 2, threads: 10, thread: 40, whole: 120, modify: 10 }
+const UNITS = { profile: 1, labels: 1, history: 2, threads: 10, thread: 40, whole: 120, modify: 10, attachment: 20 }
 const DAY = 86_400_000
 
 export const json = (status, body, headers = {}) =>
@@ -30,6 +30,8 @@ export class Mailbox {
    * (https://developers.google.com/workspace/gmail/api/reference/quota). None by default.
    */
   quota = Infinity
+  /** The bytes of parts that a message only names, in base64url, by `attachmentId`. */
+  attachments = {}
   #threads = new Map()
   #labels = []
   /** { id, threads }: which threads changed at a history id. */
@@ -77,7 +79,7 @@ export class Mailbox {
   /** The mailbox as it is now, which later changes do not touch: for an answer that is behind. */
   copy() {
     const old = new Mailbox()
-    Object.assign(old, { email: this.email, now: this.now, pageSize: this.pageSize })
+    Object.assign(old, { email: this.email, now: this.now, pageSize: this.pageSize, attachments: this.attachments })
     old.#threads = new Map(this.#threads)
     old.#labels = this.#labels
     old.#history = [...this.#history]
@@ -100,7 +102,9 @@ export class Mailbox {
     const path = u.pathname.replace(ME, '')
     const q = u.searchParams
     const [, id, modify] = /^threads\/([^/]+)(\/modify)?$/.exec(path) ?? []
-    const name = modify ? 'modify' : id ? (q.get('format') === 'metadata' ? 'thread' : 'whole') : path
+    // users.messages.attachments/get
+    const [, message, part] = /^messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path) ?? []
+    const name = modify ? 'modify' : part ? 'attachment' : id ? (q.get('format') === 'metadata' ? 'thread' : 'whole') : path
     const units = UNITS[name]
     if (units === undefined || method !== (modify ? 'POST' : 'GET')) return no(404, 'notFound')
     this.asked.push({ name, units, ...(id ? { id } : {}), ...(q.size ? { q: q.toString() } : {}) })
@@ -110,6 +114,11 @@ export class Mailbox {
     if (this.#spent.reduce((n, s) => n + s.units, 0) > this.quota) return no(403, 'userRateLimitExceeded')
     if (modify) return this.#modify(id, JSON.parse(body))
     if (id) return this.#get(id, q)
+    if (part) {
+      const there = [...this.#threads.values()].some((t) => t.messages.some((m) => m.id === message))
+      const data = there ? this.attachments[part] : undefined
+      return data === undefined ? no(404, 'notFound') : json(200, { size: atob(data.replaceAll('-', '+').replaceAll('_', '/')).length, data })
+    }
     if (path === 'profile') return json(200, { emailAddress: this.email, messagesTotal: 9, threadsTotal: this.#threads.size, historyId: String(this.#at) })
     if (path === 'labels') return json(200, { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, ...this.#labels.map((l) => ({ ...l, type: 'user' }))] })
     return path === 'history' ? this.#since(q) : this.#list(q)

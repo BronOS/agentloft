@@ -3,6 +3,7 @@
 import { Mailbox } from '../../../testkit/google/mailbox.js'
 import { Reader } from '../../../testkit/inbox-feed/reader.js'
 import { call } from '../backend/http.js'
+import { Mails } from '../backend/mails.js'
 import { Source } from '../backend/source.js'
 import { ID, rig } from './rig.mjs'
 
@@ -105,8 +106,9 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
   r.refresh = async () => r.token(`AT-${token}`)
   worlds.set(token, async (url, init) => {
     const u = new URL(url)
+    const part = /attachments\/(.+)$/.exec(u.pathname)?.[1]
     const [, id, modify] = /threads\/([^/]+)(\/modify)?$/.exec(u.pathname) ?? []
-    const call = { name: modify ? 'modify' : id ? (u.searchParams.get('format') === 'full' ? 'whole' : 'thread') : u.pathname.split('/').at(-1), id, at: clock.run, body: init.body, page: u.searchParams.get('pageToken') }
+    const call = { name: part ? 'attachment' : modify ? 'modify' : id ? (u.searchParams.get('format') === 'full' ? 'whole' : 'thread') : u.pathname.split('/').at(-1), id: id ?? part, at: clock.run, body: init.body, page: u.searchParams.get('pageToken') }
     w.asked.push(call)
     const instead = await w.before({ ...call, url, init })
     init.signal?.throwIfAborted()
@@ -116,8 +118,28 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     return later ?? answer
   })
   r.gmail = (token, name, signal, args, o) => call(name, args, { ...o, token, signal })
+  // The opened mails, and what agentloft is asked for them.
+  w.web = async () => ({ status: 404, bytes: new Uint8Array() })
+  w.fetched = []
+  w.labels = new Map()
+  w.mails = new Mails({
+    account: r.account,
+    source: () => w.source,
+    time: clock,
+    fetchPublic: async (url, o) => (w.fetched.push(url), w.web(url, o)),
+    put: async (bytes, type) => ({ $blob: `${type}/${bytes.length}` }),
+    label: (placement, state) => void w.labels.set(placement, state),
+  })
+  /** A window that shows a thread, with what it was told. */
+  w.page = (id, { instance = `i${++count}`, placement = instance } = {}) => {
+    const page = { instance, placement, told: [], post: async (m) => void page.told.push(JSON.parse(JSON.stringify(m))) }
+    page.head = () => page.told.findLast((m) => m.head)?.head ?? page.first
+    page.first = JSON.parse(JSON.stringify(w.mails.hello(page, id, r.account.owner)))
+    return page
+  }
   w.source = new Source({
     account: r.account,
+    mails: w.mails,
     storage: store,
     emit: async (project, event, data) => {
       await w.onEmit(project, event, data)
@@ -131,7 +153,7 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     refusal: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
     random: () => 0,
   })
-  r.changed = () => w.source.accountChanged()
+  r.changed = () => (w.source.accountChanged(), w.mails.accountChanged())
   r.held = (ms) => w.source.hold(ms)
   w.readers = Object.fromEntries(projects.map((p) => [p, new Reader(async (_, args) => JSON.parse(JSON.stringify(w.source.snapshot(args))))]))
   w.reader = w.readers[projects[0]]
