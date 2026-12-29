@@ -7,6 +7,7 @@ import type {
   HostStatus,
   JsonValue,
   Permission,
+  PictureKind,
   PluginIndexListResult,
   PluginInfo,
   PluginListResult,
@@ -29,6 +30,8 @@ export interface PluginApi {
   list(): Promise<PluginListResult>
   /** The plugins that come with agentloft and are not approved yet. */
   bundled(): Promise<BundledPlugin[]>
+  /** The address of one of a plugin's pictures, good for one request within a minute. */
+  picture(plugin: PluginId, kind: PictureKind): Promise<string>
   link(path: string): Promise<Staged>
   stage(source: StageSource): Promise<Staged>
   approve(p: { stage: string; enableIn?: ProjectId; downgrade?: true; oldData?: 'keep' | 'delete'; approval?: string }): Promise<{ plugin: PluginInfo }>

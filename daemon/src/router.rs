@@ -704,6 +704,7 @@ mod tests {
             "project.remove" => json!({"project": "p1"}),
             "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
             "agents.check" | "plugin.bundled" => json!({}),
+            "plugin.picture" => json!({"plugin": "p", "kind": "card"}),
             "agents.sendText" => json!({"placement": 1}),
             "agents.itemText" => json!({"placement": 1}),
             "agents.send" => json!({"terminal": 1, "text": "x"}),

@@ -113,8 +113,9 @@ pub const ROUTES: &[Route] = &[
         method: HttpMethod::Get,
         path: "/d/{token}",
         auth: Auth::Token,
-        doc: "The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an \
-              empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`.",
+        doc: "The bytes `files.read` answered a token for, once, or a plugin's picture (`plugin.picture`), as \
+              `image/png`. Anything else, a used or late token included, is an empty 204. Never shown as a page: a \
+              download, sandboxed, `no-store`; all but the picture of no type.",
     },
     Route {
         method: HttpMethod::Put,

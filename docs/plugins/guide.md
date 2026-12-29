@@ -875,6 +875,25 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
   outside the sandbox: with approvals `on-request` Codex asks to run it there, the person approves, and the daemon knows
   the agent by the process that called (ADR 0034).
 
+## Pictures
+
+Two pictures at the plugin's root, beside `plugin.json`, show a person what it is before they read a word. The manifest does not
+name them, so a plugin with pictures installs in an older agentloft too.
+
+| File | Where it shows | Size | At most |
+|---|---|---|---|
+| `card.png` | Settings › Plugins, small (96 by 60) in the list and larger at the head of the plugin's page | 1280 by 800; from 320 by 200 to 2560 by 1600 | 512 KiB |
+| `screenshot.png` | the plugin's page, as wide as the page | 1600 by 1000; from 480 by 300 to 3840 by 2400, or upright | 2 MiB |
+
+- **The card is drawn, not a picture of the screen:** one thing on a ground of the plugin's own colour, 16:10, still clear at 96 by
+  60. Leave out words and other people's logos. It has no text for a screen reader: the name stands beside it. Without a card
+  agentloft makes one from the manifest's icon.
+- **The screenshot is the running plugin with made-up data:** no real names, folders or mails. It should be readable at half its size.
+- PNG only, not animated, as real files in the plugin's folder: a link, another format under this name, or a picture past the limits
+  counts as none. The plugin works all the same, and its log says why.
+- A linked plugin's changed picture shows when the page is loaded again. An installed one's comes with its next version.
+- Discover makes the cards of plugins that are not installed from their icons.
+
 ## Versions
 
 Releases live in `sdk/releases/<version>/` (`view.js`, `editor.js` with its parts, types and licences in `editor/`,

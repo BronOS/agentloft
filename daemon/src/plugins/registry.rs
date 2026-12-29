@@ -136,6 +136,7 @@ pub struct Plugins {
     pub settings: Settings,
     pub storage: Storage,
     pub secrets: Arc<KeyFile>,
+    pub pictures: super::pictures::Pictures,
     rows: Mutex<BTreeMap<PluginId, PluginRow>>,
     /// Held by each change of a row from its read to its write and publish, so two changes never write back each
     /// other's stale copy (a restart's re-read and an owner's "guests off").
@@ -313,6 +314,7 @@ impl Plugins {
             settings: Settings::new(deps.store.clone()),
             storage: Storage::new(deps.store.clone()),
             secrets: super::secret_store::shared(&deps.data),
+            pictures: super::pictures::Pictures::over(&deps.data, &roots, deps.clock.clone()),
             rows: Mutex::new(loaded.into_iter().map(|r| (r.id.clone(), r)).collect()),
             edits: Mutex::new(()),
             doomed: Mutex::new(Vec::new()),

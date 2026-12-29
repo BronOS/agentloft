@@ -53,6 +53,7 @@ pub mod closure;
 pub mod effects;
 pub mod instances;
 pub mod page_files;
+pub mod pictures;
 pub mod sdk_files;
 pub mod tickets;
 pub mod views;

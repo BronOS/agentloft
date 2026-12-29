@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{PlacementId, PluginId, PluginScope, StageId, ViewHost};
+use super::{Pictures, PlacementId, PluginId, PluginScope, StageId, ViewHost};
 use crate::capability::Target;
 use crate::methods::{CoreIcon, Empty, ProjectId};
 
@@ -207,6 +207,10 @@ pub struct PluginInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<CoreIcon>,
+    /// Its preview images; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pictures: Option<Pictures>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
@@ -393,6 +397,10 @@ pub struct BundledPlugin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<CoreIcon>,
+    /// Its preview images; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pictures: Option<Pictures>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

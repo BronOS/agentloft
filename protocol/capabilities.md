@@ -111,6 +111,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 | `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
 | `plugin.bundled` | `plugin.read` | The plugins that come with agentloft and are not approved yet. |
+| `plugin.picture` | `plugin.read` | A token for the bytes of one of a plugin's pictures, checked again as they are sent. |
 | `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
 | `plugin.stage` | `plugin.install` | Fetch and check a plugin from git or the index, ready for approval; installs nothing. |
 | `plugin.staged` | `plugin.read` | Read a stage back (the desktop words its own dialog from it). |
@@ -301,6 +302,6 @@ the connection it was made on lives; ADR 0058).
 | `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
-| `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download of no type, sandboxed, `no-store`. |
+| `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once, or a plugin's picture (`plugin.picture`), as `image/png`. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download, sandboxed, `no-store`; all but the picture of no type. |
 | `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

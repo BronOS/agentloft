@@ -78,6 +78,7 @@ export function fakeApi(over: Partial<PluginApi> = {}): { api: PluginApi; calls:
   const base: PluginApi = {
     list: async () => ({ plugins: [plugin()], secrets: { backend: 'keyfile', state: 'ready' } }),
     bundled: async () => [],
+    picture: async (id, kind) => `/d/${id}-${kind}`,
     link: async () => staged({ source: { kind: 'linked', path: '~/code/aloft-todo' } }),
     stage: async () => staged(),
     approve: async () => ({ plugin: plugin() }),

@@ -6,30 +6,25 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { Approve, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
-import type { IconName } from '../../ui/icons.ts'
-import { ICONS } from '../../ui/icons.ts'
 import { Dialog } from '../../ui/dialog.tsx'
 import { Icon, Notice } from '../../ui/kit.tsx'
-import { useAgents } from '../../main/agents.ts'
 import { ArmedButton, PermList } from './Permissions.tsx'
+import { useSign } from './Pictures.tsx'
 import type { PluginApi, PluginInfo, PluginSource, Staged } from './shapes.ts'
 import './plugins.css'
 
-/** A plugin's icon: the one it declares; without one, an adapter's (a plugin `plugin` whose agent the daemon lists) is
- * its agent's mark, as Settings › Agents draws it, and any other's the plugin icon. */
+/** A plugin's icon, small, for the nav and the dialogs (the lists show its card). */
 export function PluginIcon({ icon, plugin }: { icon?: string | undefined; plugin?: string | undefined }): ReactNode {
-  const agents = useAgents()
-  const declared = icon && icon in ICONS ? (icon as IconName) : null
-  const agent = plugin && !declared ? agents?.find((a) => a.plugin === plugin) : undefined
-  if (agent)
+  const sign = useSign(icon, plugin)
+  if ('letter' in sign)
     return (
       <span className="al-am pl-am" aria-hidden="true">
-        {agent.mark}
+        {sign.letter}
       </span>
     )
   return (
     <span className="picon">
-      <Icon name={declared ?? 'puzzle'} />
+      <Icon name={sign.icon} />
     </span>
   )
 }

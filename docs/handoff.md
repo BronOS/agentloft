@@ -15,7 +15,14 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 ## For the next release
 
 - The branch `shown-tab`: a room marks the member whose tab the window shows, and a plugin's page may know that tab
-  (`view.onShownTab`, ADR 0073). Oleg looks at the mark before it is merged. Team's dashboard does not use it yet.
+  (`view.onShownTab`, ADR 0073). Oleg approved the look on 2026-12-29. Team's dashboard does not use it yet.
+
+## Pictures of plugins, on the branch `plugin-previews`
+
+Settings › Plugins shows each plugin's card, and its page a screenshot (ADR 0074; the owner approved the look, B in
+`docs/ux/screens/plugin-previews.html`, on 2026-12-29; he has not seen the built screens). The six bundled plugins have cards, and Editor,
+Files and Latest reply screenshots. Made and waiting for their own repositories: cards of Gmail, Inbox, Team and Vault, screenshots of
+Inbox and Gmail. Discover makes its cards from the icons (`docs/backlog/pictures-in-the-plugin-index.md`).
 
 ## 0.5.0: what the plugins of Step 4 need
 

@@ -24,6 +24,7 @@ pub mod manage;
 pub mod net;
 pub mod notify;
 pub mod oauth;
+pub mod pictures;
 pub mod processes;
 pub mod projects;
 pub mod secrets;
@@ -61,6 +62,7 @@ pub fn register_with(r: &mut Router<State>, links: Arc<Links>) {
     net::register(r);
     oauth::register(r);
     blobs::register(r);
+    pictures::register(r);
     view::register(r);
     action::register(r);
     host_views::register(r);
