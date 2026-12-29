@@ -1,5 +1,6 @@
-// The centre card: the selected tab of the row, drawn as one terminal, a split of panes, or a group's shown member
-// alone; or what to do when there is none. A lone terminal has no header (its tab is its title); each pane of a split
+// The centre card: its head is the row of tabs (TabLine.tsx), and under it the selected one, drawn as one terminal, a split
+// of panes, or a group's shown member alone; or what to do when there is none. On a phone the card is only what is under the
+// tabs: the same elements, with the card's look on another one. A lone terminal has no header (its tab is its title); each pane of a split
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
 // Also the keys that act on panes: split right or down, and focus the pane beside.
 
@@ -18,8 +19,10 @@ import { Frame } from './Frame.tsx'
 import { sizesFor, type Sizes } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
+import { TabLine } from './TabLine.tsx'
 import { tabId, useViewState } from './TabRow.tsx'
 import { isLone, itemName, label, viewName } from './tabs.ts'
+import { uncover } from './covered.ts'
 import { focusWebPage, PageHost } from '../browser/PageHost.tsx'
 import { pageName } from '../browser/names.ts'
 import { FilePane } from '../files/FilePane.tsx'
@@ -36,36 +39,41 @@ type SplitNode = { kind: 'split' } & Split
 const holds = (i: Item, key: string): boolean => (i.kind === 'split' ? i.children.some((c) => holds(c, key)) : keyOf(i) === key)
 
 /** Shows a terminal of the tab row as a person's pick: its tab, member and pane, with the keys. */
-export function goTo(w: Pick<Win, 'project' | 'guest'>, terminal: number): void {
+export function goTo(w: Pick<Win, 'project' | 'guest' | 'panelStore'>, terminal: number): void {
   if (!w.project) return
+  uncover(w.panelStore)
   navigate(w.guest ? { page: 'guest', terminal } : { page: 'main', project: w.project.id, terminal })
   focusTerminal(terminal)
 }
 
 /** Shows a view of the tab row as a person's pick, with the keys in its page. */
-export function goToView(w: Pick<Win, 'project' | 'guest'>, view: number): void {
+export function goToView(w: Pick<Win, 'project' | 'guest' | 'panelStore'>, view: number): void {
   if (!w.project) return
+  uncover(w.panelStore)
   navigate(w.guest ? { page: 'guest', view } : { page: 'main', project: w.project.id, view })
   focusPage(view)
 }
 
 /** Shows a page of the tab row as a person's pick, with the keys in it. */
-export function goToPage(w: Pick<Win, 'project' | 'guest'>, page: number): void {
+export function goToPage(w: Pick<Win, 'project' | 'guest' | 'panelStore'>, page: number): void {
   if (!w.project) return
+  uncover(w.panelStore)
   navigate(w.guest ? { page: 'guest', web: page } : { page: 'main', project: w.project.id, web: page })
   focusWebPage(page)
 }
 
 /** Shows a room of the tab row as a person's pick, with the keys in it. */
-export function goToRoom(w: Pick<Win, 'project'>, room: number): void {
+export function goToRoom(w: Pick<Win, 'project' | 'panelStore'>, room: number): void {
   if (!w.project) return
+  uncover(w.panelStore)
   navigate({ page: 'main', project: w.project.id, room })
   focusRoom(room)
 }
 
 /** Shows an open file of the tab row as a person's pick, with the keys in it. */
-function goToFile(w: Pick<Win, 'project' | 'guest'>, file: number): void {
+function goToFile(w: Pick<Win, 'project' | 'guest' | 'panelStore'>, file: number): void {
   if (!w.project) return
+  uncover(w.panelStore)
   navigate(w.guest ? { page: 'guest', file } : { page: 'main', project: w.project.id, file })
   focusFile(file)
 }
@@ -140,7 +148,7 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view } = useWin()
+  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view, panels } = useWin()
   const sel = useViewState(view)
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
@@ -185,62 +193,65 @@ export function Centre() {
         : 'Terminal'
 
   return (
-    <main className="card centre" aria-label={mainLabel}>
-      {status.kind === 'reconnecting' ? (
-        <div className="reconnecting">
-          <Notice
-            tone="warn"
-            title="Reconnecting to agentloft…"
-            actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
-          >
-            {guest ? '' : 'Typing is paused until it is back: keys typed now are not sent. '}The next try is in{' '}
-            <SecondsUntil key={status.at} at={status.at} /> s.
-          </Notice>
-        </div>
-      ) : null}
-      {!project ? (
-        <div className="al-empty">
-          <b>No project open</b>
-          <span>{guest ? 'Nothing is shared with you right now.' : 'Open a folder to start.'}</span>
-          {guest ? null : (
-            <button type="button" className="al-primary" onClick={() => ask({ kind: 'openProject' })}>
-              Open a project
-            </button>
-          )}
-        </div>
-      ) : !drawn || !sel.selected ? (
-        <div className="al-empty">
-          <b>No tabs in this project</b>
-          <span>{guest ? 'The host has not shared a tab yet.' : 'Start a shell or a command.'}</span>
-          {guest ? null : (
-            <button type="button" className="al-primary" onClick={() => void actions.open({ kind: 'shell' })}>
-              New shell
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className="view" role="tabpanel" id="centre-panel" aria-labelledby={tabId(sel.selected)}>
-          {drawn.kind === 'pane' ? (
-            <Pane terminal={drawn.terminal} lone />
-          ) : drawn.kind === 'view' ? (
-            <ViewHost placement={drawn.placement} />
-          ) : drawn.kind === 'page' ? (
-            <PageHost page={drawn.page} />
-          ) : drawn.kind === 'room' ? (
-            <RoomPane key={drawn.room} room={drawn.room} />
-          ) : drawn.kind === 'file' ? (
-            <FilePane key={drawn.file} file={drawn.file} />
-          ) : (
-            <SplitView
-              split={drawn}
-              sizes={sizes}
-              bump={bump}
-              focused={sel.focused}
-              onMenu={(terminal, at) => setMenu({ terminal, at })}
-            />
-          )}
-        </div>
-      )}
+    <main className={panels.phone ? 'centre' : 'centre card'} aria-label={mainLabel}>
+      <TabLine />
+      <div className={panels.phone ? 'cbody card' : 'cbody'}>
+        {status.kind === 'reconnecting' ? (
+          <div className="reconnecting">
+            <Notice
+              tone="warn"
+              title="Reconnecting to agentloft…"
+              actions={[{ label: 'Try now', primary: true, onClick: () => session.retryNow() }]}
+            >
+              {guest ? '' : 'Typing is paused until it is back: keys typed now are not sent. '}The next try is in{' '}
+              <SecondsUntil key={status.at} at={status.at} /> s.
+            </Notice>
+          </div>
+        ) : null}
+        {!project ? (
+          <div className="al-empty">
+            <b>No project open</b>
+            <span>{guest ? 'Nothing is shared with you right now.' : 'Open a folder to start.'}</span>
+            {guest ? null : (
+              <button type="button" className="al-primary" onClick={() => ask({ kind: 'openProject' })}>
+                Open a project
+              </button>
+            )}
+          </div>
+        ) : !drawn || !sel.selected ? (
+          <div className="al-empty">
+            <b>No tabs in this project</b>
+            <span>{guest ? 'The host has not shared a tab yet.' : 'Start a shell or a command.'}</span>
+            {guest ? null : (
+              <button type="button" className="al-primary" onClick={() => void actions.open({ kind: 'shell' })}>
+                New shell
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="view" role="tabpanel" id="centre-panel" aria-labelledby={tabId(sel.selected)}>
+            {drawn.kind === 'pane' ? (
+              <Pane terminal={drawn.terminal} lone />
+            ) : drawn.kind === 'view' ? (
+              <ViewHost placement={drawn.placement} />
+            ) : drawn.kind === 'page' ? (
+              <PageHost page={drawn.page} />
+            ) : drawn.kind === 'room' ? (
+              <RoomPane key={drawn.room} room={drawn.room} />
+            ) : drawn.kind === 'file' ? (
+              <FilePane key={drawn.file} file={drawn.file} />
+            ) : (
+              <SplitView
+                split={drawn}
+                sizes={sizes}
+                bump={bump}
+                focused={sel.focused}
+                onMenu={(terminal, at) => setMenu({ terminal, at })}
+              />
+            )}
+          </div>
+        )}
+      </div>
       {top && menu && !guest ? (
         <ContextMenu at={menu.at} label={`${tabs.get(menu.terminal)?.title ?? 'Pane'}: pane`} onClose={() => setMenu(null)}>
           <div className="al-menu-cap">{tabs.get(menu.terminal)?.title}</div>

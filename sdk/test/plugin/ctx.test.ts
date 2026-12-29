@@ -7,7 +7,8 @@ import { createContext } from '../../../deno-host/src/ctx/index.ts'
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import type { FileEvent, StoreEvent } from '../../src/plugin/ctx.ts'
 import type { ViewInstance } from '../../src/plugin/handles.ts'
-import type { PluginId, ProjectId } from '../../src/plugin/from.ts'
+import type { From, PluginId, ProjectId } from '../../src/plugin/from.ts'
+import type { Json } from '../../src/plugin/handles.ts'
 import { FakeRpc, GUEST, OWNER } from './fake-rpc.ts'
 
 const T = { timeout: 5000 }
@@ -308,6 +309,25 @@ describe('ctx', () => {
     rpc.answer('host.services.call', { result: null })
     assert.equal(await editor.open({ path: 'y' }), null)
     assert.deepEqual(rpc.of('host.services.call')[0]!.params, { name: 'editor', method: 'open', args: { path: 'y' }, project: 'p1' })
+  })
+
+  it('services: a call names its provider and hands the click on, and the provider sees whose window it was', T, async () => {
+    const { rpc, ctx } = setup()
+    const mail = 'dev.example.mail' as PluginId
+    const source = ctx.services.use('inbox-source', { to: mail })
+    rpc.answer('host.services.call', { result: null })
+    await source.signIn!({}, { hand: true })
+    const sent = { name: 'inbox-source', method: 'signIn', args: {}, project: 'p1', to: mail, hand: true }
+    assert.deepEqual(rpc.of('host.services.call')[0]!.params, sent)
+    await rejectsWith(source.signIn!({}, { hand: 'yes' as unknown as boolean }), 'badParams')
+    await rejectsWith(async () => ctx.services.use('inbox-source', { to: '' as PluginId }), 'badParams')
+    assert.equal(rpc.of('host.services.call').length, 1, 'nothing was sent for either')
+
+    let from: From | undefined
+    ctx.services.provide('inbox-source', { signIn: (_args: Json, f: From) => ((from = f), null) })
+    const handed = { principal: { kind: 'plugin', plugin: 'dev.example.inbox' }, project: 'p1', handed: 7 } as const
+    await rpc.invoke('service', { name: 'inbox-source', method: 'signIn', args: {} }, handed).reply
+    assert.deepEqual([from?.handed, from?.client, from?.principal.kind], [7, undefined, 'plugin'])
   })
 
   it('the_daemons_own_calls_come_without_from', T, async () => {

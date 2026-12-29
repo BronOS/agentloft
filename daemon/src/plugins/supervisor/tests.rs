@@ -145,6 +145,7 @@ async fn every_kind_of_hold_keeps_a_host_up() {
         HoldKind::Process(ChildId(3)),
         HoldKind::Asked(HoldId(4)),
         HoldKind::Agent(agentloft_protocol::TerminalId(5)),
+        HoldKind::SignIn,
     ];
     for kind in kinds {
         let r = rig(Script::on(|_, _| Act::Reply(Ok(json!({})))));
@@ -906,4 +907,198 @@ async fn the_daemon_exit_kills_a_backend_already_stopping() {
     assert!(t.elapsed() < STOP_GRACE, "killed at the exit's deadline, not after the graces");
     assert_eq!(state(&r), HostState::Absent);
     assert_eq!(r.sup.status(&r.key.plugin)[0].last_exit.as_ref().unwrap().signal.as_deref(), Some("KILL"));
+}
+
+// ---- plugins that keep running ----------------------------------------------------------------------------------
+
+/// `rig` with a registry whose plugin, on in `on`, asks for `keepRunning` as `keeps` says; looked after from here on.
+fn keeping(script: Script, on: &[&str], keeps: bool) -> (Rig, Arc<crate::plugins::host_fake::ManyRecords>) {
+    let r = rig(script);
+    let many = Arc::new(crate::plugins::host_fake::ManyRecords::new("/data".into()));
+    let wire = Arc::new(DirectWire::default());
+    let clock = Arc::new(crate::ports::SystemClock);
+    let timings = Timings::from_knobs(&Default::default());
+    let sup = Supervisor::new(many.clone(), r.launch.clone(), wire.clone(), clock, timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let r = Rig { sup, ..r };
+    many.add(kept_record(on, keeps));
+    r.sup.keep_running();
+    (r, many)
+}
+
+fn kept_record(on: &[&str], keeps: bool) -> crate::plugins::record::PluginRecord {
+    use crate::plugins::record::test_record;
+    let mut record = test_record("dev.example.t", agentloft_protocol::PluginScope::App, on, Default::default());
+    Arc::make_mut(&mut record.manifest).keep_running = keeps;
+    record
+}
+
+fn starts(r: &Rig) -> usize {
+    r.launch.starts.lock().unwrap().len()
+}
+
+fn stops_seen() -> (Script, Arc<Mutex<Vec<StopReason>>>) {
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let seen = stops.clone();
+    let script = Script::on(move |_, c| {
+        if let CallPayload::Stop { reason } = c.what {
+            seen.lock().unwrap().push(reason);
+        }
+        Act::Reply(Ok(json!({})))
+    });
+    (script, stops)
+}
+
+/// Nobody calls it: it starts with the daemon, and has no idle stop. One backend, however many projects it is on in.
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_keeps_running_starts_by_itself_and_never_idles() {
+    let (r, many) = keeping(Script::default(), &["p1"], true);
+    until(&r, HostState::Ready).await;
+    assert_eq!(r.sup.status(&r.key.plugin)[0].holds[0].kind, "keepRunning");
+    tokio::time::sleep(IDLE * 5).await;
+    many.add(kept_record(&["p1", "p2"], true));
+    tokio::time::sleep(IDLE * 5).await;
+    assert_eq!((state(&r), starts(&r), r.sup.status(&r.key.plugin).len()), (HostState::Ready, 1, 1));
+}
+
+/// Without `keepRunning` nothing starts it, and it stops when idle, as ever.
+#[tokio::test(start_paused = true)]
+async fn a_plugin_that_does_not_keep_running_still_idles() {
+    let (r, _many) = keeping(Script::default(), &["p1"], false);
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!(starts(&r), 0);
+    r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap();
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!((state(&r), starts(&r)), (HostState::Absent, 1));
+}
+
+/// Switched on in a first project it starts; on nowhere, or no longer asking for it, it stops.
+#[tokio::test(start_paused = true)]
+async fn it_follows_the_plugin_being_on() {
+    let (r, many) = keeping(Script::default(), &[], true);
+    tokio::time::sleep(IDLE).await;
+    assert_eq!(starts(&r), 0, "on nowhere");
+    many.add(kept_record(&["p1"], true));
+    until(&r, HostState::Ready).await;
+
+    // The way it is switched off: held off while its backend stops and the record is written.
+    let off = r.sup.turning_off(&r.key.plugin, None);
+    r.sup.stop(&r.key.plugin, None, StopReason::Disabled).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!((state(&r), starts(&r)), (HostState::Absent, 1), "not started again while it is being turned off");
+    many.add(kept_record(&[], true));
+    drop(off);
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!((state(&r), starts(&r)), (HostState::Absent, 1), "and not after");
+
+    many.add(kept_record(&["p2"], true));
+    until(&r, HostState::Ready).await;
+    many.add(kept_record(&["p2"], false));
+    until(&r, HostState::Absent).await;
+    assert_eq!(starts(&r), 2, "an update without it: idle, then stopped");
+}
+
+/// Off in one of two projects, its backend restarts; an update held off for a while starts it again, once, when it is over.
+#[tokio::test(start_paused = true)]
+async fn it_comes_back_after_a_restart_and_an_update() {
+    let (script, stops) = stops_seen();
+    let (r, many) = keeping(script, &["p1", "p2"], true);
+    until(&r, HostState::Ready).await;
+    many.add(kept_record(&["p1"], true));
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+    assert_eq!(starts(&r), 2);
+
+    let off = r.sup.turning_off(&r.key.plugin, None);
+    r.sup.stop(&r.key.plugin, None, StopReason::Update).await;
+    many.add(kept_record(&["p1"], true));
+    r.sup.stop(&r.key.plugin, None, StopReason::Update).await;
+    assert_eq!(starts(&r), 2);
+    drop(off);
+    until(&r, HostState::Ready).await;
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!((starts(&r), &stops.lock().unwrap()[..]), (3, &[StopReason::Restart, StopReason::Update][..]));
+}
+
+/// A crash is any held backend's: 1, 5 and 30 s, then failed, and a change of the records does not start it sooner.
+#[tokio::test(start_paused = true)]
+async fn its_crashes_wait_as_any_others() {
+    let script = Script::on(|_, c| match c.what {
+        CallPayload::Action { .. } => Act::Exit(1),
+        _ => Act::Reply(Ok(json!({}))),
+    });
+    let (r, many) = keeping(script, &["p1"], true);
+    until(&r, HostState::Ready).await;
+    let mut waits = Vec::new();
+    for _ in 0..3 {
+        let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+        until(&r, HostState::Absent).await;
+        let t = tokio::time::Instant::now();
+        many.add(kept_record(&["p1"], true));
+        until(&r, HostState::Ready).await;
+        waits.push(t.elapsed().as_secs());
+    }
+    assert_eq!(waits, [1, 5, 30]);
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Failed).await;
+    many.add(kept_record(&["p1", "p2"], true));
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!((state(&r), starts(&r)), (HostState::Failed, 4), "until the person starts it again");
+    r.sup.restart(&r.key.plugin, StopReason::Restart).await;
+    until(&r, HostState::Ready).await;
+}
+
+/// A call that starts it inside a wait, and a crash again: the first wait's end does not end the second one's.
+#[tokio::test(start_paused = true)]
+async fn an_older_wait_does_not_end_a_newer_one() {
+    let script = Script::on(|_, c| match c.what {
+        CallPayload::Action { .. } => Act::Exit(1),
+        _ => Act::Reply(Ok(json!({}))),
+    });
+    let (r, many) = keeping(script, &["p1"], true);
+    until(&r, HostState::Ready).await;
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = r.sup.call(r.key.clone(), action(), None, soon()).await;
+    until(&r, HostState::Absent).await;
+    let t = tokio::time::Instant::now();
+    assert_eq!(starts(&r), 2, "the call started it, and it crashed again");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    many.add(kept_record(&["p1"], true));
+    until(&r, HostState::Ready).await;
+    assert_eq!((t.elapsed().as_secs(), starts(&r)), (5, 3));
+}
+
+/// A first start that fails is tried again with the same waits, and nobody has to call it.
+#[tokio::test(start_paused = true)]
+async fn a_failed_first_start_is_tried_again() {
+    let r = rig(Script::default());
+    r.launch.fail.store(true, Ordering::SeqCst);
+    let many = Arc::new(crate::plugins::host_fake::ManyRecords::new("/data".into()));
+    let timings = Timings::from_knobs(&Default::default());
+    let (wire, clock) = (Arc::new(DirectWire::default()), Arc::new(crate::ports::SystemClock));
+    let sup = Supervisor::new(many.clone(), r.launch.clone(), wire.clone(), clock, timings);
+    let _ = wire.supervisor.set(Arc::downgrade(&sup));
+    let r = Rig { sup, ..r };
+    many.add(kept_record(&["p1"], true));
+    r.sup.keep_running();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(state(&r), HostState::Absent);
+    r.launch.fail.store(false, Ordering::SeqCst);
+    until(&r, HostState::Ready).await;
+}
+
+/// The daemon's exit is the end of it.
+#[tokio::test(start_paused = true)]
+async fn nothing_starts_once_the_daemon_exits() {
+    let (r, many) = keeping(Script::default(), &["p1"], true);
+    until(&r, HostState::Ready).await;
+    r.sup.stop_all(Instant::now() + Duration::from_secs(5)).await;
+    many.add(kept_record(&["p1", "p2"], true));
+    tokio::time::sleep(IDLE * 2).await;
+    assert_eq!((state(&r), starts(&r)), (HostState::Absent, 1));
+    let err = r.sup.call(r.key.clone(), action(), None, soon()).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Refused, "nor for a call");
 }

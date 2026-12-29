@@ -1,7 +1,7 @@
 import type { ActionInfo, Layout, PluginInfo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp, tab } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import { setOwn } from '../own.ts'
@@ -9,6 +9,7 @@ import type { Actions } from '../main/actions.ts'
 import { Switcher } from '../main/Switcher.tsx'
 import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
 import { actionsAt, byPlugin, paletteActions, sameTarget } from './actions.ts'
+import { acts } from './gesture.ts'
 import { pluginRows } from './Palette.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
@@ -131,8 +132,10 @@ describe('the plugins’ buttons in core’s places', () => {
     const b = within(bar).getByRole('button', { name: 'Review' })
     expect(b.dataset.action).toBe('dev.x.review/review')
     expect(b.title).toBe('Review · added by Reviewer')
+    const own = vi.spyOn(acts, 'own')
     fireEvent.click(b)
     await act(async () => {})
+    expect(own, 'the press is no page’s').toHaveBeenCalledOnce()
     expect(calls).toContainEqual({ method: 'action.press', params: { project: 'p1', plugin: 'dev.x.review', action: 'review', target: { terminal: 3 } } })
   })
 

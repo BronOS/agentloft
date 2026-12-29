@@ -133,6 +133,8 @@ impl Blobs for NotBuilt {
         false
     }
     fn remove_plugin(&self, _: &PluginId) {}
+    fn sweep(&self) {}
+    fn clear(&self) {}
 }
 
 impl Effects for NotBuilt {

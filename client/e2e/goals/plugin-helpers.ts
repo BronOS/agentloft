@@ -14,7 +14,7 @@ import { startDaemon, type Daemon, type PluginKnobs } from '../fixture.ts'
 import { schemeFor } from '../pages.ts'
 import { expect } from './helpers.ts'
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 /** The repo's test plugins: copied into each test's data, never linked in place (a spec may edit its copy). */
 export const PLUGINS = join(ROOT, 'plugins')
 

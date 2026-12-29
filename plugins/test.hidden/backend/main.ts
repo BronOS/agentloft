@@ -20,6 +20,7 @@ import type {
   Json,
   KillSignal,
   NoticeLevel,
+  PluginId,
   ProjectId,
   Registration,
   StopReason,
@@ -90,6 +91,13 @@ function opts(args: string[]): Record<string, unknown> {
   return o
 }
 
+const MAIL = [
+  'Hello,',
+  'The deploy of the shop is off until Monday. Can you look at the retry of the payments before that?',
+  'Напишите, пожалуйста, когда посмотрите.',
+  'Anna',
+].join('\n\n')
+
 export default definePlugin({
   activate(ctx: Ctx) {
     dataFolder = ctx.plugin.dataDir
@@ -104,12 +112,38 @@ export default definePlugin({
     const instances = new Map<string, ViewInstance>()
     const project: ProjectId | undefined = ctx.project?.id
 
+    /** One call of test-echo: `to` a provider by name, `hand` the person's click on, in `timeoutMs` at most. */
+    type How = { readonly to?: Json; readonly hand?: Json; readonly timeoutMs?: Json }
+    async function echoOnce(method: string, args: Json, { to, hand, timeoutMs }: How): Promise<Out> {
+      try {
+        const echo = ctx.services.use('test-echo', { project, to: to as PluginId | undefined })
+        const options = { hand: hand as boolean | undefined, timeoutMs: timeoutMs as number | undefined }
+        return { ok: true, result: await echo[method](args, options) }
+      } catch (e) {
+        return fail(e)
+      }
+    }
+
     // ── Views: everything a page says comes back to it with what the backend saw ──
     ctx.views
       .watch('panel', (list) => {
         saw('views.watch', null, list.map((i) => ({ instance: i.instance, shown: i.shown, from: i.from })))
       })
       .catch((e) => saw('views.watch', null, fail(e)))
+    // A made-up mail, for the person's notes on a page: what `item` set for its key, else the one below.
+    const items = new Map<string, { text?: string; waitMs?: number; fail?: boolean }>()
+    const itemText = (key: string) => items.get(key)?.text ?? `${MAIL}\n\nThis is ${key}.`
+    ctx.views.onMessage('item', (message: Json) => json({ text: itemText(String((message as { key?: Json } | null)?.key)) }))
+    ctx.views.onItemText('item', async ({ key, placement, from }) => {
+      saw('itemText', from, { key, placement })
+      const { waitMs = 0, fail = false } = items.get(key) ?? {}
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs))
+      if (fail) throw new AgentloftError('failed', 'this mail cannot be read')
+      return itemText(key)
+    })
+    // Never asked for: a view with notes has no send of its own.
+    ctx.views.onSendText('item', () => (saw('sendText', null, {}), 'not this'))
+    ctx.views.onSendOutcome('item', (o) => saw('sendOutcome', null, o))
     // A file's page: it says what it was given, and hears it back.
     ctx.views.onMessage('opened', (message: Json, instance: ViewInstance) => {
       saw('view.message', instance.from, message)
@@ -142,9 +176,16 @@ export default definePlugin({
           }
           return
         }
+        case 'service': {
+          // One call of test-echo for what the person did in the page: { method, args?, to?, hand?, timeoutMs? }. The
+          // answer goes back to that request, so each press hears its own.
+          const { method, args, ...how } = msg
+          return json(await echoOnce(String(method), args ?? {}, how))
+        }
         case 'link':
           // The page's own openUrl is the gesture path; this is the backend's, for the cause's client.
           try {
+            await new Promise((r) => setTimeout(r, Number(msg.ms ?? 0)))
             await ctx.links.open(String(msg.url), { client: instance.from.client })
             await instance.post({ t: 'link', ok: true })
           } catch (e) {
@@ -182,10 +223,18 @@ export default definePlugin({
 
     // ── Actions: each press is recorded with its target and `From`, and counted per action ──
     const presses = new Map<string, number>()
+    /** What the next press of an action opens, and after how long, for the client it was pressed in. */
+    const opens = new Map<string, { url: string; ms: number }>()
     for (const id of ['ping', 'hover', 'file-tool', 'open-panel', 'tab-menu', 'switch']) {
       ctx.actions.on(id, async (target: ActionTarget, from: From) => {
         saw(`action:${id}`, from, target)
         presses.set(id, (presses.get(id) ?? 0) + 1)
+        const link = opens.get(id)
+        if (link) {
+          opens.delete(id)
+          await new Promise((r) => setTimeout(r, link.ms))
+          return void (await ctx.links.open(link.url, from.client === undefined ? {} : { client: from.client }))
+        }
         if (id === 'open-panel') {
           await ctx.views.open({ view: 'panel', host: 'overlay', key: 'palette', focus: 'take' })
         }
@@ -399,13 +448,9 @@ export default definePlugin({
         }
       },
       async service(a) {
-        // test-echo's methods: `echo` answers its args and the caller the provider saw.
-        try {
-          const echo = ctx.services.use('test-echo', { project })
-          return { ok: true, result: await echo[a[0] ?? 'echo'](a[1] ? JSON.parse(a[1]) : {}) }
-        } catch (e) {
-          return fail(e)
-        }
+        // service [method] [json] [to=<plugin>] [hand=true]. `echo` answers its args and the caller the provider saw.
+        const args = a[1]?.startsWith('{') ? JSON.parse(a[1]) : {}
+        return await echoOnce(a[0] ?? 'echo', args, opts(a.slice(1)) as How)
       },
       async 'service-available'() {
         try {
@@ -428,6 +473,11 @@ export default definePlugin({
         } catch (e) {
           return fail(e)
         }
+      },
+      // item <key> {"text"?, "waitMs"?, "fail"?}: what the made-up mail of that key is, and how it is given.
+      async item(a) {
+        items.set(a[0], JSON.parse(a[1] ?? '{}'))
+        return { ok: true }
       },
       async 'close-view'(a) {
         const h = handles.get(a[0])
@@ -473,6 +523,10 @@ export default definePlugin({
         } catch (e) {
           return fail(e)
         }
+      },
+      async 'press-opens'(a) {
+        opens.set(a[0], { url: a[1], ms: Number(a[2] ?? 0) })
+        return { ok: true }
       },
       async presses() {
         return { ok: true, presses: Object.fromEntries(presses) }

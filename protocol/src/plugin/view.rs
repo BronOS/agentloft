@@ -112,6 +112,19 @@ pub struct ViewInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file: Option<ViewFile>,
+    /// What it shows, for the person's notes: its manifest says `notes`. The owner's only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes: Option<ViewNotes>,
+}
+
+/// The item a view with `notes` shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ViewNotes {
+    /// Its plugin's own name for it, the same wherever it is open: the notes are kept by the plugin and this.
+    pub key: String,
+    /// What it is, in a word or two: the view's title in the manifest ("Mail"), never the item's.
+    pub kind: String,
 }
 
 /// Which file a view shows. It is bound to the pane's generation: once the pane shows another file, the view is gone.
@@ -263,6 +276,11 @@ pub struct ViewActParams {
     pub instance: InstanceId,
     pub act: ViewAct,
     pub gesture: bool,
+    /// The person's act in the page that this is of, counted as in `view.post`: one that went to another plugin does
+    /// nothing at once here. Absent: none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub press: Option<u32>,
 }
 
 method!(
@@ -486,6 +504,9 @@ pub enum Effect {
     },
     /// Settings › Files: what opens which file.
     ShowFileTypes {},
+    /// Nothing: a click that was handed on was used up at the other plugin, and nothing came of it. The window counts it as
+    /// used, so that the person's next press is a new one.
+    Nothing {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -504,6 +525,11 @@ pub struct ClientEffectData {
     pub effect: Effect,
     /// The daemon's verdict: a gesture came within 2 s, so the client acts at once; else it shows the one-click notice.
     pub click: bool,
+    /// The click was made in another plugin's page, which handed it on: this effect is what it was for, so the window counts
+    /// it as used, and nothing is left of it for the page that comes to the front.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub handed: bool,
 }
 
 event!(
@@ -560,7 +586,7 @@ pub struct HostViewsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<ProjectId>,
-    /// One placement per key: opening it again answers the same one.
+    /// One placement per key: opening it again answers the same one. A view with `notes` needs one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub key: Option<String>,
@@ -584,7 +610,8 @@ pub struct HostViewsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub overlay: Option<OverlayData>,
-    /// Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+    /// Where the view's notes go by default (its backend needs `agents.send`); kept with the placement. A view with
+    /// `notes` in its manifest needs no right for a new tab, and declares no line: core sends, with its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub send_to: Option<SendTo>,

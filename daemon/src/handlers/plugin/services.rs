@@ -1,6 +1,9 @@
 //! Services between plugins (`ctx.services`): a consumer calls only names in its `uses`, a provider answers only its
 //! `provides`, resolved to the project's provider pick by the registry; `collect` lists every provider on in the
 //! project; the caller is attested in `From`, with the `chain` of plugins the call passed through (at most 8).
+//! A consumer that collects a service may name one of its providers. It may hand on the owner's click behind its call
+//! (ADR 0063): the click is used up, and the provider's call carries one of its own kind, with the click's window as
+//! `From.handed`; nothing of it goes further down the chain.
 //! 32 calls in flight a consumer and provider pair; 1 MiB a message; a provider's events, 50 a second, reach the
 //! running backends that use the service and never start one. Blobs a call, result or event carries are shared with
 //! its receiver.
@@ -10,17 +13,18 @@ use std::sync::{Arc, LazyLock};
 use agentloft_protocol::{
     CallFrom, CallPayload, Empty, ErrorCode, FromPrincipal, HostServiceParams, HostServicesAvailable,
     HostServicesAvailableResult, HostServicesCall, HostServicesCallParams, HostServicesCallResult, HostServicesCollect,
-    HostServicesCollectResult, HostServicesEmit, HostServicesEmitParams, HostServicesWatch, ProjectId, ServiceProvider,
-    SubId, SubResult, WireError, reason,
+    HostServicesCollectResult, HostServicesEmit, HostServicesEmitParams, HostServicesWatch, PluginId, ProjectId,
+    ServiceProvider, SubId, SubResult, WireError, reason,
 };
 use futures_util::FutureExt;
 
-use super::files::host_of;
+use super::files::{click_of, host_of};
+use crate::plugins::click::{self, Click};
 use crate::plugins::fetch::Slots;
 use crate::plugins::ports::{HostKey, within_message_cap};
 use crate::plugins::record::PluginRecord;
 use crate::plugins::services::{self as rules, IN_FLIGHT_PER_PAIR};
-use crate::router::{Call, Caller, HandlerError, Limit, Router};
+use crate::router::{Call, Caller, ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
 
 /// How long a service event's handler may run: its call stays pending, and `for` it, that long.
@@ -31,7 +35,9 @@ static IN_FLIGHT: LazyLock<Slots> = LazyLock::new(|| Slots::new(IN_FLIGHT_PER_PA
 pub fn register(r: &mut Router<State>) {
     r.add_later::<HostServicesCall>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
-        async move { call_service(&s, &call, p).await.map_err(HandlerError) }.boxed()
+        // Now: the handler may return before this has got to the provider, and its act goes with it.
+        let act = if p.hand { click_of(&s, &call.identity, call.cause_call) } else { None };
+        async move { call_service(&s, &call, act, p).await.map_err(HandlerError) }.boxed()
     });
     r.add::<HostServicesAvailable>(|s, c, p| available(s, c, &p).map_err(HandlerError));
     r.add::<HostServicesCollect>(|s, c, p| collect(s, c, &p).map_err(HandlerError));
@@ -74,6 +80,55 @@ fn provider_of(s: &State, project: &ProjectId, name: &str) -> Option<Arc<PluginR
     (record.on.contains(project) && rules::provides(&record, name)).then_some(record)
 }
 
+/// The provider a call goes to: the project's pick, or the one it names, which is on there and which the consumer
+/// collects, or uses as the pick. The answer does not tell what else is installed.
+fn provider_for(
+    s: &State,
+    me: &PluginRecord,
+    project: &ProjectId,
+    name: &str,
+    to: Option<&PluginId>,
+) -> Result<Arc<PluginRecord>, WireError> {
+    let Some(to) = to else {
+        if !rules::uses(me, name) {
+            return Err(undeclared("use"));
+        }
+        return provider_of(s, project, name).ok_or_else(|| {
+            WireError::new(ErrorCode::Unavailable, "no plugin provides this service here").because("noProvider")
+        });
+    };
+    let named = if rules::collects(me, name) {
+        s.plugins.registry.record(to).filter(|r| r.on.contains(project) && rules::provides(r, name))
+    } else if rules::uses(me, name) {
+        provider_of(s, project, name).filter(|r| r.id == *to)
+    } else {
+        return Err(undeclared("use"));
+    };
+    named.ok_or_else(|| refused("that plugin does not provide this service to this one here").because("noProvider"))
+}
+
+/// The owner's click behind a call, handed on: the window it was made in and what the provider's call carries. Only the
+/// owner's own act in a window, never one for a guest, an agent, a shell, a timer or another plugin.
+fn hand_on(s: &State, cause: Option<&CallFrom>, act: Option<Arc<Click>>) -> Result<(u32, Arc<Click>), WireError> {
+    let window = match cause {
+        Some(from @ CallFrom { principal: FromPrincipal::Owner, client: Some(client), .. }) if !from.is_guest() => {
+            client
+        }
+        _ => return Err(click::no_click()),
+    };
+    let there = act.and_then(|act| act.hand_on(s.plugins.clock.now())).ok_or_else(click::no_click)?;
+    Ok((*window, there))
+}
+
+/// A click that arrived at the provider is used up, whatever it does with it. Where it did nothing (it refused, a sign-in
+/// waits already, the window is on another computer), the window counts the press as used too: else the person's next one
+/// would be the same to it, and refused.
+fn tell_when_nothing_came(s: &State, window: ConnectionId, provider: &PluginId, act: &Click) {
+    let (effects, provider, runtime) = (s.plugins.effects.clone(), provider.clone(), tokio::runtime::Handle::current());
+    // In a task of its own: the click ends under whatever lock its last holder has.
+    act.on_nothing(move || drop(runtime.spawn(async move { effects.nothing_came(window, &provider) })));
+}
+
 fn summary(record: &PluginRecord, name: &str) -> ServiceProvider {
     ServiceProvider { plugin: record.id.clone(), version: rules::version(record, name) }
 }
@@ -101,17 +156,13 @@ fn within_guest_project(cause: Option<&CallFrom>, project: &ProjectId) -> Result
 async fn call_service(
     s: &Arc<State>,
     call: &Call,
+    act: Option<Arc<Click>>,
     p: HostServicesCallParams,
 ) -> Result<HostServicesCallResult, WireError> {
     let (_, me, project) = consumer(s, &call.identity, p.project.as_ref())?;
     within_guest_project(call.cause.as_ref(), &project)?;
-    if !rules::uses(&me, &p.name) {
-        return Err(undeclared("use"));
-    }
+    let provider = provider_for(s, &me, &project, &p.name, p.to.as_ref())?;
     within_message_cap(&p.args)?;
-    let provider = provider_of(s, &project, &p.name).ok_or_else(|| {
-        WireError::new(ErrorCode::Unavailable, "no plugin provides this service here").because("noProvider")
-    })?;
     let chain = rules::chain(call.cause.as_ref(), &me.id)?;
     let _slot =
         IN_FLIGHT.try_take(&format!("{}\u{0}{}\u{0}{}", scope_of(s), me.id.0, provider.id.0)).ok_or_else(|| {
@@ -124,16 +175,25 @@ async fn call_service(
         })?;
     rules::share_all(s.plugins.blobs.as_ref(), &p.args, &me.id, &provider.id)?;
     let (client, guest) = guest_cause(call.cause.as_ref());
+    // Last: what is refused before this uses nothing up.
+    let (handed, act) = match p.hand {
+        true => hand_on(s, call.cause.as_ref(), act).map(|(window, act)| (Some(window), Some(act)))?,
+        false => (None, None),
+    };
     let from = CallFrom {
         principal: FromPrincipal::Plugin { plugin: me.id.clone() },
         client,
         project: Some(project.clone()),
         chain,
         guest,
+        handed,
     };
     let what = CallPayload::Service { name: p.name, method: p.method, args: p.args };
+    if let (Some(window), Some(act)) = (handed, &act) {
+        tell_when_nothing_came(s, ConnectionId(window), &provider.id, act);
+    }
     let deadline = std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());
-    let result = s.plugins.hosts.call(rules::key_in(&provider, &project), what, Some(from), deadline).await?;
+    let result = s.plugins.hosts.call_with(rules::key_in(&provider, &project), what, Some(from), act, deadline).await?;
     rules::share_all(s.plugins.blobs.as_ref(), &result, &provider.id, &me.id)
         .map_err(|_| WireError::new(ErrorCode::Failed, "the provider answered with a blob not its own"))?;
     Ok(HostServicesCallResult { result })
@@ -198,6 +258,7 @@ fn emit(s: &State, c: &Caller, p: HostServicesEmitParams) -> Result<Empty, WireE
             project: Some(project.clone()),
             chain: chain.clone(),
             guest,
+            handed: None,
         };
         let what = CallPayload::ServiceEvent { name: p.name.clone(), event: p.event.clone(), data: p.data.clone() };
         // An answered call, pending while its handler runs: what the handler asks for, `for` it, is the emitter's act.

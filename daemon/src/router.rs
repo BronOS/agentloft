@@ -705,6 +705,7 @@ mod tests {
             "terminal.open" => json!({"project": "p1", "launch": {"kind": "shell"}, "cols": 80, "rows": 24}),
             "agents.check" | "plugin.bundled" => json!({}),
             "agents.sendText" => json!({"placement": 1}),
+            "agents.itemText" => json!({"placement": 1}),
             "agents.send" => json!({"terminal": 1, "text": "x"}),
             "agents.cancel" => json!({"send": "s1"}),
             "agents.clear" | "agents.queue" => json!({"terminal": 1}),
@@ -1411,6 +1412,7 @@ mod tests {
             project: Some(ProjectId("p1".into())),
             chain: vec![],
             guest: None,
+            handed: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
@@ -1467,6 +1469,7 @@ mod tests {
             project: Some(ProjectId("p1".into())),
             chain: vec![],
             guest: None,
+            handed: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));

@@ -1,7 +1,7 @@
 // The keys and an open file: which one holds them, and giving them to one, whatever shows it. A plugin's page is drawn
 // in the window's frame layer, outside its pane, and says there whose file it shows (`data-file`).
 
-import type { FileId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileId, PlacementId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { giveFrameFocus } from '../plugins/frameFocus.ts'
 import { focus } from '../terminal/focus.ts'
 
@@ -47,8 +47,18 @@ export function contentDrawn(file: FileId): void {
   if (at === null || at === document.body || at.matches('dialog.ovl') || fileWithKeys() === file) give(file)
 }
 
-/** The key for a note on a file, once what keeps the notes is here (notes/desk.ts, fetched with the first file). */
-export const notesKey = { press: null as ((file: FileId) => void) | null }
+/** The key for a note on a file, or on a plugin's item, once what keeps their notes is here (notes/desk.ts and
+ * ../plugins/notes/desk.ts, each fetched with the first of them). */
+export const notesKey = { press: null as ((file: FileId) => void) | null, item: null as ((placement: PlacementId) => void) | null }
+
+/** The plugin's item in the tab row whose pane or page holds the keys; the one on show when no terminal has them. */
+export function itemWithKeys(): PlacementId | null {
+  const items = [...document.querySelectorAll<HTMLElement>('.pane.view [data-item]')].map((el) => Number(el.dataset.item))
+  const at = document.activeElement?.closest<HTMLElement>('.vframe[data-placement], [data-item]')
+  const mine = Number(at?.dataset.item ?? at?.dataset.placement)
+  if (items.includes(mine)) return mine
+  return !at && focus.terminal === null && items.length === 1 ? items[0]! : null
+}
 
 /** Whether the person types in this terminal here: it has the window's keys, and nothing else on the page took them. */
 export function typesIn(terminal: TerminalId): boolean {

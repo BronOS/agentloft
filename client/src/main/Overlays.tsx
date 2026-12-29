@@ -5,7 +5,7 @@
 
 import { RoomSign } from '../rooms/RoomSign.tsx'
 import type { CommandHandlers, OverlayCommand } from '@agentloft/sdk/commands.ts'
-import { keyOf } from '@agentloft/sdk/keymap.ts'
+import { keyOf, terminalKey } from '@agentloft/sdk/keymap.ts'
 import { pagesOf, panes } from '@agentloft/sdk/layout.ts'
 import type { EntryId, FileInfo, Methods, Overlay, TabInfo, ViewInfo, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
@@ -25,17 +25,19 @@ import {
 import { Icon, KindMark } from '../ui/kit.tsx'
 import type { Model } from '../session/model.ts'
 import { closesSent, refusalWords } from './actions.ts'
+import { uncovered } from './covered.ts'
 import { FrameButtons } from './Frame.tsx'
+import type { PanelStore } from './panelStore.ts'
 import { ActionGroups } from '../plugins/ActionButtons.tsx'
 import { UNDER_CORE_DIALOGS } from '../plugins/FrameLayer.tsx'
 import type { FrameHandle } from '../plugins/ViewFrame.tsx'
-import { ViewHeader, ViewLayer, ViewPlace } from '../plugins/ViewHost.tsx'
+import { ViewLayer, ViewPane } from '../plugins/ViewHost.tsx'
 import { act, EMPTY, fileOfId, hide, onLayout, overlayId, placementOf, pressEntry, pageOfId, pressKey, roomOfId, sizeOf, type Ended, type OverlayId, type Stack } from './stack.ts'
 import { focusWebPage, PageHeader, PageLayer, PagePlace } from '../browser/PageHost.tsx'
 import { pageName, type Pages } from '../browser/names.ts'
 import { roomName, type Rooms } from '../rooms/names.ts'
 import { FilePane } from '../files/FilePane.tsx'
-import { focusFile, notesKey } from '../files/keys.ts'
+import { focusFile, itemWithKeys, notesKey } from '../files/keys.ts'
 import { fileName, type Files } from '../files/names.ts'
 import { viewsOfFiles } from '../files/views.ts'
 import { focusRoom, RoomHeader, RoomPane } from '../rooms/RoomPane.tsx'
@@ -60,8 +62,9 @@ const state = {
    * the end and the tab's removal at once, so the tabs it had before may never show the end. */
   exits: new Map<number, boolean>(),
   call: null as Call | null,
-  /** The tab on show behind the stack: it gets the keys back when the stack hides. */
+  /** The tab on show behind the stack: it gets the keys back when the stack hides, unless a panel covers it. */
   shown: null as number | null,
+  panels: null as PanelStore | null,
   connection: () => -1,
   /** The model as the last change left it: a docked entry is shown once it reads as placed. */
   model: () => null as Pick<Model, 'layouts'> | null,
@@ -93,10 +96,15 @@ function hideKey(): string | null {
   return keyOf('overlays', where())
 }
 
-/** Hides every overlay (they keep running); the keys go back to the tab on show, as a person's act. */
+/** The terminal in sight behind the stack. */
+const behind = (): number | null => uncovered(state.panels, state.shown)
+
+/** Hides every overlay (they keep running); the keys go back to what is on show, as a person's act. */
 function hideStack(shown: number | null): void {
   set(hide(state.stack))
-  if (shown !== null) focusTerminal(shown)
+  const to = uncovered(state.panels, shown)
+  if (to !== null) focusTerminal(to)
+  else focus.off()
 }
 
 /** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
@@ -199,6 +207,23 @@ async function openOverlay(w: Win, entry: EntryId): Promise<void> {
   }
 }
 
+/** What the key for notes does over this overlay; null where it is not the app's. */
+function noteOver(top: OverlayId, views: Win['views']): (() => void) | null {
+  const file = fileOfId(top)
+  if (file !== null) return () => notesKey.press?.(file)
+  const view = placementOf(top)
+  return view !== null && views.get(view)?.notes ? () => notesKey.item?.(view) : null
+}
+
+/** The same in the tab row: on the plugin's item that has the keys as it is pressed. */
+function noteInTab(w: Win): (() => void) | null {
+  if (![...w.views.values()].some((v) => v.notes)) return null
+  return () => {
+    const view = itemWithKeys()
+    if (view !== null) notesKey.item?.(view)
+  }
+}
+
 /** The overlay key, and the move-focus keys over an overlay without the keys (they give it the keys). */
 export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> & Partial<Pick<CommandHandlers, FocusCommand>> {
   if (w.guest || !w.project) return { overlays: null, fileNotes: null }
@@ -209,15 +234,15 @@ export function overlayCommands(w: Win): Pick<CommandHandlers, OverlayCommand> &
     else void openOverlay(w, 'quick')
   }
   const s = state.stack
-  const file = s.shown && s.top !== null ? fileOfId(s.top) : null
+  const note = s.shown && s.top !== null ? noteOver(s.top, w.views) : noteInTab(w)
   const fileNotes =
-    file === null
+    note === null
       ? null
       : () => {
-          if (s.keys) return notesKey.press?.(file)
+          if (!s.shown || s.keys) return note()
           // It opened without the keys: they are its own first, and go on to the note then.
           showStack()
-          setTimeout(() => notesKey.press?.(file))
+          setTimeout(note)
         }
   if (!s.shown || s.keys || s.top === null) return { overlays, fileNotes }
   return { overlays, fileNotes, focusLeft: showStack, focusRight: showStack, focusUp: showStack, focusDown: showStack }
@@ -329,8 +354,8 @@ export function overlayName(o: Exclude<Overlay, { terminal: number }>, views: Re
 }
 
 /** A key typed before the overlay's view has the focus, as the terminal reads it: text, Enter, Backspace, Tab, Esc and
- * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took, or one with Alt or ⌘, arrows and the
- * like: those wait for the view. */
+ * Ctrl with a letter (Ctrl+D ends a shell). Null for a key the app's keys took or the terminal acts on itself (copy is no
+ * Ctrl+C), or one with Alt or ⌘, arrows and the like: those wait for the view. */
 function typedEarly(e: {
   key: string
   code: string
@@ -338,9 +363,9 @@ function typedEarly(e: {
   altKey: boolean
   metaKey: boolean
   defaultPrevented: boolean
-  nativeEvent: { isComposing: boolean }
+  nativeEvent: KeyboardEvent
 }): string | null {
-  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing) return null
+  if (e.defaultPrevented || e.altKey || e.metaKey || e.nativeEvent.isComposing || terminalKey(e.nativeEvent, where()) !== null) return null
   if (e.ctrlKey) return /^Key[A-Z]$/.test(e.code) ? String.fromCharCode(e.code.charCodeAt(3) - 64) : null
   if ([...e.key].length === 1) return e.key
   return EARLY_KEYS[e.key] ?? null
@@ -378,6 +403,7 @@ export function Overlays(): ReactNode {
     // With no terminal in the tab row the address falls back to any of the project's, which may be an overlay's own.
     const over = layout.overlays.some((o) => 'terminal' in o && o.terminal === shownTab?.terminal)
     state.shown = over ? null : (shownTab?.terminal ?? null)
+    state.panels = w.panelStore
   })
 
   // Another project: its own stack, hidden until a person shows it (its overlays are in the mark).
@@ -410,9 +436,10 @@ export function Overlays(): ReactNode {
       if (next.keys) giveKeys(next.top)
       else if (next.top !== s.top || !s.shown) focus.off()
     } else if (s.shown && s.top !== null && next.top === null) {
-      // The last one closed: the tab on show gets the keys back if this window held them and its person or the
+      // The last one closed: what is on show gets the keys back if this window held them and its person or the
       // program ended it; otherwise they stay off until a click.
-      if (s.keys && (ended === 'here' || ended === 'itself') && shownTab) focus.take(shownTab.terminal)
+      const to = uncovered(state.panels, shownTab?.terminal ?? null)
+      if (s.keys && (ended === 'here' || ended === 'itself') && to !== null) focus.take(to)
       else focus.off()
     }
   }, [id, layout.overlays, tabs, shownTab])
@@ -427,15 +454,16 @@ export function Overlays(): ReactNode {
         if (s.shown && s.top !== null && !s.keys && focus.terminal === s.top) set({ ...s, keys: true })
         // The tab behind is out of reach while the stack shows: keys handed to it then are a close's or a dialog's
         // hand-back (a ✕ ends the top one, the ask before it closes), and belong to the overlay now on top.
-        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === state.shown) focus.take(s.top)
+        else if (s.shown && s.keys && s.top !== null && focus.terminal !== null && focus.terminal === behind()) focus.take(s.top)
         else if (s.shown && s.keys && focus.terminal !== s.top) set({ ...s, keys: false })
       }),
     [],
   )
 
   // The keys read the stack: over an overlay only its own keys and the terminal's act.
-  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless', file: stack.shown && stack.top !== null && fileOfId(stack.top) !== null }), [stack])
-  useEffect(() => () => setWhere({ overlay: 'none', file: false }), [])
+  const notes = stack.shown && stack.top !== null && noteOver(stack.top, views) !== null
+  useEffect(() => setWhere({ overlay: !stack.shown || stack.top === null ? 'none' : stack.keys ? 'keys' : 'keyless', notes }), [stack, notes])
+  useEffect(() => () => setWhere({ overlay: 'none', notes: false }), [])
 
   const top = stack.shown && stack.top !== null ? (layout.overlays.find((o) => overlayId(o) === stack.top) ?? null) : null
   const topTab = top && 'terminal' in top ? (tabs.get(top.terminal) ?? null) : null
@@ -472,7 +500,7 @@ export function Overlays(): ReactNode {
       focusNow()
     }
     if (!open || stack.top === null) return
-    // A note the person was writing on a file: they go on with it.
+    // A note the person was writing on what it shows: they go on with it.
     const note = d.querySelector<HTMLElement>('.notebox textarea')
     if (note) return note.focus()
     const view = stack.keys ? d.querySelector<HTMLElement>('.ob-body textarea.xterm-helper-textarea') : null
@@ -518,7 +546,9 @@ export function Overlays(): ReactNode {
           else void page.escape().then((used) => !used && closeFile(topFile))
           return
         }
-        if (e.target !== e.currentTarget) return
+        // And beside a plugin's item, in core's own part of its pane.
+        const beside = topView !== null && views.get(topView)?.notes !== undefined && (e.target as Element).closest('dialog, [popover]') === e.currentTarget
+        if (e.target !== e.currentTarget && !(e.key === 'Escape' && beside)) return
         // The dialog holds the focus only for a moment: open with the keys, until the program's view is made (it is
         // drawn after the dialog shows); closed, until the terminal it reveals takes the focus (WebKit leaves it on
         // the closed dialog for a frame or more). What is typed meanwhile goes to the terminal with the keys, if any.
@@ -566,7 +596,7 @@ export function Overlays(): ReactNode {
           {Array.from({ length: Math.min(under, 2) }, (_, i) => (
             <span key={i} className="pile" aria-hidden="true" />
           ))}
-          <ViewHeader
+          <ViewPane
             v={views.get(topView)}
             placement={topView}
             closable
@@ -584,10 +614,8 @@ export function Overlays(): ReactNode {
                 {/* No "<key> hides" here: that is the quick terminal's key, a terminal overlay's hint. */}
               </>
             }
+            within={(page) => <div className="ob-body">{page}</div>}
           />
-          <div className="ob-body">
-            <ViewPlace placement={topView} />
-          </div>
         </>
       ) : null}
       {open && top && topPage !== null ? (

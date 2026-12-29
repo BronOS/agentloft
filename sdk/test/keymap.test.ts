@@ -37,7 +37,7 @@ function where(o: Partial<Where> = {}): Where {
 }
 
 /** Where a command acts: the one for notes only over a file. */
-const over = (id: CommandId, w: Where): Where => (id === 'fileNotes' ? { ...w, overlay: 'keys', file: true } : w)
+const over = (id: CommandId, w: Where): Where => (id === 'fileNotes' ? { ...w, overlay: 'keys', notes: true } : w)
 
 type Ev = Parameters<typeof resolve>[0]
 
@@ -164,6 +164,26 @@ describe('the command table', () => {
     }
   })
 
+  it('both pairs that switch tabs are the app’s everywhere, and no key of the app is a program’s', () => {
+    for (const preset of PRESETS) {
+      for (const mac of [true, false]) {
+        for (const desktop of [true, false]) {
+          const w = where({ preset, mac, desktop })
+          const what = `${preset} mac=${mac} desktop=${desktop}`
+          for (const [k, id] of [['Ctrl+Tab', 'nextTab'], ['Ctrl+Shift+Tab', 'previousTab'], ['Ctrl+Shift+BracketRight', 'nextTab'], ['Ctrl+Shift+BracketLeft', 'previousTab']] as const) {
+            assert.deepEqual(resolve(press(k), w), cmd(id), `${k} ${what}`)
+          }
+          const keys = appKeys({ ...w, notes: true }).map(write)
+          assert.ok(keys.includes('Ctrl+Tab') && keys.includes('Ctrl+Shift+Tab'), what)
+          for (const k of keys) assert.equal(terminalKey(press(k), { ...w, notes: true }), 'app', `${k} ${what}`)
+          // A browser shows the pair it lets through; over an overlay they are its program's.
+          assert.equal(keyOf('nextTab', w), show(desktop ? 'Ctrl+Tab' : 'Ctrl+Shift+BracketRight', w))
+          assert.equal(terminalKey(press('Ctrl+Tab'), { ...w, overlay: 'keys' }), null)
+        }
+      }
+    }
+  })
+
   it('the keys a shell needs are free', () => {
     for (const preset of PRESETS) {
       for (const mac of [true, false]) {
@@ -262,14 +282,15 @@ describe('which key it is', () => {
     assert.deepEqual(resolve(press('Ctrl+Alt+KeyG'), shown), { kind: 'entry', entry: 'lazygit' })
     assert.deepEqual(resolve(press('Ctrl+Shift+KeyC', 'C'), shown), cmd('copy'))
     assert.deepEqual(resolve(press('Ctrl+Equal', '='), shown), cmd('bigger'))
-    // The key for notes is the program's, but over a file.
+    // The key for notes is the program's, but over a file or an item, which may be a tab.
     assert.equal(resolve(press('Ctrl+Alt+KeyM'), shown), null)
-    assert.equal(resolve(press('Ctrl+Alt+KeyM'), where({ file: true })), null)
-    assert.deepEqual(resolve(press('Ctrl+Alt+KeyM'), { ...shown, file: true }), cmd('fileNotes'))
+    assert.equal(resolve(press('Ctrl+Alt+KeyM'), where({})), null)
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyM'), where({ notes: true })), cmd('fileNotes'))
+    assert.deepEqual(resolve(press('Ctrl+Alt+KeyM'), { ...shown, notes: true }), cmd('fileNotes'))
     assert.equal(terminalKey(press('Ctrl+Alt+KeyM'), shown), null)
     const m = write(sc('Ctrl+Alt+KeyM'))
     assert.equal(appKeys(shown).some((k) => write(k) === m), false)
-    assert.equal(appKeys({ ...shown, file: true }).some((k) => write(k) === m), true)
+    assert.equal(appKeys({ ...shown, notes: true }).some((k) => write(k) === m), true)
     // Over one without the keys, moving the focus gives it the keys.
     const keyless = { ...shown, overlay: 'keyless' as const }
     assert.deepEqual(resolve(press('Ctrl+Alt+ArrowLeft'), keyless), cmd('focusLeft'))

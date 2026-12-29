@@ -142,11 +142,11 @@ export const COMMANDS: Record<CommandId, Command> = {
     // Its key is the quick terminal entry's (keymap.ts), whatever the person set there.
     keys: all(null),
   },
-  // Only over a file: everywhere else its keys are the program's (keymap.ts).
+  // Only over what takes notes: everywhere else its keys are the program's (keymap.ts).
   fileNotes: {
     area: 'Panels and overlays',
-    label: 'Note on a file in an overlay',
-    note: 'On the text you selected, or else on the whole file',
+    label: 'Note on a file in an overlay, or on an item such as a mail',
+    note: 'On the text you selected, or else on the whole of it',
     keys: three('Alt+Meta+KeyM', 'Ctrl+Alt+KeyM', 'Ctrl+Alt+KeyM'),
   },
   settings: { area: 'App', label: 'Settings', keys: three('Meta+Comma', 'Ctrl+Comma', 'Ctrl+Shift+Comma') },

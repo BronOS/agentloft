@@ -1,7 +1,7 @@
 # 0032. A plugin page never takes the keyboard by itself: taken back once, then paused
 
 Status: accepted (2026-12-18, Step 3.3 verification; the owner chose the aim, "block fully"). Adds to ADR 0025
-(what a page may do) and to foundations §3.
+(what a page may do) and to foundations §3. How a press is told is changed by ADR 0067.
 
 ## Context
 A plugin's page is a sandboxed frame from another origin (ADR 0028). Nothing in the sandbox stops its script from

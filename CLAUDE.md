@@ -84,8 +84,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
   `command`, `allowed` (folders outside the project). `daemon/src/transfers/`: downloads, uploads, drops and the byte
   tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
-  pane, its bar, saving, conflicts and transfers, its `notes/` the person's notes for an
-  agent (ADR 0061), and `client/src/terminal/` has paths and drops.
+  pane, its bar, saving, conflicts and transfers, its `notes/` a file as what notes are on; `client/src/notes/` keeps,
+  draws and sends the person's notes for an agent, on any subject (ADR 0061); `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
   document paths). `daemon/src/domain/rooms.rs` keeps rooms, messages and documents, `daemon/src/handlers/rooms.rs` and
@@ -112,9 +112,14 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `agentloft.agents`, the `aloft agent` command an agent runs to start, prompt and wait for other agents), written only
   against the public API, each with its own tests. The daemon finds them beside its executable (a debug
   build also in this folder), lists them before approval and starts one only once the person approves it; a daemon
-  under test knobs sees only the `bundledRoots` a test names.
+  under test knobs sees only the `bundledRoots` a test names. The plugins of the Inbox family do not ship: each is a repository of its
+  own and is installed like anyone's (`docs/design/022-inbox/design.md`). Gmail is `../agentloft-gmail` (`bronos.gmail`); its tests take
+  the test daemon and the helpers of `client/e2e/` from this checkout, so a change of a helper's name there breaks them.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
   the tests, so no test runs a real CLI; see its README.
+- `testkit/inbox-feed/`: the contract `inbox-feed` (`docs/plugins/inbox-feed.md`) for the tests of both sides: good and bad
+  examples, and a small reader that follows a source's list. `plugin/` is the least that opens an item as Inbox
+  does (the specs of Gmail's repository use it).
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
@@ -135,7 +140,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
   goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29), elsewhere (30)
   files (31, 32) and notes on a file (33), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
-  page from taking the keyboard, ADR 0032); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
+  page from taking the keyboard, ADRs 0032 and 0067); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
   the agents' parts (the + menu's agents and the start dialog, Settings › Agents, the status marks and tab notices, the
   Send to agent popover), and `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign
   on tabs.
@@ -145,7 +150,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
   install there. See its README.
 - `bench/`: starts the release daemon and measures idle memory, echo latency and ping latency under a flood, against
   budgets; with `bench/plugin`, a plugin backend's idle memory and the echo while one is busy.
-- `docs/plugins/guide.md`: writing a plugin against the SDK.
+- `docs/plugins/guide.md`: writing a plugin against the SDK; `docs/plugins/inbox-feed.md`: the contract of a source for Inbox.
 
 ## Commands
 
@@ -280,6 +285,12 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`a note is written on what is selected; the page hears where, never what`, `client/src/files/notes/notes.test.ts`), and
   only a send that names an open file or a view may type a line (`notes_on_an_open_file_carry_a_typed_line`,
   `daemon/tests/agents_deliver.rs`).
+- With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
+  its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
+  `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
+- A press in a plugin's page is the person's by mouse, finger and key, also where its frame is in a process of its own, and a page that
+  takes the keys by itself gets none typed in a terminal (`client/e2e/frame-press.spec.ts`; the Playwright project `isolated`, full
+  Chromium, since the headless shell cannot show it).
 - A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click

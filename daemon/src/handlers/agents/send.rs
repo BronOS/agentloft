@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use agentloft_protocol::plugin::{CallFrom, CallPayload, FromPrincipal, SEND_OUTCOME_MS};
 use agentloft_protocol::{
-    AgentsCancel, AgentsClear, AgentsOutcome, AgentsOutcomeData, AgentsQueue, AgentsQueueResult, AgentsSend,
-    AgentsSendParams, AgentsSendResult, AgentsSendText, AgentsSendTextParams, AgentsSendTextResult, Capability,
-    DropReason, Empty, ErrorCode, FileId, HostAgentsCancel, HostAgentsSend, Method, PlacementId, PluginId, PluginScope,
-    ProjectId, SendOutcomeData, SendPress, SendRefusal, Target, TerminalId, WireError,
+    AgentsCancel, AgentsClear, AgentsItemText, AgentsItemTextParams, AgentsItemTextResult, AgentsOutcome,
+    AgentsOutcomeData, AgentsQueue, AgentsQueueResult, AgentsSend, AgentsSendParams, AgentsSendResult, AgentsSendText,
+    AgentsSendTextParams, AgentsSendTextResult, Capability, DropReason, Empty, ErrorCode, FileId, HostAgentsCancel,
+    HostAgentsSend, ITEM_LINE, ITEM_MAX, ITEM_NOTES_LINE, Method, PlacementId, PluginId, PluginScope, ProjectId,
+    SendOutcomeData, SendPress, SendRefusal, Target, TerminalId, ViewInfo, WireError,
 };
 use futures_util::FutureExt;
 
@@ -30,19 +31,28 @@ pub fn register(r: &mut Router<State>) {
         let s = s.clone();
         async move { send_text(&s, call.connection, &call.identity, p).await.map_err(HandlerError) }.boxed()
     });
+    r.add_later::<AgentsItemText>(SEND_TEXT, |s, call, p| {
+        let s = s.clone();
+        async move { item_text(&s, call.connection, &call.identity, p).await.map_err(HandlerError) }.boxed()
+    });
     r.add::<AgentsSend>(|s, caller, p| {
         let origin = SendOrigin::Person { conn: caller.connection };
         if let Some(file) = p.file {
             notes_of(s, &p, file)?;
+        }
+        // The item of a view with `notes`: the words are the window's own, so the send is no view's, as a file's.
+        let item = p.placement.and_then(|placement| notes_view(s, placement));
+        if let Some(view) = &item {
+            item_send(s, &p, view)?;
         }
         let req = SendRequest {
             terminal: p.terminal,
             text: p.text,
             origin,
             send: p.send,
-            placement: p.placement,
+            placement: p.placement.filter(|_| item.is_none()),
             typed: p.typed,
-            notes: p.file.is_some(),
+            notes: p.file.is_some() || item.is_some(),
         };
         // The owner reaches every project.
         let sent = send(s, caller, AgentsSend::NAME, AgentsSend::CAPABILITY, req, &|_| true)?;
@@ -99,12 +109,47 @@ fn notes_of(s: &State, p: &AgentsSendParams, file: FileId) -> Result<(), Handler
         return bad("a file's notes are no view's text");
     }
     let Some(open) = s.file_panes.file(file) else { return bad("no such open file") };
-    // An unknown terminal is the gate's to refuse.
-    let project = s.terminals.lock().expect("terminals lock").get(&p.terminal).map(|t| t.project.clone());
-    if project.is_some_and(|x| x != open.project) {
+    if elsewhere(s, p.terminal, &open.project) {
         return bad("the file is open in another project");
     }
     Ok(())
+}
+
+/// Whether a terminal is of another project. An unknown one is the gate's to refuse.
+fn elsewhere(s: &State, terminal: TerminalId, project: &ProjectId) -> bool {
+    s.terminals.lock().expect("terminals lock").get(&terminal).is_some_and(|t| &t.project != project)
+}
+
+/// A view whose manifest says `notes` (ADR 0065), as it is now; none for any other view, and for no view.
+fn notes_view(s: &State, placement: PlacementId) -> Option<ViewInfo> {
+    let info = s.plugins.views.infos().into_iter().find(|i| i.placement == placement)?;
+    crate::handlers::plugin::host_views::takes_notes(s, &info.plugin, &info.view).then_some(info)
+}
+
+/// The item of a view with `notes` goes to an agent of the view's own project, with one of core's two lines.
+fn item_send(s: &State, p: &AgentsSendParams, view: &ViewInfo) -> Result<(), HandlerError> {
+    let refuse = |why: &str| Err(HandlerError(WireError::new(ErrorCode::BadParams, why)));
+    if p.send.is_some() {
+        return refuse("a view with notes has no send of its own");
+    }
+    if view.notes.is_none() {
+        return refuse(NO_ITEM);
+    }
+    if !p.typed.as_deref().is_some_and(is_item_line) {
+        return refuse("only agentloft's own line is typed after what such a view shows");
+    }
+    if view.project.as_ref().is_none_or(|project| elsewhere(s, p.terminal, project)) {
+        return refuse("the view is open in another project");
+    }
+    Ok(())
+}
+
+const NO_ITEM: &str = "the view was opened without its item's key: nothing of it is sent";
+
+/// All that is ever typed with a view that has `notes`: the item is other people's words, its title too, and a typed
+/// line reads as the person's own (ADR 0040).
+fn is_item_line(typed: &str) -> bool {
+    typed == ITEM_LINE || typed == ITEM_NOTES_LINE
 }
 
 /// A send through the gate, its ports set first. A refusal answers the id like any send; not an agent's is logged as a
@@ -162,6 +207,9 @@ async fn send_text(
     p: AgentsSendTextParams,
 ) -> Result<AgentsSendTextResult, WireError> {
     let placement = p.placement;
+    if notes_view(s, placement).is_some() {
+        return Err(WireError::new(ErrorCode::Refused, "a view with notes has no send of its own"));
+    }
     // A direct press types the line the view declares now, and only if it is the one the window showed beside it.
     let pressed = match &p.press {
         Some(press) => Some(pressed_line(press, declared_line(s, placement))?),
@@ -169,11 +217,7 @@ async fn send_text(
     };
     let (key, project) =
         placement_backend(s, placement).ok_or_else(|| WireError::new(ErrorCode::Refused, "no such view"))?;
-    let principal = match who {
-        Identity::LocalShell => FromPrincipal::LocalShell,
-        _ => FromPrincipal::Owner,
-    };
-    let from = CallFrom { principal, client: Some(connection.0), project, chain: Vec::new(), guest: None };
+    let from = from_person(connection, who, project);
     let id = s.gate.mint(connection, placement);
     let deadline = Instant::now() + SEND_TEXT.max;
     let answer =
@@ -184,6 +228,41 @@ async fn send_text(
     // The send under this id types this line or none: a client cannot type one the backend never gave.
     s.gate.mint_typed(&id, typed.clone());
     Ok(AgentsSendTextResult { send: id, text, typed })
+}
+
+/// The text of the item a view with `notes` shows, from its backend, for the person's own send of it.
+async fn item_text(
+    s: &Arc<State>,
+    connection: ConnectionId,
+    who: &Identity,
+    p: AgentsItemTextParams,
+) -> Result<AgentsItemTextResult, WireError> {
+    let placement = p.placement;
+    let refused = |why: &str| WireError::new(ErrorCode::Refused, why);
+    let view = notes_view(s, placement).ok_or_else(|| refused("no such view with notes"))?;
+    let item = view.notes.ok_or_else(|| refused(NO_ITEM))?;
+    let (key, project) = placement_backend(s, placement).ok_or_else(|| refused("no such view"))?;
+    let deadline = Instant::now() + SEND_TEXT.max;
+    let call = CallPayload::ItemText { placement, view: view.view, key: item.key };
+    let answer = s.plugins.hosts.call(key, call, Some(from_person(connection, who, project)), deadline).await?;
+    item_of(&answer)
+}
+
+/// The item's text in a backend's answer, at most [`ITEM_MAX`] bytes of it, cut between two characters.
+fn item_of(answer: &serde_json::Value) -> Result<AgentsItemTextResult, WireError> {
+    let text = answer.get("text").and_then(|t| t.as_str()).filter(|t| !t.trim().is_empty());
+    let text = text.ok_or_else(|| WireError::new(ErrorCode::Failed, "the view's backend gave no text"))?;
+    let end = text.floor_char_boundary(ITEM_MAX);
+    Ok(AgentsItemTextResult { text: text[..end].to_string(), cut: end < text.len() })
+}
+
+/// Who a call to a view's backend comes from: the person, in this window.
+fn from_person(connection: ConnectionId, who: &Identity, project: Option<ProjectId>) -> CallFrom {
+    let principal = match who {
+        Identity::LocalShell => FromPrincipal::LocalShell,
+        _ => FromPrincipal::Owner,
+    };
+    CallFrom { principal, client: Some(connection.0), project, chain: Vec::new(), guest: None, handed: None }
 }
 
 /// The line a view declares with its send default, as its windows see it (none while its plugin may not send).

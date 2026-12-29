@@ -36,11 +36,13 @@
         "hosts": ["overlay"],
         "overlayType": "file"
       },
+      { "id": "item", "page": "view/item.html", "title": "Mail", "hosts": ["tab", "overlay"], "notes": true },
       { "id": "opened", "page": "view/file.html", "title": "Probed file", "hosts": ["file"] }
     ],
     "openers": [{ "id": "probe", "title": "Probe", "view": "opened", "files": [".probe", "Probefile"] }],
     "actions": [
       { "id": "ping", "label": "Ping", "place": "viewFrame", "view": "panel" },
+      { "id": "item-tool", "label": "Probe this mail", "place": "viewFrame", "view": "item", "icon": "check" },
       { "id": "hover", "label": "Probe this terminal", "place": "terminalHover" },
       { "id": "file-tool", "label": "Probe this file", "place": "overlayToolbar", "overlayType": "file" },
       { "id": "open-panel", "label": "Open the probe panel", "place": "palette" },
@@ -59,6 +61,6 @@
         { "key": "host", "type": "host", "label": "Extra host" }
       ]
     },
-    "services": { "uses": { "test-echo": "^1.0" } }
+    "services": { "uses": { "test-echo": "^1.0" }, "collects": ["test-echo"] }
   }
 }

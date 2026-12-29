@@ -193,6 +193,56 @@ describe('a backend’s effects in this client', () => {
     expect(order).toEqual(['begins', 'done', 'came'])
   })
 
+  it('a click handed on is used up here too: before the page comes to the front, and once the link is open', async () => {
+    const order: string[] = []
+    vi.spyOn(acts, 'came').mockImplementation(() => void order.push('came'))
+    const reveal: Reveal = { name: () => 'the mail', show: () => void order.push('show') }
+    const front = { plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 7 } }, click: true } as const
+    await runEffect({ ...front, handed: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+    expect(order.splice(0)).toEqual(['came', 'show'])
+    // The plugin's own click: as before.
+    await runEffect(front, NAMES, new PluginNotices(), reveal, NO_FILES)
+    expect(order.splice(0)).toEqual(['show'])
+    const d: EffectDeps = { ...deps().d, openLink: async () => void order.push('open') }
+    const page = { plugin: 'dev.x.review', effect: { kind: 'open', url: 'https://example.com/auth' }, click: true, handed: true } as const
+    await runEffect(page, NAMES, new PluginNotices(), NO_REVEAL, NO_FILES, d)
+    expect(order.splice(0)).toEqual(['open', 'came'])
+    // A link of the plugin's own, too: that act goes to no other plugin any more. Not a copy, nor what asks first.
+    const { handed: _, ...own } = page
+    await runEffect(own, NAMES, new PluginNotices(), NO_REVEAL, NO_FILES, d)
+    expect(order.splice(0)).toEqual(['open', 'came'])
+    await runEffect({ ...own, effect: { kind: 'copy', text: 'x' } }, NAMES, new PluginNotices(), NO_REVEAL, NO_FILES, d)
+    expect(order).toEqual([])
+  })
+
+  it('a click handed on that nothing came of is used up here, and nothing is shown', async () => {
+    const came = vi.spyOn(acts, 'came').mockImplementation(() => {})
+    const n = new PluginNotices()
+    await runEffect({ plugin: 'dev.x.review', effect: { kind: 'nothing' }, click: true, handed: true }, NAMES, n, NO_REVEAL, NO_FILES, deps().d)
+    expect(came).toHaveBeenCalledTimes(1)
+    expect(n.get()).toEqual([])
+  })
+
+  it('a click on core’s own button that was handed on is not left to the page that comes to the front', async () => {
+    const word = { isActive: false, hasBeenActive: true }
+    vi.stubGlobal('navigator', { userActivation: word })
+    const picker = HTMLInputElement.prototype.showPicker
+    HTMLInputElement.prototype.showPicker = () => void (word.isActive = false)
+    try {
+      // No page's act is left over.
+      acts.spend()
+      word.isActive = true
+      acts.own()
+      const left: boolean[] = []
+      const reveal: Reveal = { name: () => 'the mail', show: () => void left.push(word.isActive) }
+      await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 7 } }, click: true, handed: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
+      expect(left).toEqual([false])
+    } finally {
+      HTMLInputElement.prototype.showPicker = picker
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('says why a file did not open, since the plugin does not hear', async () => {
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)

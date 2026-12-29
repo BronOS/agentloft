@@ -94,6 +94,7 @@ async fn a_guest_s_act_watches_no_targets() {
         project: Some(r.p1.clone()),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     };
     r.hosts.inner.pend(key.clone(), CallId(5), from(FromPrincipal::Owner));
     r.hosts.inner.pend(key, CallId(6), from(FromPrincipal::Guest { access: GuestAccess::Read }));

@@ -27,6 +27,10 @@ use crate::ports::{Clock, Time};
 pub const SIGN_IN_DEADLINE: Duration = Duration::from_secs(5 * 60);
 /// A token request's caps.
 const TOKEN_LIMITS: Limits = Limits { max_bytes: 64 * 1024, deadline: Duration::from_secs(30), redirects: 0 };
+/// What the call that waits for a sign-in gets: the wait for the person, the exchange after it, and some more. So it is
+/// always the sign-in that ends first, and says why.
+pub const SIGN_IN_CALL: Duration =
+    Duration::from_secs(SIGN_IN_DEADLINE.as_secs() + TOKEN_LIMITS.deadline.as_secs() + 10);
 /// The longest request head the listener reads.
 const HEAD_MAX: usize = 8 * 1024;
 /// Parameters the daemon sets itself; a provider's `params` may not name them.
@@ -64,10 +68,13 @@ pub enum OAuthRefusal {
     /// The provider is not one the plugin may use: a URL not `https`, a host outside `capabilities.oauth` or `net`,
     /// a bad client id, scope or parameter.
     NotAllowed,
-    /// The person said no on the provider's page.
+    /// The person said no on the provider's page, or the provider's administrator does not let this program in.
     Denied,
     /// The provider no longer honours the grant (revoked, expired): sign in again.
     InvalidGrant,
+    /// The provider does not know the client ID, or its secret is wrong.
+    InvalidClient,
+    /// Nobody finished the sign-in in time; at a refresh, the provider did not answer in time.
     Timeout,
     Cancelled,
     /// The secret store is locked.
@@ -88,6 +95,7 @@ impl OAuthRefusal {
             OAuthRefusal::NotAllowed => "notAllowed",
             OAuthRefusal::Denied => "denied",
             OAuthRefusal::InvalidGrant => "invalidGrant",
+            OAuthRefusal::InvalidClient => "invalidClient",
             OAuthRefusal::Timeout => "timeout",
             OAuthRefusal::Cancelled => "cancelled",
             OAuthRefusal::Locked => "locked",
@@ -164,6 +172,7 @@ pub struct OAuth {
     clock: Arc<dyn Clock>,
     pending: Arc<Mutex<HashSet<String>>>,
     deadline: Duration,
+    token_limits: Limits,
 }
 
 /// Held while a plugin's sign-in waits.
@@ -180,12 +189,12 @@ impl Drop for Pending<'_> {
 
 impl OAuth {
     pub fn new(http: Arc<HttpClient>, clock: Arc<dyn Clock>) -> OAuth {
-        OAuth { http, clock, pending: Arc::default(), deadline: SIGN_IN_DEADLINE }
+        OAuth { http, clock, pending: Arc::default(), deadline: SIGN_IN_DEADLINE, token_limits: TOKEN_LIMITS }
     }
 
     /// One built per call (its client follows the daemon's knobs), the waiting sign-ins shared between them.
     pub fn sharing(http: Arc<HttpClient>, clock: Arc<dyn Clock>, pending: Arc<Mutex<HashSet<String>>>) -> OAuth {
-        OAuth { http, clock, pending, deadline: SIGN_IN_DEADLINE }
+        OAuth { http, clock, pending, deadline: SIGN_IN_DEADLINE, token_limits: TOKEN_LIMITS }
     }
 
     /// A shorter wait, for tests.
@@ -236,7 +245,11 @@ impl OAuth {
         if let Some(secret) = &provider.client_secret {
             form.push(("client_secret".to_string(), secret.clone()));
         }
-        let tokens = self.token_request(&provider.token_url, form).await?;
+        // `Timeout` is the person's: a provider that is slow now is as one that cannot be reached.
+        let tokens = self.token_request(&provider.token_url, form).await.map_err(|r| match r {
+            OAuthRefusal::Timeout => OAuthRefusal::BadResponse,
+            r => r,
+        })?;
         let refresh = tokens.refresh_token.clone().ok_or(OAuthRefusal::BadResponse)?;
         let grant = random_token();
         let kept = Grant {
@@ -292,8 +305,12 @@ impl OAuth {
     }
 
     async fn token_request(&self, url: &str, form: Vec<(String, String)>) -> Result<Tokens, OAuthRefusal> {
-        let request =
-            Request { method: Method::PostForm(form), url: url.to_string(), limits: TOKEN_LIMITS, https_only: true };
+        let request = Request {
+            method: Method::PostForm(form),
+            url: url.to_string(),
+            limits: self.token_limits,
+            https_only: true,
+        };
         let response = self.http.send(request).await.map_err(|r| match r {
             HttpRefusal::Timeout => OAuthRefusal::Timeout,
             HttpRefusal::NotPublic | HttpRefusal::LocalName | HttpRefusal::Scheme => OAuthRefusal::NotAllowed,
@@ -303,6 +320,12 @@ impl OAuth {
         if !(200..300).contains(&response.status) {
             return Err(match body.get("error").and_then(|e| e.as_str()) {
                 Some("invalid_grant") => OAuthRefusal::InvalidGrant,
+                // RFC 6749 §5.2; `deleted_client` is Google's own.
+                Some("invalid_client" | "unauthorized_client" | "deleted_client") => OAuthRefusal::InvalidClient,
+                // Google's own, for a work or school account whose administrator does not allow the program. It names the error
+                // but not where it is sent (https://developers.google.com/identity/protocols/oauth2#expiration): that it comes
+                // here, in this field, only Google can show.
+                Some("admin_policy_enforced") => OAuthRefusal::Denied,
                 _ => OAuthRefusal::BadResponse,
             });
         }
@@ -523,6 +546,7 @@ impl OAuthRefusal {
             OAuthRefusal::NotAllowed => (C::Refused, "not a provider this plugin may use"),
             OAuthRefusal::Denied => (C::Refused, "the person said no"),
             OAuthRefusal::InvalidGrant => (C::Failed, "the provider no longer honours the grant: sign in again"),
+            OAuthRefusal::InvalidClient => (C::Failed, "the provider does not take this client ID and secret"),
             OAuthRefusal::Timeout => (C::Timeout, "the sign-in was not finished in time"),
             OAuthRefusal::Cancelled => (C::Cancelled, "the sign-in was given up"),
             OAuthRefusal::Locked => (C::Unavailable, "the secret store is locked"),

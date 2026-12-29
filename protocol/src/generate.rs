@@ -79,6 +79,7 @@ pub fn plugin_typescript() -> String {
         "HandleOutcome",
         "CommandReply",
         "SendTextReply",
+        "ItemTextReply",
         "OAuthReason",
         // What an adapter answers the daemon's `agent.*` calls with.
         "Detected",
@@ -153,6 +154,13 @@ pub fn typescript() -> String {
     writeln!(out, "export const UPLOAD_PIECE_MAX = {};", crate::UPLOAD_PIECE_MAX).unwrap();
     writeln!(out, "export const UPLOAD_FILES_MAX = {};", crate::UPLOAD_FILES_MAX).unwrap();
     writeln!(out, "export const DROP_FILES_MAX = {};\n", crate::DROP_FILES_MAX).unwrap();
+    writeln!(
+        out,
+        "/** The line typed after an item of a view with `notes`: with the person's notes, and without. No other goes. */"
+    )
+    .unwrap();
+    writeln!(out, "export const ITEM_NOTES_LINE = {:?};", crate::ITEM_NOTES_LINE).unwrap();
+    writeln!(out, "export const ITEM_LINE = {:?};\n", crate::ITEM_LINE).unwrap();
     writeln!(
         out,
         "/** WebSocket close code: this connection's access ended (a guest or device removed). Do not reconnect. */"
@@ -361,6 +369,8 @@ mod tests {
                 "UPLOAD_PIECE_MAX",
                 "UPLOAD_FILES_MAX",
                 "DROP_FILES_MAX",
+                "ITEM_NOTES_LINE",
+                "ITEM_LINE",
                 "MAX_PLUGIN_MESSAGE",
                 "CLOSE_ACCESS_REMOVED",
                 "CLOSE_DAEMON_EXITING",

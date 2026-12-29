@@ -221,6 +221,11 @@ version: string,
  */
 sdk: string, scope: PluginScope, 
 /**
+ * Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.
+ * App scope only.
+ */
+keepRunning?: boolean, 
+/**
  * The backend's module, relative to the package, `.ts` or `.js`.
  */
 main: string, description?: string, author?: string, 
@@ -319,7 +324,13 @@ keys?: Array<string>,
 /**
  * The overlay type this view shows, when it opens as a typed overlay.
  */
-overlayType?: string, };
+overlayType?: string, 
+/**
+ * The person may write notes for an agent on what it shows, and send it with them (ADR 0065): core keeps the notes,
+ * draws them and sends. Only with the hosts `tab` and `overlay`; `title` is then also the word for what it shows
+ * ("Mail"), and each is opened with a `key`, its item's own.
+ */
+notes?: boolean, };
 
 export type ActionPlace = "tabMenu" | "terminalHover" | "viewFrame" | "overlayToolbar" | "palette" | "tabSwitch";
 
@@ -709,7 +720,12 @@ chain?: Array<PluginId>,
  * Set on a call a guest's act started further up a service chain (the principal is then the consumer plugin):
  * the backend is narrowed for it as for that guest.
  */
-guest?: GuestAccess, };
+guest?: GuestAccess, 
+/**
+ * Set on a service call that carries the owner's click, handed on by the calling plugin (still the principal): the
+ * window of that click. It allows one act there: the plugin's own sign-in, or its own view to the front.
+ */
+handed?: number, };
 
 export type PluginErrorCode = "refused" | "badParams" | "limited" | "failed" | "timeout" | "cancelled" | "unavailable";
 
@@ -733,7 +749,7 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } };
 
 export type PluginCallData = { 
 /**
@@ -759,7 +775,7 @@ shown: boolean, } } | { "kind": "view.message", "payload": { instance: InstanceI
 /**
  * Base64.
  */
-stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
+stdin?: string, cwd: string, } } | { "kind": "service", "payload": { name: string, method: string, args: JsonValue, } } | { "kind": "serviceEvent", "payload": { name: string, event: string, data: JsonValue, } } | { "kind": "timer", "payload": { name: string, } } | { "kind": "setup", "payload": { step: string, } } | { "kind": "check", "payload": Record<symbol, never> } | { "kind": "sendText", "payload": { id: SendId, placement: PlacementId, } } | { "kind": "itemText", "payload": { placement: PlacementId, view: string, key: string, } } | { "kind": "sendOutcome", "payload": SendOutcomeData } | { "kind": "agent.detect", "payload": Record<symbol, never> } | { "kind": "agent.launch", "payload": LaunchInput } | { "kind": "agent.resume", "payload": ResumeInput } | { "kind": "agent.hook", "payload": HookInput } | { "kind": "agent.trusted", "payload": { folder: string, } } | { "kind": "agent.reply", "payload": ReplyInput } | { "kind": "stop", "payload": { reason: StopReason, } } | { "kind": "abort", "payload": { call: CallId, } } | { "kind": "signal", "payload": { sub: SubId, data: JsonValue, } });
 
 export type ListSignal = { "snapshot": JsonValue };
 
@@ -797,7 +813,9 @@ stderr?: string, code?: number, };
 
 export type SendTextReply = { text: string, };
 
-export type OAuthReason = "denied" | "invalidGrant" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "notAllowed" | "busy" | "notFound";
+export type ItemTextReply = { text: string, };
+
+export type OAuthReason = "denied" | "invalidGrant" | "invalidClient" | "timeout" | "cancelled" | "locked" | "badResponse" | "noClient" | "noClick" | "elsewhere" | "notAllowed" | "busy" | "notFound";
 
 export type OverlayData = { type: string, data: JsonValue, };
 
@@ -833,7 +851,7 @@ export type Focus = "take" | "mark" | "none";
 
 export type HostViewsOpenParams = { view: string, host: ViewHost, project?: ProjectId, 
 /**
- * One placement per key: opening it again answers the same one.
+ * One placement per key: opening it again answers the same one. A view with `notes` needs one.
  */
 key?: string, 
 /**
@@ -845,7 +863,8 @@ params?: JsonValue, title?: string,
  */
 size?: number, focus?: Focus, client?: number, overlay?: OverlayData, 
 /**
- * Where the view's notes go by default (its backend needs `agents.send`); kept with the placement.
+ * Where the view's notes go by default (its backend needs `agents.send`); kept with the placement. A view with
+ * `notes` in its manifest needs no right for a new tab, and declares no line: core sends, with its own.
  */
 sendTo?: SendTo, };
 
@@ -990,7 +1009,17 @@ shown: boolean, };
 
 export type HostProjectsListResult = { projects: Array<ProjectSummary>, };
 
-export type HostServicesCallParams = { name: string, method: string, args: JsonValue, project?: ProjectId, };
+export type HostServicesCallParams = { name: string, method: string, args: JsonValue, project?: ProjectId, 
+/**
+ * Only this provider: for a service the manifest `collects`, any that is on in the project; for one it only `uses`,
+ * the project's pick.
+ */
+to?: PluginId, 
+/**
+ * Hands on the owner's click behind this call: it is used up here, and good for one act there (`From.handed`).
+ * Without a good click the call is refused, reason `noClick`.
+ */
+hand?: boolean, };
 
 export type HostServicesCallResult = { result: JsonValue, };
 

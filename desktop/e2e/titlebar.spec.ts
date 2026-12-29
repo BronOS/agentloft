@@ -48,7 +48,7 @@ test('the title row is the window’s title bar on macOS, and its buttons click'
     await expect(row.getByRole('button', { name: /^Projects|/ }).first()).toBeVisible()
     await expect(w.locator('.tabline').getByRole('tab', { name: /one/ })).toBeVisible()
 
-    // The two rows: the project menu and Share above, the tabs below.
+    // The project menu and Share in the row; the tabs in the centre's card, right below (ADR 0066).
     const top = await row.boundingBox()
     const tabs = await w.locator('.tabline').boundingBox()
     expect(top!.y).toBe(0)

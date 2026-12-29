@@ -357,6 +357,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     // Before anyone can save: what the saves and uploads of an earlier run left beside their files.
     state.transfers.sweep_left();
     tokio::spawn(transfers::drops::keep_swept(Arc::downgrade(&state.transfers)));
+    tokio::spawn(plugins::blobs::keep_swept(Arc::downgrade(&state.plugins.blobs)));
     // Before any terminal starts: the folder that puts the daemon's own `aloft` first on their PATH.
     if let Err(e) = crate::agents::bin::make(&data, crate::agents::bin::beside().as_deref()) {
         eprintln!("agentloft-daemon: {}: {e}", crate::agents::bin::dir(&data).display());
@@ -422,6 +423,8 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     servers.spawn(server::serve_socket(socket, daemon.clone()));
     tokio::spawn(agents::detect::serve(Arc::downgrade(&state)));
     tokio::spawn(agents::start::after_listen(state.clone()));
+    // Now that it serves their links; nothing here waits for them.
+    state.plugins.hosts.keep_running();
     println!("listening 127.0.0.1:{port}");
 
     let ending = tokio::select! {
@@ -439,6 +442,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
         // Terminals and plugin backends live until closed or the daemon exits: end every one, bounded, before exiting.
         eprintln!("agentloft-daemon: {why}; closing terminals and stopping plugins");
         end_programs(&state).await;
+        state.plugins.blobs.clear();
         // Then every connection, after its last events, with the reason (a client otherwise sees the socket drop).
         daemon.close_connections(code, reason, CLOSE_CONNECTIONS_WAIT).await;
     }

@@ -61,6 +61,16 @@ async fn token(State(p): State<Arc<Provider_>>, body: String) -> axum::response:
         Some("refresh_token") => form.get("refresh_token").is_some_and(|r| r.starts_with("RT-")),
         _ => false,
     };
+    match form.get("client_secret").map(String::as_str) {
+        Some("WRONG-SECRET") => {
+            return (axum::http::StatusCode::UNAUTHORIZED, r#"{"error":"invalid_client"}"#).into_response();
+        }
+        Some("BLOCKED-SECRET") => {
+            return (axum::http::StatusCode::BAD_REQUEST, r#"{"error":"admin_policy_enforced"}"#).into_response();
+        }
+        Some("SLOW-SECRET") => std::future::pending().await,
+        _ => {}
+    }
     if !ok {
         return (axum::http::StatusCode::BAD_REQUEST, r#"{"error":"invalid_grant"}"#).into_response();
     }
@@ -215,6 +225,78 @@ async fn a_revoked_grant_says_sign_in_again() {
     assert_eq!(s.oauth.refresh("nothere", &s.reach, &s.grants).await, Err(OAuthRefusal::NotFound));
     let narrowed = Reach { net_hosts: vec!["elsewhere.example".into()], ..s.reach.clone() };
     assert_eq!(s.oauth.refresh("g", &narrowed, &s.grants).await, Err(OAuthRefusal::NotAllowed));
+}
+
+/// A wrong client is told apart from a grant that ended and from a provider that cannot be reached, at the sign-in and at
+/// a refresh, and leaves no grant.
+#[tokio::test]
+async fn a_wrong_client_has_its_own_reason() {
+    let mut s = setup().await;
+    s.provider.client_secret = Some("WRONG-SECRET".into());
+    let open = |page: Url| {
+        browse(&page, "code=good&state=STATE");
+        Ok(())
+    };
+    let got = s.oauth.authorize("p", &s.provider, &s.reach, &s.grants, open, std::future::pending()).await;
+    assert_eq!(got, Err(OAuthRefusal::InvalidClient));
+    assert!(s.grants.0.lock().unwrap().is_empty());
+    let wire = OAuthRefusal::InvalidClient.wire();
+    assert_eq!(wire.reason.as_deref(), Some("invalidClient"));
+    assert!(!wire.message.contains("SECRET"));
+    let kept = Grant {
+        token_url: s.provider.token_url.clone(),
+        client_id: "c".into(),
+        client_secret: s.provider.client_secret.clone(),
+        refresh_token: "RT-1".into(),
+        scopes: vec![],
+    };
+    s.grants.put("g", &kept).unwrap();
+    assert_eq!(s.oauth.refresh("g", &s.reach, &s.grants).await, Err(OAuthRefusal::InvalidClient));
+}
+
+/// An administrator who does not allow the program is a refusal, not a provider out of reach.
+#[tokio::test]
+async fn an_administrator_s_no_is_denied() {
+    let mut s = setup().await;
+    s.provider.client_secret = Some("BLOCKED-SECRET".into());
+    let open = |page: Url| {
+        browse(&page, "code=good&state=STATE");
+        Ok(())
+    };
+    let got = s.oauth.authorize("p", &s.provider, &s.reach, &s.grants, open, std::future::pending()).await;
+    assert_eq!(got, Err(OAuthRefusal::Denied));
+    let kept = Grant {
+        token_url: s.provider.token_url.clone(),
+        client_id: "c".into(),
+        client_secret: s.provider.client_secret.clone(),
+        refresh_token: "RT-1".into(),
+        scopes: vec![],
+    };
+    s.grants.put("g", &kept).unwrap();
+    assert_eq!(s.oauth.refresh("g", &s.reach, &s.grants).await, Err(OAuthRefusal::Denied));
+    assert!(s.grants.get("g").unwrap().is_some(), "the administrator may change it");
+}
+
+/// `timeout` says that the person did not finish: a token address that is slow after they did is as one out of reach.
+#[tokio::test]
+async fn a_slow_exchange_is_not_the_persons_timeout() {
+    let mut s = setup().await;
+    s.provider.client_secret = Some("SLOW-SECRET".into());
+    let oauth = OAuth { token_limits: Limits { deadline: Duration::from_millis(100), ..TOKEN_LIMITS }, ..s.oauth };
+    let open = |page: Url| {
+        browse(&page, "code=good&state=STATE");
+        Ok(())
+    };
+    let got = oauth.authorize("p", &s.provider, &s.reach, &s.grants, open, std::future::pending()).await;
+    assert_eq!(got, Err(OAuthRefusal::BadResponse));
+    assert_eq!(s.side.forms.lock().unwrap().len(), 1, "the exchange was asked for");
+}
+
+/// The call that waits outlives the sign-in in it, the exchange included, so the sign-in's own reason is what is heard.
+#[test]
+fn the_sign_in_s_own_limit_ends_first() {
+    assert!(SIGN_IN_CALL > SIGN_IN_DEADLINE + TOKEN_LIMITS.deadline);
+    assert_eq!(OAuthRefusal::Timeout.wire().reason.as_deref(), Some("timeout"));
 }
 
 #[tokio::test]

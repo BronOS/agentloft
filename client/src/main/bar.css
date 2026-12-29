@@ -1,12 +1,15 @@
-/* The bar and the tab row, and the tab on show in the centre, from the main window's mock-ups (docs/ux/screens/
-   main.html, and titlebar.html for the two rows): the title row with the project dropdown on the left and a few small
-   things on the right, then the row of tabs and +. */
+/* The bar, the row of tabs, and the tab on show in the centre, from the main window's mock-ups (docs/ux/screens/
+   main.html, titlebar.html for the title row, and tabs-centre.html, B, for the place of the tabs): across the window the
+   title row, with the project dropdown on the left and a few small things on the right; the tabs and + are the head of the
+   centre's card. */
 
-/* ── The bar: the title row, then the tab row ── */
+/* ── The bar: the title row; and the row of tabs, under it over the card on a phone ── */
 .bar { grid-column: 1 / -1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; }
 .titlerow { flex: none; height: var(--al-bar-h); display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-width: 0; }
-.tabline { flex: none; height: var(--al-tabs-h); display: flex; align-items: center; gap: 6px; padding: 0 8px 2px 10px; min-width: 0; }
 .titlerow .grow { flex: 1; }
+.tabline { flex: none; height: var(--head); display: flex; align-items: center; gap: 6px; padding: 0 8px 2px 4px; min-width: 0; }
+/* The head of the centre's card, as a panel's card has one. */
+.centre.card > .tabline { padding: 0 6px; background: var(--al-bg); border-bottom: 1px solid var(--al-border); }
 
 /* The desktop app on macOS (data-titlebar on the root, set from the app's bridge): the system's title bar is hidden,
    so the title row is the window's. Its window buttons sit inset at the row's left (desktop/src/main/windows.ts places
@@ -41,18 +44,21 @@
 .plus:hover, .alltabs:hover, .plus[aria-expanded='true'] { background: color-mix(in srgb, var(--al-fg) 7%, transparent); color: var(--al-fg); }
 .alltabs { width: auto; padding: 0 6px; gap: 2px; font-size: var(--al-text-s); font-weight: 500; }
 
-/* ── The tab row: tabs keep their size up to a limit, then the row scrolls; the selected tab is raised like a card. ── */
+/* ── The tab row: tabs keep their size up to a limit, then the row scrolls. The selected tab is raised: in the card like a
+   pressed button of a panel's strip, over it on a phone like a card. ── */
 .tabrow { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 3px 2px; }
 .tabrow::-webkit-scrollbar { display: none; }
 .tw { position: relative; flex: none; max-width: 200px; display: flex; align-items: center; border-radius: var(--al-radius-m); scroll-margin-inline: 8px; }
 .tw.multi { max-width: 240px; padding-right: 22px; }
 .tw:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
 .tw:has(.tab[aria-selected='true']) { background: var(--al-bg); box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+.centre.card > .tabline .tw { border-radius: var(--al-radius-s); }
+.centre.card > .tabline .tw:has(.tab[aria-selected='true']) { background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
 .tab { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 24px 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); font-weight: 400; justify-content: flex-start; white-space: nowrap; -webkit-user-select: none; user-select: none; }
 .tw.multi .tab { padding-right: 4px; }
 .tab:hover, .tab[aria-selected='true'] { background: none; color: var(--al-fg); }
 .tab[aria-selected='true'] { font-weight: 500; }
-.tab .lbl { overflow: hidden; text-overflow: ellipsis; }
+.tab .lbl { overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
 /* The preview of a file: the next one takes its place. */
 .tab.preview .lbl { font-style: italic; }
 .tab > .al-badge { flex: none; }
@@ -88,7 +94,10 @@
 .tw.drop-after::after { right: -2px; }
 .tw.lifted { opacity: .45; }
 .tabrow.dragging, .tabrow.dragging .tab { cursor: grabbing; }
-@media (forced-colors: active) { .tw.drop-before::before, .tw.drop-after::after { background: Highlight; } }
+@media (forced-colors: active) {
+  .tw.drop-before::before, .tw.drop-after::after { background: Highlight; }
+  .tw:has(.tab[aria-selected='true']) { outline: 1px solid Highlight; outline-offset: -1px; }
+}
 
 /* ── Menus: the ▾ list's member rows (pick the row; its ✕ closes that one) and Split ›'s rows ── */
 .al-menu.members, .al-menu.al-sub { max-height: min(70vh, 560px); overflow-y: auto; min-width: 250px; }
@@ -130,8 +139,18 @@ dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
 .split[data-axis='row'] { flex-direction: row; }
 .split[data-axis='column'] { flex-direction: column; }
 .cell { min-width: 0; min-height: 0; display: flex; }
+/* A page is drawn over its place with the place's corners. At the card's bottom they are the card's own: in a split, those
+   of the panes that are there. */
+:is(.cbody > .view, .psec > .pb) { --corner-l: calc(var(--al-radius-l) - 1px); --corner-r: var(--corner-l); }
+.split[data-axis='row'] > .cell:not(:last-child) { --corner-r: 0px; }
+.split[data-axis='row'] > .cell:not(:first-child) { --corner-l: 0px; }
+.split[data-axis='column'] > .cell:not(:last-child) { --corner-l: 0px; --corner-r: 0px; }
+:is(.centre, .psec) :is(.pane.view > :is(.vplace, .item), .file > :is(.fbody, .fwith)) { border-radius: 0 0 var(--corner-r) var(--corner-l); }
 .cpane { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--al-term-bg); display: flex; flex-direction: column; }
 .pane-term { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* Under the tabs a view's header has the ground a terminal's has, not one close to theirs: it is the view's, not a second row
+   of the card's head. */
+.centre .fh.vh { background: var(--al-term-bg); }
 /* The chosen pane of a split: a 2px accent ring inside its edge, and its header in full colour. */
 .split .cpane.focus::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--al-accent); pointer-events: none; z-index: 3; }
 .split .cpane.focus .fh { color: var(--al-fg); }
@@ -140,9 +159,10 @@ dialog.sw::backdrop { background: color-mix(in srgb, #000 18%, transparent); }
 /* Narrow: a phone or a small browser window. The dropdown keeps its colour only; splits stack. */
 @media (max-width: 760px) {
   .titlerow { padding-left: 6px; }
-  .tabline { padding-left: 4px; }
   .proj .name { display: none; }
   .wide-only { display: none !important; }
   .split[data-axis] { flex-direction: column; }
+  .split[data-axis='row'] > .cell:not(:last-child) { --corner-l: 0px; --corner-r: 0px; }
+  .split[data-axis='row'] > .cell:last-child { --corner-l: inherit; --corner-r: inherit; }
   .split .sep { display: none; }
 }

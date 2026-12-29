@@ -18,6 +18,7 @@ fn guest_cause(project: &ProjectId) -> CallFrom {
         project: Some(project.clone()),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     }
 }
 
@@ -112,6 +113,7 @@ fn agent_cause(terminal: agentloft_protocol::TerminalId, project: &ProjectId) ->
         project: Some(project.clone()),
         chain: Vec::new(),
         guest: None,
+        handed: None,
     }
 }
 

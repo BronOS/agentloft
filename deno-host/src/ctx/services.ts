@@ -1,8 +1,9 @@
-import type { CallOptions, Json, Registration } from "../../../sdk/src/plugin/base.ts";
+import type { Json, Registration } from "../../../sdk/src/plugin/base.ts";
 import type { From } from "../../../sdk/src/plugin/from.ts";
 import type {
   EmitOptions,
   ServiceAvailability,
+  ServiceCallOptions,
   ServiceClient,
   ServiceOptions,
   ServiceProvider,
@@ -32,15 +33,25 @@ export function services(host: Host, router: Router): Services {
     },
     use<S = UntypedService>(n: string, options?: UseOptions): ServiceClient<S> {
       const service = name(n);
-      const project = options?.project;
+      const { project, to } = options ?? {};
+      if (to !== undefined && (typeof to !== "string" || (to as string) === "")) throw bad("to is a plugin's id");
       return new Proxy({} as ServiceClient<S>, {
         get(_t, method) {
           // Not thenable: `await ctx.services.use(...)` must give the client, not call a method named then.
           if (typeof method !== "string" || method === "then") return undefined;
-          return async (args: Json, call?: CallOptions) => {
+          return async (args: Json, call?: ServiceCallOptions) => {
+            const hand = call?.hand;
+            if (hand !== undefined && typeof hand !== "boolean") throw bad("hand is true or false");
             const r = await host.call<{ result: Json }>(
               "host.services.call",
-              { name: service, method, args: args ?? null, project: host.project(project) },
+              {
+                name: service,
+                method,
+                args: args ?? null,
+                project: host.project(project),
+                ...(to === undefined ? {} : { to }),
+                ...(hand === undefined ? {} : { hand }),
+              },
               call,
             );
             return r.result;

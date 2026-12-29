@@ -2449,6 +2449,12 @@
           "readonly": true,
           "type": "\"read\" | \"write\""
         },
+        "handed": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ClientId"
+        },
         "principal": {
           "kind": "property",
           "optional": false,
@@ -2578,6 +2584,32 @@
       "typeParams": "",
       "type": "number & { readonly __brand: \"InstanceId\" }",
       "open": false
+    },
+    "ItemTextRequest": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "From"
+        },
+        "key": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "placement": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "PlacementId"
+        }
+      }
     },
     "Json": {
       "kind": "type",
@@ -3077,10 +3109,11 @@
     "OAuthFailure": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"denied\" | \"invalidGrant\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\"",
+      "type": "\"denied\" | \"invalidGrant\" | \"invalidClient\" | \"timeout\" | \"cancelled\" | \"locked\" | \"badResponse\" | \"noClient\" | \"notAllowed\" | \"busy\" | \"notFound\" | \"noClick\" | \"elsewhere\"",
       "union": [
         "\"denied\"",
         "\"invalidGrant\"",
+        "\"invalidClient\"",
         "\"timeout\"",
         "\"cancelled\"",
         "\"locked\"",
@@ -3088,7 +3121,9 @@
         "\"noClient\"",
         "\"notAllowed\"",
         "\"busy\"",
-        "\"notFound\""
+        "\"notFound\"",
+        "\"noClick\"",
+        "\"elsewhere\""
       ],
       "open": true
     },
@@ -4679,10 +4714,26 @@
         }
       }
     },
+    "ServiceCallOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "hand": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
     "ServiceClient": {
       "kind": "type",
       "typeParams": "<S>",
-      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: CallOptions) => Promise<Awaited<R>> : never }",
+      "type": "{ readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: ServiceCallOptions) => Promise<Awaited<R>> : never }",
       "open": false
     },
     "ServiceImpl": {
@@ -5886,6 +5937,12 @@
           "optional": true,
           "readonly": true,
           "type": "ProjectId"
+        },
+        "to": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "PluginId"
         }
       }
     },
@@ -6325,6 +6382,30 @@
                 }
               ],
               "returns": "Promise<ViewHandle[]>"
+            }
+          ]
+        },
+        "onItemText": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "view: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "handler: (request: ItemTextRequest) => string | Promise<string>",
+                  "type": "(request: ItemTextRequest) => string | Promise<string>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
             }
           ]
         },
@@ -6887,7 +6968,7 @@
     },
     "NoteReports": {
       "kind": "interface",
-      "typeParams": "",
+      "typeParams": "<P = FilePassage>",
       "extends": [
         "Registration"
       ],
@@ -6901,8 +6982,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "notes: readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
-                  "type": "readonly (({ readonly id: number } & FilePassage) | { readonly id: number; readonly gone: true })[]",
+                  "text": "notes: readonly (({ readonly id: number } & P) | { readonly id: number; readonly gone: true })[]",
+                  "type": "readonly (({ readonly id: number } & P) | { readonly id: number; readonly gone: true })[]",
                   "optional": false,
                   "rest": false
                 }
@@ -6937,8 +7018,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "passage: FilePassage | null",
-                  "type": "FilePassage | null",
+                  "text": "passage: P | null",
+                  "type": "P | null",
                   "optional": false,
                   "rest": false
                 },
@@ -6957,7 +7038,7 @@
     },
     "NoteTaker": {
       "kind": "interface",
-      "typeParams": "",
+      "typeParams": "<N = FileNote>",
       "extends": [],
       "input": false,
       "members": {
@@ -6987,8 +7068,8 @@
               "typeParams": "",
               "params": [
                 {
-                  "text": "notes: readonly FileNote[] | null",
-                  "type": "readonly FileNote[] | null",
+                  "text": "notes: readonly N[] | null",
+                  "type": "readonly N[] | null",
                   "optional": false,
                   "rest": false
                 }
@@ -7282,6 +7363,54 @@
           "optional": true,
           "readonly": true,
           "type": "string"
+        }
+      }
+    },
+    "TextNote": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "TextPassage"
+      ],
+      "input": false,
+      "members": {
+        "id": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "number": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        }
+      }
+    },
+    "TextPassage": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "end": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "quote": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
+        "start": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
         }
       }
     },
@@ -7875,6 +8004,24 @@
             }
           ]
         },
+        "takeNotes": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "page: NoteTaker<TextNote>",
+                  "type": "NoteTaker<TextNote>",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "NoteReports<TextPassage>"
+            }
+          ]
+        },
         "theme": {
           "kind": "property",
           "optional": false,
@@ -7972,6 +8119,23 @@
           "type": "\"light\" | \"dark\""
         }
       }
+    },
+    "takeTextNotes": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "root: Element",
+              "type": "Element",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "Registration"
+        }
+      ]
     },
     "view": {
       "kind": "const",

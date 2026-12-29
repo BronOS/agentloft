@@ -15,14 +15,14 @@ const STRIP: Record<Zone, number> = { left: 44, bottom: 42, right: 44 }
 /** The least a side panel takes beside its strip. */
 const LEAST_SIDE = 160
 
-/** The window, in CSS pixels; `head`: its title and tab rows. */
+/** The window, in CSS pixels; `head`: what its title row and the tabs take of its height. */
 export interface Size {
   width: number
   height: number
   head: number
 }
 
-/** The least the centre keeps, in CSS pixels. `on`: whether panels make room for it at all. */
+/** The least the centre keeps for the tab on show, in CSS pixels: the tabs over it are not part of it. `on`: whether panels make room for it at all. */
 export interface Least {
   on: boolean
   width: number

@@ -11,6 +11,9 @@ export function gesture(nav: Activation | undefined = globalThis.navigator): boo
 /** The longest an act activates a window, in ms (5 s in Chromium, WebKit and Firefox). */
 export const ACTIVE_MS = 5000
 
+/** For how long after an act in a page something may still come of it from its backend: as long as a click may be handed on (ADR 0063). */
+const COMES_MS = 2000
+
 /**
  * The person's acts in this window's pages, counted. One act is good for one thing (one file, one question), however many
  * messages a page posts for it: the daemon goes by the number. The browser says "active" for seconds after an act, and says
@@ -26,6 +29,10 @@ export class Acts {
   #sent = 0
   /** When a page last sent something while the person was active there. */
   #at = -Infinity
+  /** The person's last press was on core's own control: the act that the browser speaks of then is no page's. */
+  #own = false
+  /** When that was. */
+  #ownAt = -Infinity
   readonly #nav: Activation | undefined
 
   constructor(nav?: Activation) {
@@ -52,9 +59,22 @@ export class Acts {
     this.#count(true, now)
   }
 
+  /** The person pressed a control of core's that goes to a plugin (its button, its row in the palette): no page counts it. */
+  own(now = performance.now()): void {
+    this.#own = true
+    this.#ownAt = now
+  }
+
+  /** Something may still come of the last act: a link that a plugin's backend opens for it needs the browser's word then. */
+  waits(now = performance.now()): boolean {
+    if (this.#own) return now - this.#ownAt <= ACTIVE_MS
+    return !this.#spent && this.#sent === this.#n && now - this.#at <= COMES_MS
+  }
+
   #count(active: boolean, now: number): number | undefined {
     const late = now - this.#at > ACTIVE_MS
     if (!active) return late || this.#n === 0 ? undefined : this.#n
+    this.#own = false
     if (this.#spent || late) this.#n++
     this.#spent = false
     this.#at = now
@@ -74,8 +94,9 @@ export class Acts {
    * the browser for the act as well. */
   came(): void {
     // Used up already, or the person pressed again since: what the browser says now is of that other act, whose message is
-    // on its way (a double click's second one).
-    if (this.#spent || this.#sent !== this.#n) return
+    // on its way (a double click's second one). Where the last press was on core's own control, it is that one's.
+    if (!this.#own && (this.#spent || this.#sent !== this.#n)) return
+    this.#own = false
     this.#taken = this.#n
     this.spend()
   }

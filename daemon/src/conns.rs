@@ -307,7 +307,9 @@ mod tests {
         .expect("both have left the table");
     }
 
-    /// Paused time: the deadline passes without the test waiting for it.
+    /// Paused time: the deadline passes without the test waiting for it. The deadline is the only timer: with one of the
+    /// test's own the clock could jump to that while the system still brings the connection, or its end. So what ends a
+    /// test that hangs is a thread, on the real clock.
     #[tokio::test(start_paused = true)]
     async fn a_head_that_never_comes_ends_the_connection() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -316,8 +318,20 @@ mod tests {
         for sent in ["", "GET / HTTP/1.1\r\nHost: "] {
             let mut tcp = TcpStream::connect(addr).await.unwrap();
             tcp.write_all(sent.as_bytes()).await.unwrap();
+            let (hangs, hung) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(10));
+                hangs.send(())
+            });
+            let started = tokio::time::Instant::now();
             let mut rest = Vec::new();
-            tokio::time::timeout(HEAD_DEADLINE * 3, tcp.read_to_end(&mut rest)).await.expect("it ended").ok();
+            tokio::select! {
+                _ = tcp.read_to_end(&mut rest) => {}
+                _ = hung => panic!("it never ended"),
+            }
+            // Hyper has a longer one of its own.
+            let took = started.elapsed();
+            assert!((HEAD_DEADLINE..HEAD_DEADLINE * 2).contains(&took), "it ended after {took:?}");
         }
     }
 }

@@ -392,7 +392,7 @@ fn make_folder(p: HostFilesPathParams) -> Work<Empty> {
 }
 
 /// The act of the person's that the call `cause` brought to this backend, while its handler runs.
-fn click_of(s: &State, who: &Identity, cause: Option<CallId>) -> Option<Arc<Click>> {
+pub(super) fn click_of(s: &State, who: &Identity, cause: Option<CallId>) -> Option<Arc<Click>> {
     s.plugins.hosts.click_of(&host_of(who).ok()?, cause?)
 }
 

@@ -1,4 +1,4 @@
-import type { Layout, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, PluginInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -12,7 +12,7 @@ import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
@@ -158,6 +158,21 @@ describe('which views a layer draws', () => {
   it('a page’s blobs are beside its ticket', () => {
     expect(blobBase('/v/tk1/dev.x.review@1.0.0/views/review/index.html')).toBe('/v/tk1/blob')
     expect(blobBase('/elsewhere')).toBe('')
+  })
+})
+
+const may = (...keys: string[]) => clickEnds({ permissions: keys.map((key) => ({ key, tone: 'other', text: [] })) } as unknown as PluginInfo)
+
+describe('whether a click in a page ends with its message', () => {
+  it('it does for a plugin that opens files; not for one that opens links, signs in, or may hand the click on to a service', () => {
+    expect(may('p:files.open')).toBe(true)
+    expect(may('p:files.open', 'sp:mail')).toBe(true)
+    expect(may('p:files.open', 'p:links.open')).toBe(false)
+    expect(may('p:files.open', 'su:inbox-source')).toBe(false)
+    // Its own sign-in page: a browser that no longer knows of the click would block it.
+    expect(may('p:files.open', 'oauth:accounts.example.com')).toBe(false)
+    expect(may()).toBe(false)
+    expect(clickEnds(undefined)).toBe(false)
   })
 })
 
@@ -358,6 +373,26 @@ describe('a page and the window’s connection', () => {
     })
     expect(asked).toEqual([[5, 'Reviewer', { text: 'hi', to: 3 }]])
     expect(got.find((x) => x.id === 4)).toMatchObject({ t: 'done', id: 4, error: { code: 'cancelled' } })
+    port.close()
+  })
+
+  it('a view with notes has no send of its own: its page’s ask is refused, and no popover hears of it', async () => {
+    const asked: unknown[] = []
+    const send = (...ask: unknown[]) => (asked.push(ask), Promise.resolve(null))
+    const { hosts } = inWindow(<SendToAgent.Provider value={send}>{both}</SendToAgent.Provider>, { views: [{ ...view(5), notes: { key: 'm1', kind: 'Mail' } }], answer: (m) => (m === 'view.attach' ? ATTACH : {}) })
+    // Its page waits for the pane that takes the notes.
+    await act(async () => void (await import('./notes/ItemPane.tsx')))
+    await act(async () => {})
+    expect(hosts.notesOf(5)).not.toBeNull()
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    port.postMessage({ t: 'act', id: 4, act: { kind: 'sendToAgent', text: 'hi' } })
+    await act(async () => {
+      for (let i = 0; i < 10 && !got.some((x) => x.id === 4); i++) await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(asked).toEqual([])
+    expect(got.find((x) => x.id === 4)).toMatchObject({ error: { code: 'refused', reason: 'notAllowed' } })
     port.close()
   })
 

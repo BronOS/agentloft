@@ -1185,6 +1185,10 @@ impl Registry for Plugins {
         self.records.plugins().iter().filter(|r| r.on.contains(project)).map(|r| r.id.clone()).collect()
     }
 
+    fn kept(&self) -> Vec<PluginId> {
+        self.records.plugins().iter().filter(|r| r.keeps_running()).map(|r| r.id.clone()).collect()
+    }
+
     fn package_dir(&self, id: &PluginId) -> Option<PathBuf> {
         let row = self.row(id).filter(|r| r.state != RowState::Removed)?;
         match &row.source {

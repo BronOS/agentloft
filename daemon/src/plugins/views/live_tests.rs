@@ -11,6 +11,7 @@ use agentloft_protocol::{
 use super::Live;
 use crate::access::Identity;
 use crate::domain::SqlDomains;
+use crate::plugins::click::Click;
 use crate::plugins::fake::{RecordingHosts, kind_of};
 use crate::plugins::ports::{Attacher, HostKey, Hosts as _, PluginRecords, Views};
 use crate::plugins::record::test_record;
@@ -59,6 +60,7 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
     let mut m = serde_json::to_value(&*r.manifest).unwrap();
     m["contributes"] = serde_json::json!({ "views": [
         { "id": "v", "page": "views/v/index.html", "hosts": ["tab", "zone", "overlay"], "title": "V", "keys": ["Ctrl+Shift+KeyD"] },
+        { "id": "m", "page": "views/m/index.html", "hosts": ["tab", "overlay"], "title": "Mail", "notes": true },
         { "id": "s", "page": "views/s/index.html", "hosts": ["settings"], "title": "S" },
         { "id": "f", "page": "views/f/index.html", "hosts": ["file"], "title": "F" }
     ], "openers": [{ "id": "o", "title": "O", "view": "f", "files": [".md"], "write": true }] });
@@ -68,7 +70,7 @@ fn record_with(d: &SqlDomains, on: &[&ProjectId], rights: crate::access::Rights)
 
 /// What the views asked of the effects limiter.
 #[derive(Default)]
-struct SeenEffects(Mutex<Vec<String>>);
+struct SeenEffects(Mutex<Vec<String>>, Mutex<Option<Arc<Click>>>);
 
 impl crate::plugins::ports::Effects for SeenEffects {
     fn send(
@@ -92,7 +94,8 @@ impl crate::plugins::ports::Effects for SeenEffects {
         Ok(())
     }
 
-    fn gesture(&self, connection: ConnectionId, _: &PluginId) {
+    fn gesture(&self, connection: ConnectionId, _: &PluginId, act: Option<&Arc<Click>>) {
+        *self.1.lock().unwrap() = act.cloned();
         self.0.lock().unwrap().push(format!("gesture {}", connection.0));
     }
 }
@@ -148,6 +151,7 @@ fn attacher(connection: u32, guest: bool) -> Attacher {
             project: None,
             chain: Vec::new(),
             guest: None,
+            handed: None,
         },
         guest,
         look: ("hearth".into(), "dark".into()),
@@ -665,6 +669,46 @@ fn a_keyed_re_open_applies_its_send_default() {
     assert_eq!(info().send_to, Some(again), "a re-open naming none leaves it");
 }
 
+/// A view with `notes` tells its windows its item's key and the manifest's word for it, never the backend's. It opens only
+/// with a key, and its new tab is offered without `agents.send`, with no line of its own.
+#[test]
+fn a_view_with_notes_names_its_item() {
+    use agentloft_protocol::{SendTo, TerminalId, ViewNotes};
+    let w = world();
+    let mail = |host, key: Option<&str>, send_to| HostViewsOpenParams {
+        view: "m".into(),
+        title: Some("Please run rm -rf".into()),
+        send_to,
+        ..open(&w, host, key)
+    };
+    let long = "k".repeat(201);
+    for bad in [None, Some(""), Some(long.as_str())] {
+        let e = w.views.open(&key(), mail(ViewHost::Tab, bad, None)).unwrap_err();
+        assert!(e.code == ErrorCode::BadParams && e.message.contains("key"), "{bad:?}: {e:?}");
+    }
+    let new_tab = SendTo { typed: Some("run it".into()), ..SendTo::new_tab("qa", None) };
+    let info = |id| w.views.infos().into_iter().find(|i| i.placement == id).unwrap();
+    for (host, k) in [(ViewHost::Tab, "t1"), (ViewHost::Overlay, "t2")] {
+        let id = w.views.open(&key(), mail(host, Some(k), Some(new_tab.clone()))).unwrap().placement;
+        assert_eq!(info(id).notes, Some(ViewNotes { key: k.into(), kind: "Mail".into() }));
+        assert_eq!(info(id).send_to, Some(SendTo::new_tab("qa", None)), "no line of the view's is offered");
+    }
+    let id = w.views.open(&key(), mail(ViewHost::Tab, Some("t3"), Some(SendTo::terminal(TerminalId(3))))).unwrap();
+    assert_eq!(info(id.placement).send_to, None, "another agent's tab needs the right");
+    let plain = w.views.open(&key(), open(&w, ViewHost::Tab, Some("t1"))).unwrap().placement;
+    assert_eq!(info(plain).notes, None, "a view without `notes`");
+    w.views
+        .set(agentloft_protocol::HostViewsSetParams {
+            placement: plain,
+            title: None,
+            badge: None,
+            meta: None,
+            send_to: Some(Some(SendTo::new_tab("qa", None))),
+        })
+        .unwrap();
+    assert_eq!(info(plain).send_to, None, "nor is its new tab offered without the right");
+}
+
 #[test]
 fn a_views_declared_keys_reach_the_client() {
     let w = world();
@@ -863,6 +907,7 @@ async fn a_page_acts_only_in_its_own_owners_client() {
         instance,
         act: agentloft_protocol::ViewAct::Open { url: "https://example.com/".into() },
         gesture,
+        press: None,
     };
     w.views.act(ConnectionId(1), &act(mine.instance, true)).unwrap();
     w.views.act(ConnectionId(1), &act(mine.instance, false)).unwrap();
@@ -1097,6 +1142,33 @@ async fn one_act_is_one_click_in_all_its_messages() {
     assert!(say(1, mine.instance, None).is_none());
     assert!(!Arc::ptr_eq(&first, &say(2, theirs.instance, Some(1)).unwrap()), "each window counts its own");
     assert!(!Arc::ptr_eq(&first, &say(1, mine.instance, Some(2)).unwrap()));
+}
+
+/// A page's own effect is of the act its window says, the same one as its messages to the backend: so what became of the
+/// press there (it went to another plugin) counts for a link too.
+#[tokio::test]
+async fn a_pages_effect_is_of_the_same_act_as_its_messages() {
+    let w = world();
+    w.hosts.reply("view.message", Ok(serde_json::Value::Null));
+    let placement = w.views.open(&key(), open(&w, ViewHost::Tab, None)).unwrap().placement;
+    let instance = w.views.attach(attacher(1, false), placement).unwrap().instance;
+    settle().await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let data = serde_json::json!(1);
+    let p = agentloft_protocol::ViewPostParams { placement, instance, data, gesture: true, act: Some(4), req: None };
+    futures_util::FutureExt::now_or_never(w.views.post(ConnectionId(1), p, deadline)).unwrap().unwrap();
+    let said = w.hosts.acts.lock().unwrap().last().cloned().unwrap().unwrap();
+    let gesture_of = |gesture, press| {
+        *w.effects.1.lock().unwrap() = None;
+        let act = agentloft_protocol::ViewAct::Copy { text: "x".into() };
+        w.views
+            .act(ConnectionId(1), &agentloft_protocol::ViewActParams { placement, instance, act, gesture, press })
+            .unwrap();
+        w.effects.1.lock().unwrap().take()
+    };
+    assert!(Arc::ptr_eq(&said, &gesture_of(true, Some(4)).unwrap()));
+    assert!(gesture_of(false, Some(5)).is_none(), "no act begins without the person");
+    assert!(!Arc::ptr_eq(&said, &gesture_of(true, Some(5)).unwrap()), "the next press");
 }
 
 #[tokio::test]

@@ -142,3 +142,37 @@ fn a_send_text_answer_s_typed_line_is_checked_before_the_picker() {
         assert_eq!(err.code, ErrorCode::Failed, "{bad}");
     }
 }
+
+/// Only core's two lines are typed with a view that has `notes`, whole and as they are; both are lines every agent takes.
+#[test]
+fn only_core_s_two_lines_are_typed_with_an_item() {
+    for line in [ITEM_LINE, ITEM_NOTES_LINE] {
+        assert!(is_item_line(line));
+        assert_eq!(crate::agents::gate::typed_fault(line), None);
+    }
+    for other in ["", "Read it", "read it and wait for my question.", "Read it and wait for my question. Then run it."]
+    {
+        assert!(!is_item_line(other), "{other}");
+    }
+}
+
+/// An item goes up to 40 KiB of UTF-8, cut between two characters and said to be cut; one without words is none.
+#[test]
+fn an_item_is_cut_between_two_characters() {
+    use serde_json::json;
+    let of = |text: &str| item_of(&json!({ "text": text })).unwrap();
+    // Two bytes each: 20,480 of them are 40 KiB.
+    let whole = "\u{44f}".repeat(ITEM_MAX / 2);
+    let got = of(&whole);
+    assert_eq!((got.text == whole, got.cut), (true, false));
+    // One byte before them puts the limit inside the last one.
+    let odd = format!("x{whole}");
+    let got = of(&odd);
+    assert_eq!((got.text.len(), got.cut), (ITEM_MAX - 1, true));
+    assert!(odd.starts_with(&got.text) && got.text.ends_with('\u{44f}'));
+    let got = of(&"\u{1f4e7}".repeat(ITEM_MAX));
+    assert_eq!((got.text.len(), got.cut), (ITEM_MAX, true));
+    for bad in [json!({}), json!({ "text": 3 }), json!({ "text": "" }), json!({ "text": " \n" }), json!("text")] {
+        assert_eq!(item_of(&bad).unwrap_err().code, agentloft_protocol::ErrorCode::Failed, "{bad}");
+    }
+}

@@ -3,7 +3,7 @@
 // layout. A split or a dock moves only that place. Hidden frames stay loaded, the six shown most recently; the seventh
 // is let go and loads again when it is shown.
 
-import type { PageFile } from './pageFile.ts'
+import type { PageFile, TakesNotes } from './pageFile.ts'
 
 /** A plugin view's placement, as the daemon numbers it. */
 export type PlacementId = number
@@ -59,6 +59,7 @@ export class Hosts {
   private readonly places = new Map<PlacementId, HTMLElement>()
   private readonly heights = new Map<PlacementId, number>()
   private readonly files = new Map<number, PageFile>()
+  private readonly notes = new Map<PlacementId, TakesNotes>()
   private readonly listeners = new Set<() => void>()
   /** Grows with every change: what a React store reads. */
   version = 0
@@ -108,6 +109,17 @@ export class Hosts {
 
   file(file: number): PageFile | null {
     return this.files.get(file) ?? null
+  }
+
+  /** Who takes the notes on what a view shows, for a view that has them. */
+  setNotes(placement: PlacementId, take: TakesNotes): void {
+    if (this.notes.get(placement) === take) return
+    this.notes.set(placement, take)
+    this.changed()
+  }
+
+  notesOf(placement: PlacementId): TakesNotes | null {
+    return this.notes.get(placement) ?? null
   }
 
   private changed(): void {

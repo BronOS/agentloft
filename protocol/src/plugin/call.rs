@@ -94,6 +94,10 @@ pub enum CallPayload {
     /// (10 s).
     #[serde(rename = "sendText")]
     SendText { id: crate::methods::SendId, placement: PlacementId },
+    /// The text of the item a view with `notes` shows, for the person's send: `key` names the item, as the backend did
+    /// when it opened the view. Answered (10 s).
+    #[serde(rename = "itemText")]
+    ItemText { placement: PlacementId, view: String, key: String },
     /// What became of a text the plugin sent, or its view's popover sent. Answered (10 s); it starts a backend that
     /// idled out, as a timer does, and reaches it at most once.
     #[serde(rename = "sendOutcome")]

@@ -2,11 +2,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use agentloft_protocol::{DeviceId, Effect, ErrorCode, GuestId, PlacementId, PluginId, ProjectId, Target};
+use agentloft_protocol::{
+    DeviceId, Effect, ErrorCode, GuestId, PlacementId, PluginId, ProjectId, RevealTarget, Target, TerminalId,
+};
 
 use super::{GESTURE_MS, Limiter, MAX_COPY, plain_link};
 use crate::access::{Grant, Identity, Lookup, Resolve, Resolved, Scope};
 use crate::outbox::{Limits, Outbox};
+use crate::plugins::click::{Click, Use};
 use crate::plugins::ports::Effects;
 use crate::ports::Time;
 use crate::ports::fake::{FixedClock, RecordingFanout};
@@ -143,7 +146,7 @@ fn effect_caps() {
 fn a_gesture_is_good_for_two_seconds() {
     let w = world();
     w.effects.send(OWNER, link(0), &a()).unwrap();
-    w.effects.gesture(OWNER, &a());
+    w.effects.gesture(OWNER, &a(), None);
     at(&w, GESTURE_MS);
     w.effects.send_in(OWNER, Effect::Copy { text: "t".into() }, &a(), Some(PlacementId(7))).unwrap();
     at(&w, GESTURE_MS + 1);
@@ -156,7 +159,7 @@ fn a_gesture_is_good_for_two_seconds() {
     assert_eq!(sent[1]["effect"], serde_json::json!({"kind": "copy", "text": "t"}));
     // Another connection's gesture is not this one's.
     let w = world();
-    w.effects.gesture(GUEST, &a());
+    w.effects.gesture(GUEST, &a(), None);
     w.effects.send(OWNER, link(0), &a()).unwrap();
     assert_eq!(effects_in(&w.owner)[0]["click"], false);
 }
@@ -167,7 +170,7 @@ fn a_gesture_is_good_for_two_seconds() {
 fn a_gesture_is_one_plugins() {
     let w = world();
     let b = PluginId("b".into());
-    w.effects.gesture(OWNER, &a());
+    w.effects.gesture(OWNER, &a(), None);
     w.effects.send(OWNER, link(0), &b).unwrap();
     w.effects.send(OWNER, link(1), &a()).unwrap();
     let clicks: Vec<bool> = effects_in(&w.owner).iter().map(|d| d["click"].as_bool().unwrap()).collect();
@@ -177,7 +180,7 @@ fn a_gesture_is_one_plugins() {
 #[test]
 fn a_guest_cause_opens_no_link() {
     let w = world();
-    w.effects.gesture(GUEST, &a());
+    w.effects.gesture(GUEST, &a(), None);
     for effect in [link(0), Effect::Copy { text: "x".into() }, Effect::Focus { placement: PlacementId(1) }] {
         let e = w.effects.send(GUEST, effect, &a()).unwrap_err();
         assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("noClient")));
@@ -193,4 +196,126 @@ fn clipboard_text_is_at_most_a_mebibyte() {
     assert!(w.effects.send(OWNER, Effect::Copy { text: "x".repeat(MAX_COPY) }, &a()).is_ok());
     let e = w.effects.send(OWNER, Effect::Copy { text: "x".repeat(MAX_COPY + 1) }, &a()).unwrap_err();
     assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Refused, Some("tooBig")));
+}
+
+/// A click another plugin handed on: one act, at once, of the two it allows, and never a notice in its place.
+#[test]
+fn a_handed_click_does_one_of_two_things_once() {
+    let w = world();
+    let view = || Effect::Reveal { target: RevealTarget::Placement(PlacementId(7)) };
+    let now = || *w.clock.0.lock().unwrap();
+    let handed = || {
+        let there = Arc::new(Click::new(now())).hand_on(now()).unwrap();
+        there.arrived();
+        there
+    };
+    let reason = |sent: Result<(), agentloft_protocol::WireError>| sent.unwrap_err().reason;
+    let act = handed();
+    for other in [
+        Effect::Copy { text: "x".into() },
+        Effect::Focus { placement: PlacementId(7) },
+        Effect::Reveal { target: RevealTarget::Terminal(TerminalId(1)) },
+        Effect::OpenFile { project: ProjectId("p1".into()), path: "a".into(), line: None, place: None, keep: false },
+        Effect::RevealFile { project: ProjectId("p1".into()), path: "a".into() },
+        Effect::DownloadFile { project: ProjectId("p1".into()), path: "a".into() },
+        Effect::ShowFileTypes {},
+    ] {
+        let why = format!("{other:?}");
+        assert_eq!(reason(w.effects.send_handed(OWNER, other, &a(), &act)).as_deref(), Some("noClick"), "{why}");
+    }
+    assert_eq!(reason(w.effects.send_handed(GUEST, view(), &a(), &act)).as_deref(), Some("noClient"));
+    assert!(act.is_good(now(), &Use::Handed), "what did not happen uses nothing up");
+    assert!(effects_in(&w.owner).is_empty() && effects_in(&w.guest).is_empty());
+
+    w.effects.send_handed(OWNER, view(), &a(), &act).unwrap();
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &act)).as_deref(), Some("noClick"), "once");
+    assert_eq!(reason(w.effects.send_handed(OWNER, link(1), &a(), &act)).as_deref(), Some("noClick"));
+    let sent = effects_in(&w.owner);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0]["click"], &sent[0]["handed"], &sent[0]["plugin"]), (&true.into(), &true.into(), &"a".into()));
+
+    let late = handed();
+    at(&w, GESTURE_MS + 1);
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &late)).as_deref(), Some("noClick"), "over 2 s old");
+    // A click that nobody handed on is not one: the plugin's own goes by the rules of its own.
+    let own = Click::new(now());
+    assert_eq!(reason(w.effects.send_handed(OWNER, view(), &a(), &own)).as_deref(), Some("noClick"));
+    // It leaves no gesture behind for the plugin: a link of its own after it still asks.
+    w.effects.send_handed(OWNER, link(2), &a(), &handed()).unwrap();
+    w.effects.send(OWNER, link(3), &a()).unwrap();
+    let clicks: Vec<_> = effects_in(&w.owner).iter().map(|d| (d["click"].clone(), d["handed"].clone())).collect();
+    assert_eq!(clicks[1..], [(true.into(), true.into()), (false.into(), serde_json::Value::Null)]);
+    // A sign-in's page counts as a link does; refused for that, the click is still there.
+    w.effects.send(OWNER, link(4), &a()).unwrap();
+    let over = handed();
+    assert_eq!(w.effects.send_handed(OWNER, link(5), &a(), &over).unwrap_err().code, ErrorCode::Limited);
+    assert!(over.is_good(now(), &Use::Handed));
+}
+
+/// One press is a link or a click handed on, whichever comes first; a link that did not open takes nothing away.
+#[test]
+fn a_press_that_opened_a_link_is_not_handed_on() {
+    let w = world();
+    let now = Time(1_000_000);
+    let press = || Arc::new(Click::new(now));
+    let click = press();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    w.effects.send(OWNER, Effect::Copy { text: "x".into() }, &a()).unwrap();
+    w.effects.send(OWNER, Effect::Reveal { target: RevealTarget::Placement(PlacementId(7)) }, &a()).unwrap();
+    assert!(effects_in(&w.owner).iter().all(|e| e["click"] == true), "both at once");
+    assert!(click.hand_on(now).is_some(), "a copy and a view of its own leave it (and the call gave it back)");
+    w.effects.send_in(OWNER, link(1), &a(), Some(PlacementId(7))).unwrap();
+    assert!(click.hand_on(now).is_none(), "it opened a link");
+    assert_eq!(effects_in(&w.owner).last().unwrap()["click"], true);
+
+    // No window to open it in, and one too many in 10 s: no link, so the click is still there. The one before it stays.
+    let click = press();
+    w.effects.gesture(GUEST, &a(), Some(&click));
+    w.effects.send(GUEST, link(2), &a()).unwrap_err();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    w.effects.send(OWNER, link(3), &a()).unwrap();
+    assert_eq!(w.effects.send(OWNER, link(4), &a()).unwrap_err().code, ErrorCode::Limited);
+    assert!(click.hand_on(now).is_none(), "the first link did open");
+    let click = press();
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    assert_eq!(w.effects.send(OWNER, link(5), &a()).unwrap_err().code, ErrorCode::Limited);
+    assert!(click.hand_on(now).is_some());
+}
+
+/// The window of a click that nothing came of hears it, and shows nothing for it.
+#[test]
+fn the_window_hears_that_nothing_came_of_a_click() {
+    let w = world();
+    w.effects.nothing_came(OWNER, &a());
+    w.effects.nothing_came(GUEST, &a());
+    let sent = effects_in(&w.owner);
+    assert_eq!((sent.len(), &sent[0]["effect"]), (1, &serde_json::json!({"kind": "nothing"})));
+    assert_eq!((&sent[0]["handed"], &sent[0]["plugin"]), (&true.into(), &"a".into()));
+    assert!(effects_in(&w.guest).is_empty());
+}
+
+/// A click handed on is used up for the plugin that did it: its own links, clipboard writes and views ask first again,
+/// however many messages of that act come. What did not arrive gives the gesture back with the click.
+#[test]
+fn a_gesture_handed_on_is_none_of_the_plugins_own() {
+    let w = world();
+    let now = Time(1_000_000);
+    let view = || Effect::Reveal { target: RevealTarget::Placement(PlacementId(7)) };
+    let click = Arc::new(Click::new(now));
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    let there = click.hand_on(now).unwrap();
+    w.effects.send(OWNER, link(0), &a()).unwrap();
+    // The page's next message of the same act.
+    w.effects.gesture(OWNER, &a(), Some(&click));
+    w.effects.send(OWNER, view(), &a()).unwrap();
+    there.arrived();
+    drop(there);
+    w.effects.send(OWNER, Effect::Copy { text: "x".into() }, &a()).unwrap();
+    // The next press is a gesture as ever, and stays one when its call did not reach the other plugin.
+    let next = Arc::new(Click::after(click, now));
+    w.effects.gesture(OWNER, &a(), Some(&next));
+    drop(next.hand_on(now).unwrap());
+    w.effects.send(OWNER, view(), &a()).unwrap();
+    let clicks: Vec<bool> = effects_in(&w.owner).iter().map(|d| d["click"].as_bool().unwrap()).collect();
+    assert_eq!(clicks, [false, false, false, true]);
 }

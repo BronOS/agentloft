@@ -384,7 +384,8 @@ fn a_guest_origin_never_launders_into_owner() {
     let mine = tab(AgentOrigin::Owner);
     let lost = tab(AgentOrigin::Unknown);
     let plugin = Identity::Plugin { id: PluginId("a.b".into()), project: None };
-    let cause = |principal| CallFrom { principal, client: None, project: None, chain: vec![], guest: None };
+    let cause =
+        |principal| CallFrom { principal, client: None, project: None, chain: vec![], guest: None, handed: None };
     let of = |who: &Identity, from: Option<CallFrom>| origin_of(&r.state, who, from.as_ref());
 
     assert_eq!(of(&Identity::Agent { terminal: theirs }, None), Ok(guest()));

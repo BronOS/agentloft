@@ -1,0 +1,88 @@
+/* Notes for an agent, from docs/ux/screens/file-notes.html. */
+:is(.fbar, .fh) .sep { flex: none; width: 1px; height: 16px; background: var(--al-border-strong); margin-inline: 2px; }
+/* With nothing after it to set apart: the last one, or before a close button that is drawn first. */
+.fh .sep:last-child, :root[data-close='left'] .fh .sep:has(+ .fx:last-child) { display: none; }
+.notes-btn { flex: none; gap: 6px; }
+.notes-btn svg.al-i { width: 14px; height: 14px; }
+.notes-btn[aria-expanded='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+.fbar .splitb { flex: none; }
+.fbar .splitb .main { max-width: 30ch; }
+.fh[data-notes] .splitb .main { max-width: 38ch; }
+
+/* A plugin's item: its header is as high as a file's bar, for the same buttons. */
+.fh.vh[data-notes] { height: 36px; padding: 0 6px 0 12px; container-type: inline-size; }
+.fh.vh[data-notes] > :is(button, .al-ghost) { flex: none; }
+/* Narrower: who drew it and the overlay's word give way first, then Send's own words. */
+@container (max-width: 720px) {
+  .fh.vh[data-notes] > :is(.by, .nokeys, .sp) { display: none; }
+  .fh.vh[data-notes] > .t { flex: 1 1 0; min-width: 4ch; }
+  .fh.vh[data-notes] > .splitb { min-width: 0; }
+  .fh.vh[data-notes] .splitb .main { flex: 0 1 auto; min-width: 0; }
+  .fh.vh[data-notes] .splitb .main .lbl { min-width: 4ch; }
+  .fh.vh[data-notes] .splitb .more { flex: none; }
+  /* The plugin's own buttons are their icons, as in a panel; the word stays for whoever hears it. */
+  .fh.vh[data-notes] > .pgrp { flex: none; }
+  .fh.vh[data-notes] > .pgrp button:has(> svg.al-i) { position: relative; padding-inline: 6px; }
+  .fh.vh[data-notes] > .pgrp svg.al-i + .al-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* A phone's: with those buttons Send is its sign and the agent's mark. Its words stay for whoever hears them. */
+@container (max-width: 420px) {
+  .fh.vh[data-notes]:has(> .pgrp) .splitb .main { position: relative; flex: none; }
+  .fh.vh[data-notes]:has(> .pgrp) .splitb .main .lbl { position: absolute; width: 1px; height: 1px; min-width: 0; overflow: hidden; clip-path: inset(50%); }
+}
+.item { flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+dialog.ovl > .item { border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
+dialog.ovl[data-pct='100'] > .item { border-radius: 0; }
+.item > .fwith { border-radius: inherit; }
+.item > .fwith > .fbody { display: flex; flex-direction: column; }
+.item > .fwith > .fbody > .vplace { border-radius: inherit; }
+
+/* The text and its notes, side by side. */
+.fwith { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.fwith > .fbody { border-radius: inherit; }
+.fwith[data-notes] > .fbody { border-bottom-right-radius: 0; }
+.fwith[data-notes] { grid-template-columns: minmax(0, 1fr) min(350px, 44%); }
+.fwith > :is(.fbody, .compare) { min-width: 0; min-height: 0; }
+.notes { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--al-border); border-radius: 0 0 var(--al-radius-l) 0; background: var(--al-surface-1); overflow: hidden; }
+.notes[hidden] { display: none; }
+.notes .nh { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 12px; }
+.notes .nh b { flex: 1; }
+.notes .cards { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; gap: 8px; padding: 2px 12px 12px; }
+.notes .empty { margin: 0; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.notes .card { display: grid; gap: 6px; padding: 8px 8px 10px 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); min-width: 0; }
+.notes .card.flash { outline: 2px solid var(--al-focus); outline-offset: 1px; }
+.notes .card .top { display: flex; align-items: center; gap: 6px; }
+.notes .card .num { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; font: 700 10.5px/1 var(--al-font-ui); background: var(--al-accent); color: var(--al-accent-fg); }
+.notes .card .ln { flex: 1; color: var(--al-fg-subtle); font-size: 11.5px; }
+.notes .card .top button { width: 24px; height: 24px; }
+.notes .card .top svg.al-i { width: 13px; height: 13px; }
+.notes .card .q { all: unset; box-sizing: border-box; display: block; max-height: 4.6em; overflow: hidden; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font: 11.5px/1.5 var(--al-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes .card button.q { cursor: pointer; }
+.notes .card .q:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.notes .card .q.lost { border-left-style: dashed; }
+.notes .card p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notes .whole { flex: none; display: grid; gap: 6px; padding: 10px 12px 12px; border-top: 1px solid var(--al-border); }
+.notes .whole label { font-weight: 600; font-size: var(--al-text-s); }
+.notes .whole small { color: var(--al-fg-subtle); }
+:is(.notebox, .notes) textarea { width: 100%; box-sizing: border-box; min-block-size: 3lh; max-block-size: 10lh; field-sizing: content; resize: vertical; font: inherit; white-space: pre-wrap; }
+
+/* Over the page's frame, which is over everything of the pane: in an overlay's dialog, or in the window for a tab. */
+:is(dialog.ovl, .window) > :is(.selmenu, .notebox) { position: absolute; z-index: 3; border: 1px solid var(--al-border-strong); background: var(--al-bg-menu); }
+:is(dialog.ovl, .window) > .selmenu { display: inline-flex; padding: 3px; border-radius: var(--al-radius-m); box-shadow: 0 8px 24px var(--al-shadow); }
+:is(dialog.ovl, .window) > .selmenu[data-out] { visibility: hidden; }
+.selmenu button { height: 26px; gap: 6px; font-size: var(--al-text-s); }
+.selmenu svg.al-i { width: 13px; height: 13px; }
+.selmenu kbd { font: 11px var(--al-font-ui); color: var(--al-fg-subtle); border: 0; background: none; padding: 0; }
+:is(dialog.ovl, .window) > .notebox { display: grid; gap: 8px; width: min(380px, calc(100% - 24px)); box-sizing: border-box; padding: 10px; border-radius: var(--al-radius-l); box-shadow: 0 12px 32px var(--al-shadow); }
+/* The words a note is on, as on its card: enough to know them by. */
+.notebox .q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; min-width: 0; padding-left: 8px; border-left: 3px solid var(--al-accent); color: var(--al-fg-muted); font: 11.5px/1.5 var(--al-font-mono); overflow-wrap: anywhere; }
+.notebox .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.notebox .hint { flex: 1; min-width: 0; color: var(--al-fg-subtle); font-size: 11.5px; line-height: 1.35; }
+
+/* Narrower: the notes go under the text. */
+@container (max-width: 640px) {
+  .fwith[data-notes] { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); }
+  .fwith[data-notes] > .fbody { border-radius: 0; }
+  .notes { border-left: 0; border-top: 1px solid var(--al-border); border-radius: 0 0 var(--al-radius-l) var(--al-radius-l); }
+}
+dialog.ovl[data-pct='100'] .notes { border-radius: 0; }

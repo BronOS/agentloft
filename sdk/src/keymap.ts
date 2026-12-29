@@ -33,8 +33,8 @@ export interface Where {
   entries: readonly { entry: EntryId; shortcut: Shortcut; scope?: MenuScope }[]
   /** The overlays: none shown, the top one shown without the keys, or with them. */
   overlay: 'none' | 'keyless' | 'keys'
-  /** The top overlay is a file: it has a key of its own there. */
-  file?: boolean
+  /** What is in front takes the person's notes: a file in an overlay, or a plugin's item, also in a tab. Its key is there. */
+  notes?: boolean
   /** The project this window shows; an entry of another project has no key here. */
   project?: string | null
   /** The keys the person gave plugins' palette actions (Settings › Keyboard). A plugin brings no key of its own. */
@@ -97,22 +97,19 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
   const c = COMMANDS[id]
   const app = c.keys[preset]
   const browser = (mac ? c.browserMac?.[preset] : undefined) ?? c.browser?.[preset]
-  const chords: Chord[] = []
-  if (desktop) {
-    chords.push(app)
-    // The browser's pair for switching tabs works in the app too, so one habit serves both.
-    if ((id === 'nextTab' || id === 'previousTab') && browser) chords.push(browser)
-  } else {
-    chords.push(browser !== undefined ? browser : app)
-  }
+  const own = desktop || browser === undefined ? app : browser
+  const chords: Chord[] = [own]
+  // Both pairs for switching tabs work in the app and in a browser, so one habit serves both; the first is the one shown.
+  // A browser that keeps Ctrl+Tab for its own tabs never lets the page see it.
+  if ((id === 'nextTab' || id === 'previousTab') && browser !== undefined) chords.push(own === app ? browser : app)
   return chords.filter((x): x is string => x !== null).map(parse)
 }
 
 /** Every chord the app takes in a window like this one: its commands' (a terminal's own excepted) and the New tab
- * menu's entries'. A plugin page forwards these to the app instead of using them; the key for notes only one that shows a
- * file (`w.file`). */
+ * menu's entries'. A plugin page forwards these to the app instead of using them; the key for notes only one that takes
+ * them (`w.notes`). */
 export function appKeys(w: Where): Shortcut[] {
-  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id) && (id !== 'fileNotes' || w.file)).flatMap((id) => coreKeys(id, w.preset, w.mac, w.desktop))
+  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id) && (id !== 'fileNotes' || w.notes)).flatMap((id) => coreKeys(id, w.preset, w.mac, w.desktop))
   for (const e of w.entries) {
     const c = chord(e.shortcut, w.preset)
     if (c) out.push(c)
@@ -165,7 +162,7 @@ export function resolve(e: Key, w: Where): Hit | null {
   // Space alone, pressed or held, is dictation's.
   if (e.code === 'Space' && !ev.ctrl && !ev.alt && !ev.meta) return null
   const core = COMMAND_IDS.find((id) => coreKeys(id, w.preset, w.mac, w.desktop).some((k) => coreMatches(k, e, ev)))
-  if (core === 'fileNotes') return w.overlay !== 'none' && w.file ? { kind: 'command', id: core } : null
+  if (core === 'fileNotes') return w.notes ? { kind: 'command', id: core } : null
   if (core !== undefined) {
     // Over an overlay, only what acts on it or in a terminal; every other key goes to the program.
     if (w.overlay === 'none' || isTerminalCommand(core) || (w.overlay === 'keyless' && FOCUS.has(core))) {

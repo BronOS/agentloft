@@ -171,6 +171,16 @@ pub struct HostServicesCallParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project: Option<ProjectId>,
+    /// Only this provider: for a service the manifest `collects`, any that is on in the project; for one it only `uses`,
+    /// the project's pick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to: Option<PluginId>,
+    /// Hands on the owner's click behind this call: it is used up here, and good for one act there (`From.handed`).
+    /// Without a good click the call is refused, reason `noClick`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub hand: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

@@ -474,9 +474,9 @@ impl Actions for Live {
             Err(e) => return std::future::ready(Err(e)).boxed(),
         };
         // A press is the person's click: a link or a focusing open the backend asks for next may act at once.
-        self.effects.gesture(connection, &p.plugin);
-        let what = CallPayload::Action { action: p.action, target: p.target };
         let act = Arc::new(Click::new(self.clock.now()));
+        self.effects.gesture(connection, &p.plugin, Some(&act));
+        let what = CallPayload::Action { action: p.action, target: p.target };
         let call = self.hosts.call_with(key, what, Some(from), Some(act), deadline);
         async move { call.await.map(|_| ()) }.boxed()
     }

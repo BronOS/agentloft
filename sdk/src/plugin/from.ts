@@ -65,4 +65,10 @@ export interface From {
    * called you): the daemon narrows what you do for this call as it would for that guest.
    */
   readonly guest?: 'read' | 'write'
+  /**
+   * Set when the plugin that called you handed on the person's click (`{ hand: true }`): the window it was made in. It
+   * allows one thing, once, within 2 s of the press: `oauth.authorize`, `views.open` with `focus: 'take'`, or
+   * `views.reveal` of your own view. The principal is still the plugin that called.
+   */
+  readonly handed?: ClientId
 }

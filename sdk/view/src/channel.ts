@@ -12,6 +12,7 @@ import { fileSide, type FileOut } from './file.ts'
 import { find, type KeyLike } from './keys.ts'
 import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
+import { MAX_QUOTE, notesSide, type NotesOut } from './taker.ts'
 import { apply, applyNames, fragment, type Root } from './theme.ts'
 import type {
   BackendState,
@@ -23,6 +24,8 @@ import type {
   UploadItem,
   DropTarget,
   FileNote,
+  TextNote,
+  TextPassage,
   UploadOptions,
   UploadResult,
   View,
@@ -141,6 +144,7 @@ type Outgoing =
   /** Asks the window for the view's file; answered by a `read` with the same id. */
   | { t: 'read'; id: number; form: 'text' | 'bytes' }
   | FileOut
+  | NotesOut<TextPassage>
   /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
   | { t: 'acted' }
   | { t: 'picks' }
@@ -353,12 +357,13 @@ export function createView(env: Env): View {
         return
       }
       case 'notes': {
-        const { notes } = m
-        side.notes(Array.isArray(notes) ? (notes as FileNote[]) : null)
+        const notes = Array.isArray(m['notes']) ? (m['notes'] as unknown[]) : null
+        if (init?.file !== undefined) side.notes(notes as FileNote[] | null)
+        else item.notes(notes as TextNote[] | null)
         return
       }
       case 'toNote': {
-        if (typeof m['id'] === 'number') side.reveal(m['id'])
+        if (typeof m['id'] === 'number') (init?.file !== undefined ? side : item).reveal(m['id'])
         return
       }
       case 'read': {
@@ -473,7 +478,10 @@ export function createView(env: Env): View {
     send({ t: 'drag' })
     return true
   })
-  env.onLeave(() => side.leave())
+  env.onLeave(() => {
+    side.leave()
+    item.tell()
+  })
   // Not every browser's window can see for itself that the person went on from one page to another.
   env.onKeys((here) => {
     if (init !== null) send({ t: 'here', here })
@@ -595,6 +603,11 @@ export function createView(env: Env): View {
     return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: 'read', id, form }), 0, drop) as Promise<T>
   }
   const side = fileSide({ info: () => init!.file!, read, send: (m) => init !== null && send(m) })
+  /** The notes on the item it shows; before the window is there, what the page tells of them waits. */
+  const item = notesSide<TextPassage, TextNote>(
+    (m) => void out(m, 0).catch(() => {}),
+    ({ start, end, quote }) => ({ start, end, quote: quote.slice(0, MAX_QUOTE) }),
+  )
 
   const view: View = {
     ready: readyPromise,
@@ -622,6 +635,7 @@ export function createView(env: Env): View {
     get file() {
       return need(init ?? undefined, 'file').file === undefined ? undefined : side.file
     },
+    takeNotes: item.take,
     post(message, options) {
       return waitFor(posts, 'view.post', message, options, (data, id) => ({ t: 'msg', data, post: id })).then(() => {})
     },

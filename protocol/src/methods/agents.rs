@@ -337,11 +337,48 @@ impl Method for AgentsSendText {
     }
 }
 
+/// The line typed after an item with the person's notes on it. This one and [`ITEM_LINE`] are all that is ever typed
+/// with a view that has `notes` (ADR 0065): the item is other people's words, so nothing of it is in a typed line.
+pub const ITEM_NOTES_LINE: &str = "These are my notes on it. Please go through each one.";
+/// The line typed after an item with no notes.
+pub const ITEM_LINE: &str = "Read it and wait for my question.";
+/// The most of an item's text that is sent, in bytes of UTF-8.
+pub const ITEM_MAX: usize = 40 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AgentsItemTextParams {
+    pub placement: PlacementId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AgentsItemTextResult {
+    /// Other people's words, as the view's backend gave them: at most 40 KiB of UTF-8.
+    pub text: String,
+    /// It was longer.
+    pub cut: bool,
+}
+
+pub struct AgentsItemText;
+
+impl Method for AgentsItemText {
+    const NAME: &'static str = "agents.itemText";
+    const DOC: &'static str =
+        "The text of the item a view with `notes` shows, from its backend, for the person's send. The owner's.";
+    const CAPABILITY: Capability = Capability::AgentsSend;
+    type Params = AgentsItemTextParams;
+    type Result = AgentsItemTextResult;
+    fn target(_: &AgentsItemTextParams) -> Target {
+        Target::None
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct AgentsSendParams {
     pub terminal: TerminalId,
     pub text: String,
-    /// The view whose "Send to agent" this is: its backend hears the outcome.
+    /// The view whose "Send to agent" this is: its backend hears the outcome. With a view that has `notes`: core's own
+    /// send of the item it shows, to an agent of its own project, `typed` one of core's two lines (else bad params); no
+    /// plugin hears the outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub placement: Option<PlacementId>,

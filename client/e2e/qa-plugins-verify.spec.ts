@@ -159,6 +159,23 @@ test('a page that keeps taking the focus is paused, and the owner\'s keys reach 
   }
   const terminalGot = () => (existsSync(typed) ? readFileSync(typed, 'utf8') : '')
   await clickTerminal()
+  // Chrome since 159 gives a page no keys without a press in that page (ADR 0067): there is nothing to pause it for.
+  const refused = await page.evaluate(() => {
+    const d = document as unknown as { permissionsPolicy?: { features(): string[] }; featurePolicy?: { features(): string[] } }
+    return (d.permissionsPolicy ?? d.featurePolicy)?.features().includes('focus-without-user-activation') ?? false
+  })
+  if (refused) {
+    // The press alone: a click by Playwright looks at the page after it, which the browser takes for an act of the person's.
+    const b = (await page.locator('.xterm').first().boundingBox())!
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+    await page.waitForTimeout(300)
+    await page.keyboard.type('typed-beside-it', { delay: 30 })
+    await page.keyboard.press('Enter')
+    await expect.poll(terminalGot).toBe('typed-beside-it\n')
+    await probeOk(owner, harbor, ['close-view', 'grabber'])
+    await owner.call('terminal.close', { terminal })
+    return
+  }
   await paused()
   await typeInTerminal('typed-while-paused')
   await expect.poll(terminalGot).toBe('typed-while-paused\n')

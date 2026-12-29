@@ -98,6 +98,12 @@ pub struct SendTextReply {
     pub text: String,
 }
 
+/// The reply to an `itemText` call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ItemTextReply {
+    pub text: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

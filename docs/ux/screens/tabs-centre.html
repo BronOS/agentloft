@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabs in the central zone — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* Approved on 2026-12-28: B, the tabs are the head of the centre's card (Oleg: the row of tabs starts above the left panel
+   instead of being a part of the central zone). "Today" and A are kept to compare.
+   Only the place of the tab row changes: the side panels and their strips start right under the title row, and the
+   tabs are as wide as the centre. Sizes are the app's own (client/src/app.css, main/bar.css, main/frame.css). */
+html, body { height: 100%; overflow: clip; }
+.win { --gap: 8px; --tabs-h: 36px; position: relative; height: calc(100vh - var(--review-h)); display: grid; background: var(--al-bg-bar);
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-rows: var(--al-bar-h) var(--tabs-h) minmax(0, 1fr) auto auto; }
+.titlerow { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 14px; min-width: 0; }
+.dots { display: flex; gap: 8px; margin-right: 10px; } .dots i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in srgb, var(--al-fg) 24%, transparent); }
+.proj { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; }
+.proj i { width: 10px; height: 10px; border-radius: 3px; background: var(--al-accent); }
+.proj svg { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.grow { flex: 1; }
+.tb { display: grid; place-content: center; width: 30px; height: 28px; padding: 0; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-subtle); }
+.tb svg { width: 16px; height: 16px; }
+.tb[aria-pressed='true'] { color: var(--al-fg); }
+.tb:hover { background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
+
+.tabline { display: flex; align-items: center; gap: 6px; padding: 0 8px 2px 10px; min-width: 0; }
+.tabrow { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 3px 2px; }
+.tab { flex: none; display: flex; align-items: center; gap: 7px; max-width: 200px; height: 28px; padding: 0 12px 0 10px; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); white-space: nowrap; }
+.tab span { overflow: hidden; text-overflow: ellipsis; }
+.tab svg { flex: none; width: 13px; height: 13px; color: var(--al-fg-subtle); }
+.tab:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.tab[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); font-weight: 500; box-shadow: 0 0 0 1px var(--al-border), 0 1px 2px var(--al-shadow); }
+
+.card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
+.centre { grid-area: 3 / 3; margin: 0 0 var(--gap); }
+.panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.panel > .card { flex: 1; }
+.panel.left { grid-column: 2; grid-row: 3 / -1; width: 250px; margin: 0 var(--gap) var(--gap) 0; }
+.panel.right { grid-column: 4; grid-row: 3; width: 290px; margin: 0 0 var(--gap) var(--gap); }
+.panel.bottom { grid-column: 3 / -1; grid-row: 4; height: 150px; margin-right: var(--gap); }
+.strip { box-sizing: border-box; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 2px 0 8px; }
+.strip.left { grid-column: 1; grid-row: 3 / -1; }
+.strip.right { grid-column: 5; grid-row: 3; }
+.strip.bottom { grid-column: 3 / -1; grid-row: 5; width: auto; height: 42px; flex-direction: row; padding: 0 8px 0 0; }
+.sb { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--al-radius-m); background: none; color: var(--al-fg-muted); }
+.sb svg { width: 18px; height: 18px; }
+.sb[aria-pressed='true'] { color: var(--al-fg); background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+.sb[aria-pressed='true']::after { content: ''; position: absolute; inset: 7px 0 7px auto; width: 3px; border-radius: 2px; background: var(--al-accent); }
+.strip.left .sb::after { inset: 7px auto 7px 0; }
+.strip.bottom .sb { width: auto; padding: 0 10px; } .strip.bottom .sb::after { inset: auto 7px 0; width: auto; height: 3px; } .strip.bottom svg { width: 15px; height: 15px; }
+.win:not(:has(> .strip.left)) :is(.centre), .win:not(:has(> .strip.left)) > .panel.bottom { margin-left: var(--gap); }
+.win:not(:has(> .strip.right)) .centre { margin-right: var(--gap); }
+.ch { flex: none; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--al-border); font-weight: 650; }
+.ch svg { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.tree { list-style: none; margin: 0; padding: 6px; overflow: auto; }
+.tree li { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; border-radius: var(--al-radius-s); }
+.tree li.in { padding-left: 26px; } .tree svg { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.msgs { margin: 0; padding: 12px 14px; display: grid; gap: 12px; align-content: start; overflow: auto; } .msgs p { margin: 2px 0 0; color: var(--al-fg-muted); line-height: 1.45; }
+.term { flex: 1; min-height: 0; margin: 0; padding: 12px 14px; border-radius: 0; overflow: auto; white-space: pre-wrap; background: var(--al-term-bg); color: var(--al-term-fg); font: 13px/1.5 var(--al-font-mono); }
+
+/* Today: the tabs are a second full-width row, and everything starts under it. */
+.win[data-v='today'] > .tabline { grid-area: 2 / 1 / 3 / -1; }
+/* A and B: the side panels start right under the title row. */
+.win:is([data-v='a'], [data-v='b']) > :is(.panel.left, .strip.left) { grid-row: 2 / -1; }
+.win:is([data-v='a'], [data-v='b']) > :is(.panel.right, .strip.right) { grid-row: 2 / 4; }
+/* A: the row stays as it is, over the centre's card only. */
+.win[data-v='a'] > .tabline { grid-area: 2 / 3; padding-inline: 2px; }
+.win[data-v='a']:not(:has(> .strip.left)) > .tabline { padding-left: 10px; }
+/* B: the row is the head of the centre's card, as every panel's card has a head. */
+.win[data-v='b'] > .centre { grid-area: 2 / 3 / 4 / 4; }
+.win[data-v='b'] .tabline { flex: none; height: var(--tabs-h); padding: 0 6px; background: var(--al-bg); border-bottom: 1px solid var(--al-border); }
+.win[data-v='b'] .tab { border-radius: var(--al-radius-s); }
+.win[data-v='b'] .tab[aria-selected='true'] { background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win" id="win"></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, reviewStrip } = UI
+const VIEWS = [['today', 'Today'], ['a', 'A: over the centre'], ['b', 'B: in the centre’s card']]
+const st = { v: 'b', left: true, right: true, bottom: true, many: false, sel: 0 }
+const asked = new URLSearchParams(location.search).get('v')
+if (VIEWS.some(([v]) => v === asked)) st.v = asked
+const TABS = [['Claude Code', 'bolt'], ['reviewer', 'bolt'], ['design.md', 'file'], ['The deploy is off', 'mail'], ['shell', 'term']]
+const MORE = [['tests', 'term'], ['plan.md', 'file'], ['localhost:5173', 'browser'], ['Codex', 'bolt'], ['notes.md', 'file'], ['logs', 'term'], ['main.rs', 'file']]
+
+const seg = h('fieldset', { class: 'rv-seg', onchange: (e) => { st.v = e.target.value; draw() } }, h('legend', { class: 'al-sr' }, 'Layout'),
+  VIEWS.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'layout', value: v, checked: v === st.v }), l)))
+const many = h('label', { style: 'white-space: nowrap' }, h('input', { type: 'checkbox', onchange: (e) => { st.many = e.target.checked; draw() } }), ' Many tabs')
+document.getElementById('review').replaceWith(reviewStrip({ page: 'Tabs in the centre', note: '', extra: h('span', { style: 'display: flex; gap: 14px; align-items: center' }, seg, many) }))
+
+const card = (title, ic, body) => h('section', { class: 'card' }, h('div', { class: 'ch' }, icon(ic), title), body)
+const toggle = (side, ic, name) => h('button', { class: 'tb', type: 'button', 'aria-label': name, 'aria-pressed': String(st[side]), onclick: () => { st[side] = !st[side]; draw() } }, icon(ic))
+const sbtn = (side, ic, name) => h('button', { class: 'sb', type: 'button', 'aria-label': name, 'aria-pressed': String(st[side]), onclick: () => { st[side] = !st[side]; draw() } }, icon(ic), side === 'bottom' ? name : null)
+
+function draw() {
+  const win = document.getElementById('win')
+  win.dataset.v = st.v
+  const tabs = st.many ? [...TABS, ...MORE] : TABS
+  if (st.sel >= tabs.length) st.sel = 0
+  const line = h('div', { class: 'tabline' },
+    h('div', { class: 'tabrow', role: 'tablist', 'aria-label': 'Tabs' }, tabs.map(([name, ic], i) =>
+      h('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': String(i === st.sel), onclick: () => { st.sel = i; draw() } }, icon(ic), h('span', {}, name)))),
+    h('button', { class: 'tb', type: 'button', 'aria-label': 'New tab' }, icon('plus')))
+  const body = h('pre', { class: 'term' }, `${tabs[st.sel][0]}\n\n> The tabs belong to this zone: they switch what is shown here,\n  and nothing in the panels around it.\n\n> _`)
+  win.replaceChildren(...[
+    h('div', { class: 'titlerow' }, h('span', { class: 'dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', { class: 'proj' }, h('i'), 'agentloft', icon('chev')), h('span', { class: 'grow' }),
+      toggle('left', 'panelL', 'Left panel'), toggle('bottom', 'panelB', 'Bottom panel'), toggle('right', 'panelR', 'Right panel')),
+    st.v === 'b' ? null : line,
+    h('div', { class: 'strip left' }, sbtn('left', 'files', 'Files')),
+    st.left ? h('div', { class: 'panel left' }, card('Files', 'files', h('ul', { class: 'tree' }, [['bundled', 'folder'], ['client', 'folder'], ['daemon', 'folder'], ['docs', 'folder'], ['design.md', 'file', 1], ['plan.md', 'file', 1], ['protocol', 'folder'], ['sdk', 'folder'], ['README.md', 'file']].map(([n, ic, inn]) => h('li', { class: inn ? 'in' : '' }, icon(ic), n))))) : null,
+    h('main', { class: 'card centre' }, st.v === 'b' ? line : null, body),
+    st.right ? h('div', { class: 'panel right' }, card('Review room', 'room', h('div', { class: 'msgs' }, h('div', {}, h('b', {}, 'reviewer'), h('p', {}, 'I read the change. Two small things, both in shared/review.md.')), h('div', {}, h('b', {}, 'Claude Code'), h('p', {}, 'Thanks, I am fixing both now.'))))) : null,
+    h('div', { class: 'strip right' }, sbtn('right', 'room', 'Review room')),
+    st.bottom ? h('div', { class: 'panel bottom' }, h('section', { class: 'card' }, h('pre', { class: 'term' }, '$ pnpm dev\n  ready on http://localhost:5173'))) : null,
+    h('div', { class: 'strip bottom' }, sbtn('bottom', 'term', 'dev server')),
+  ].filter(Boolean))
+  win.querySelector('[role=tab][aria-selected=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+draw()
+</script>
+</body>
+</html>

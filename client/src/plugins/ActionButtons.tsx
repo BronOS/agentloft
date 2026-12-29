@@ -8,6 +8,7 @@ import { Icon } from '../ui/kit.tsx'
 import { ContextMenu, MenuItem, type MenuAt } from '../ui/menu.tsx'
 import { useAgents } from '../main/agents.ts'
 import { actionHook, actionsAt, byPlugin, pressParams, type Shown } from './actions.ts'
+import { acts } from './gesture.ts'
 import './plugins.css'
 
 /** The actions a place shows for a target in this window; none for a guest. */
@@ -28,6 +29,7 @@ export function usePress(): (s: Shown) => void {
   const { project, notice } = useWin()
   return (s) => {
     if (!project) return
+    acts.own()
     session.call('action.press', pressParams(project.id, s)).catch((e: unknown) => notice(`${s.pluginName}: ${why(e)}`, { error: true }))
   }
 }

@@ -26,6 +26,7 @@ import { TerminalView } from '../terminal/TerminalView.tsx'
 import { AgentMark, Icon, KindMark } from '../ui/kit.tsx'
 import { Menu, MenuItem } from '../ui/menu.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
+import { uncovered } from './covered.ts'
 import { entriesFor, entryLaunch, launchHint } from './entries.ts'
 import { FrameButtons } from './Frame.tsx'
 import { inSight, isSeen } from './panelStore.ts'
@@ -121,9 +122,9 @@ export function Panels(): ReactNode {
           if (failed) notice(failed, { error: true })
         }
       } else if (now === undefined) {
-        // Gone: the keys go back to the tab on show when this window's person closed it or it ended by itself.
+        // Gone: the keys go back to what is on show when this window's person closed it or it ended by itself.
         const closed = then.state.kind === 'exited' ? then.state.closed : null
-        focus.ended(t, shown?.terminal ?? null, closed)
+        focus.ended(t, uncovered(panelStore, shown?.terminal ?? null), closed)
       }
     }
   })
@@ -230,7 +231,8 @@ function useOverFocus(): (side: Zone, was: readonly string[], covered: boolean) 
     if (over === null || !panelStore) return
     const onDown = (e: PointerEvent) => {
       const at = e.target as Element
-      if (at.closest('.centre') || (at.closest('.window > .frame-layer') && !inFrameOf(at, last.current.on))) panelStore.putAway()
+      // Not the tabs over it: they stay in reach with the panel there, and a press on them is theirs alone.
+      if (at.closest('.cbody') || (at.closest('.window > .frame-layer') && !inFrameOf(at, last.current.on))) panelStore.putAway()
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return

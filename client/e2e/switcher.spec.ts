@@ -72,12 +72,13 @@ test('Ctrl let go before the list is drawn still picks', async ({ page }) => {
   await on(tab, 1)
   // Both in one task: nothing is drawn between them.
   await page.evaluate(() => {
-    const at = document.activeElement ?? document.body
-    at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true, cancelable: true }))
-    at.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft', bubbles: true }))
+    addEventListener('keydown', (e) => e.key === 'Tab' && dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' })), { capture: true })
   })
+  await page.keyboard.down('Control')
+  await page.keyboard.press('Tab')
   await on(tab, 0)
   await expect(page.getByRole('dialog', { name: 'Switch tab' })).toBeHidden()
+  await page.keyboard.up('Control')
 })
 
 test('presses right after each other each switch', async ({ page }) => {

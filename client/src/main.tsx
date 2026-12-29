@@ -19,7 +19,7 @@ const root = createRoot(document.getElementById('app')!)
 
 const app = appWindow
 
-// On macOS the app hides the system's title bar: the page's top rows take its place (app.css, main/bar.css), leaving
+// On macOS the app hides the system's title bar: the page's title row takes its place (app.css, main/bar.css), leaving
 // the window buttons room except in full screen, where they hide.
 if (app?.platform === 'mac') {
   const html = document.documentElement

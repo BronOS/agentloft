@@ -1,22 +1,24 @@
 //! `host.oauth.*` (ADR 0025, ADR 0026): signing the person in at a provider for a plugin (`plugins/oauth.rs`). The
-//! sign-in needs an owner's act in a client (the provider's page opens there, through the one limiter of links); the
-//! grant's refresh token stays in the secret store under `oauth:`, which no plugin call names.
+//! sign-in needs an owner's act in a client (the provider's page opens there, through the one limiter of links), or the
+//! owner's click that another plugin handed on (ADR 0063). It outlives the call that began it: once that is answered it
+//! is the plugin's own work, and it keeps the backend running while it waits for the person. The grant's refresh token
+//! stays in the secret store under `oauth:`, which no plugin call names.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use agentloft_protocol::{
-    CallFrom, Effect, Empty, FromPrincipal, HostOAuthAuthorize, HostOAuthForget, HostOAuthRefresh, OAuthToken,
-    PluginId, ProjectId, WireError, reason,
+    CallFrom, Effect, Empty, ErrorCode, FromPrincipal, HostOAuthAuthorize, HostOAuthForget, HostOAuthRefresh,
+    OAuthToken, PluginId, ProjectId, WireError, reason,
 };
 use futures_util::FutureExt;
 use parking_lot::Mutex;
 
 use super::files::host_of;
 use super::net::client;
-use crate::plugins::oauth::{Grant, Grants, OAuth, OAuthRefusal, Provider, Reach};
-use crate::plugins::ports::{SecretKey, SecretStore};
+use crate::plugins::oauth::{Grant, Grants, OAuth, OAuthRefusal, Provider, Reach, SIGN_IN_CALL};
+use crate::plugins::ports::{HoldKind, SecretKey, SecretStore};
 use crate::router::{ConnectionId, HandlerError, Limit, Router};
 use crate::state::State;
 
@@ -24,19 +26,24 @@ use crate::state::State;
 static PENDING: LazyLock<Arc<Mutex<HashSet<String>>>> = LazyLock::new(Arc::default);
 
 pub fn register(r: &mut Router<State>) {
-    r.add_later::<HostOAuthAuthorize>(Limit::taking(300), |s, call, p| {
+    r.add_later::<HostOAuthAuthorize>(Limit::taking(SIGN_IN_CALL.as_secs()), |s, call, p| {
         let s = s.clone();
+        // Now: the handler may answer before this has got to the page, and its click goes with it.
+        let handed = super::links::handed(&s, &call.identity, call.cause.as_ref(), call.cause_call, p.client);
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;
-            let client = owner_client(call.cause.as_ref(), p.client).map_err(|r| HandlerError(r.wire()))?;
+            let client = match &handed {
+                Some((client, _)) => client.0,
+                None => owner_client(call.cause.as_ref(), p.client).map_err(|r| HandlerError(r.wire()))?,
+            };
             // The provider sends the person back to this computer: from another one the sign-in could never end.
             let mut elsewhere = false;
             s.fanout.to(ConnectionId(client), &mut |_, outbox| elsewhere = outbox.is_elsewhere());
             if elsewhere {
-                return Err(HandlerError::failed(
-                    "this sign-in ends on the computer agentloft runs on: start it in a window there",
-                ));
+                let why = "this sign-in ends on the computer agentloft runs on: start it in a window there";
+                return Err(HandlerError(WireError::new(ErrorCode::Failed, why).because(reason::ELSEWHERE)));
             }
+            let _awake = s.plugins.hosts.hold(&key, HoldKind::SignIn);
             let reach = reach(&s, &key);
             let grants = SecretGrants {
                 store: s.plugins.secrets.clone(),
@@ -50,7 +57,12 @@ pub fn register(r: &mut Router<State>) {
             let refused: Arc<Mutex<Option<WireError>>> = Arc::default();
             let said = refused.clone();
             let open = move |url: reqwest::Url| {
-                effects.send(ConnectionId(client), Effect::Open { url: url.to_string() }, &plugin).map_err(|e| {
+                let page = Effect::Open { url: url.to_string() };
+                let sent = match &handed {
+                    Some((client, act)) => effects.send_handed(*client, page, &plugin, act),
+                    None => effects.send(ConnectionId(client), page, &plugin),
+                };
+                sent.map_err(|e| {
                     *said.lock() = Some(e);
                     OAuthRefusal::NoClient
                 })

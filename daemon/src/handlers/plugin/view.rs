@@ -109,7 +109,14 @@ fn attacher(
     Ok(Attacher {
         connection: caller.connection,
         identity: caller.identity.clone(),
-        from: CallFrom { principal, client: Some(caller.connection.0), project, chain: Vec::new(), guest: None },
+        from: CallFrom {
+            principal,
+            client: Some(caller.connection.0),
+            project,
+            chain: Vec::new(),
+            guest: None,
+            handed: None,
+        },
         guest,
         look,
     })

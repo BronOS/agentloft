@@ -190,7 +190,7 @@ per device or guest and plugin (ADR 0028). The desktop app uses the same iframe;
 a `<webview>`. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
 blocks that, a browser cannot, and the install words say so. A page never takes the keyboard by itself: focus enters
 its frame only by the person's press, Tab or the window's own move; any other entry is taken back, and the second in
-one load pauses the page until the person shows it again (ADR 0032).
+one load pauses the page until the person shows it again (ADR 0032; how a press is told: ADR 0067).
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
 and theme variables. A plugin's page gets the newest release of the major its `sdk` range names, from `/sdk/<major>/…`;
@@ -213,10 +213,12 @@ bundled plugins on the public API. Guests see that a file is open, never its nam
 **Notes on a file (ADR 0061, `docs/design/021-file-notes/`).** A file in an overlay can be discussed with an agent: notes on
 passages and one on the whole file go to it through the send gate as the person's own request, and the overlay closes. The
 notes, their panel and Send are core's; the page that shows the file only says what is selected and marks the text. They
-stay in the browser until they are sent.
+stay in the browser until they are sent. A plugin's page that shows an item (a mail) can have the same, in an overlay or a tab
+(ADR 0065): the item goes between two marks as other people's words, and the line typed after it is one of two texts of
+core's, which the daemon holds it to.
 
 **Core's one view-level feature: send to agent.** A view asks, core shows its confirm popover, and the text goes
-through the send gate (§4). Notes on anything but a file, Ask and the Reviewer's extras are plugin features of later runs.
+through the send gate (§4). Ask and the Reviewer's extras are plugin features of later runs.
 
 **The Browser (ADRs 0002, 0041):** a page is a pane of the layout. While every client is on the daemon's machine, web
 sites and `localhost` ports load at their own address; the proxy for ports comes with remote access (Step 3.6). The
@@ -404,7 +406,8 @@ is the daemon's, per call (ADR 0026), so an app-scoped plugin may also declare p
 each call. A plugin is turned on per project, and one that is on in no project does not run. Lazy start (a view
 connecting, an action, a command, a service call, a kept timer); idle stop after 60 s
 without a hold (a connected view, a live child, a pending call, an explicit hold with a reason; adapters stay up
-while their agents run). A crashed host restarts with a backoff and its views stay mounted; a fourth crash within
+while their agents run). An app-scoped plugin may ask for `keepRunning`, which the approval says: its backend starts with
+the daemon and runs while the plugin is on anywhere (ADR 0064). A crashed host restarts with a backoff and its views stay mounted; a fourth crash within
 five minutes stops it until the person restarts it (ADR 0026).
 
 **The `ctx` API** (frozen at 1.0, with a test that fails any change that is not an addition: ADR 0025):

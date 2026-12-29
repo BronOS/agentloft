@@ -136,6 +136,7 @@ test('a guest never learns a command’s argv: not from the tab row, its tooltip
     'window title': await guest.title(),
     'tab list': (await list.textContent()) ?? '',
     header: (await guest.locator('header.bar').textContent()) ?? '',
+    'the card’s head': (await guest.locator('.tabline').textContent()) ?? '',
     'tab tooltip': (await list.getByRole('tab').last().getAttribute('title')) ?? '',
   }
   for (const [place, text] of Object.entries(where)) {

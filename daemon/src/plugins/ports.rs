@@ -126,6 +126,10 @@ pub trait Registry: Send + Sync {
     fn reload_linked(&self, id: &PluginId) -> Result<Reloaded, WireError>;
     /// Ticks on every change to the records.
     fn changes(&self) -> watch::Receiver<u64>;
+    /// The app plugins whose backend runs all the time ([`PluginRecord::keeps_running`]).
+    fn kept(&self) -> Vec<PluginId> {
+        Vec::new()
+    }
     /// The hosts the plugin's `net` grant names for a backend: the manifest's own, and under each `$setting:<key>`
     /// it names, the hosts an owner saved in that setting (ADR 0027). Never `public`.
     fn net_hosts(&self, id: &PluginId, _project: Option<&ProjectId>) -> Vec<String> {
@@ -162,6 +166,10 @@ pub enum HoldKind {
     Asked(HoldId),
     /// An adapter's agent running in a terminal.
     Agent(agentloft_protocol::TerminalId),
+    /// A sign-in that waits for the person: the call that began it is answered long before.
+    SignIn,
+    /// The plugin's own `keepRunning`, while it is on anywhere: it outlives a crash and a stop.
+    Kept,
 }
 
 /// A hold, released when dropped.
@@ -316,7 +324,10 @@ pub trait Hosts: Send + Sync {
         let _ = project;
         self.restart(plugin, reason)
     }
-    /// The daemon is exiting: stop every backend by `by`.
+    /// From now on the backends of the plugins that keep running ([`Registry::kept`]) are started, and started again.
+    /// Answers at once: nobody waits for them.
+    fn keep_running(&self) {}
+    /// The daemon is exiting: stop every backend by `by`; none starts any more.
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()>;
     /// A running backend's subscriptions.
     fn subs(&self, key: &HostKey) -> Option<Arc<Subs>>;
@@ -409,6 +420,10 @@ pub trait Blobs: Send + Sync {
     /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
     /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
     fn remove_plugin(&self, plugin: &PluginId);
+    /// Deletes the blobs past their hour. It deletes files: off the async workers.
+    fn sweep(&self);
+    /// The daemon stops: every blob is deleted, for none outlives it.
+    fn clear(&self);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------
@@ -427,8 +442,9 @@ pub trait Effects: Send + Sync {
         self.send(connection, effect, by)
     }
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
-    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17).
-    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId) {}
+    /// message stamped with one): it lets that plugin's effects act at once, not another's (S17). `act`: the one it is of,
+    /// where that is known; handed on to another plugin (ADR 0063), it lets nothing act at once here any more.
+    fn gesture(&self, _connection: ConnectionId, _plugin: &PluginId, _act: Option<&Arc<Click>>) {}
     /// [`Effects::send`] for what is done once for each act of the person's (a file opened or shown): `act` is the one
     /// the call answers, and is used up. Without one the window asks first.
     fn send_once(
@@ -441,6 +457,19 @@ pub trait Effects: Send + Sync {
         let _ = act;
         self.send(connection, effect, by)
     }
+    /// The one act of a click that another plugin handed on (`act`, which it uses up): the plugin's sign-in page, or its own
+    /// view to the front, at once. Refused (`noClick`) for anything else, and where the click is no good any more.
+    fn send_handed(
+        &self,
+        _connection: ConnectionId,
+        _effect: Effect,
+        _by: &PluginId,
+        _act: &Click,
+    ) -> Result<(), WireError> {
+        Err(not_built())
+    }
+    /// Nothing came of a click that `by` was handed: its window counts it as used.
+    fn nothing_came(&self, _connection: ConnectionId, _by: &PluginId) {}
 }
 
 /// Plugins' actions (§9): what clients draw, a person's press, a backend's state and watch.

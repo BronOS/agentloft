@@ -11,7 +11,7 @@ import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import { ACTIVE_MS } from './gesture.ts'
-import type { PageEdits, PageFile, PageNotes } from './pageFile.ts'
+import { inFile, type NotesPage, type PageEdits, type PageFile, type PageNotes, type Passage, type TakesNotes, type TextPassage } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -26,8 +26,8 @@ export interface Attached {
   post(data: unknown, gesture: boolean, id?: { req: number } | { post: number }, act?: number): void
   dirty(dirty: boolean): void
   /** The daemon's verdict on an effect (a guest's, or one over the cap, is refused); resolves when allowed. `gesture`:
-   * the client's own reading of the person's click. */
-  act(act: EffectAct, gesture: boolean): Promise<void>
+   * the client's own reading of the person's click; `press`: the person's act it belongs to, as in `post`. */
+  act(act: EffectAct, gesture: boolean, press?: number): Promise<void>
   shown(shown: boolean): void
   /** The page went to another address. */
   left(): void
@@ -65,6 +65,8 @@ export interface ViewFrameProps {
   blob: string
   /** The file it shows, in a file's pane. */
   file?: PageFile
+  /** Takes the person's notes on what the page shows, for a view that has them. */
+  notes?: TakesNotes
   attach: () => Promise<Attached>
   /** The page did not use Esc: an overlay closes. */
   onEscape?: () => void
@@ -205,7 +207,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     const reads = new Map<number, AbortController>()
     /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
     let edits: PageEdits | null = null
-    let notes: PageNotes | null = null
+    let notes: PageNotes<Passage | TextPassage> | null = null
+    /** A page speaks of its file's lines or of its own text, as this window opened it: of nothing else. */
+    const fits = (at: Passage | TextPassage) => inFile(at) === (props.current.file !== undefined)
     let gone = false
     const flushes = new Map<number, () => void>()
     let flushId = 1
@@ -304,10 +308,10 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             notes?.takes(m.on)
             return
           case 'selected':
-            notes?.selected(m.passage, m.at)
+            if (m.passage === null || fits(m.passage)) notes?.selected(m.passage, m.at)
             return
           case 'moved':
-            notes?.moved(m.notes)
+            if (m.notes.every((n) => 'gone' in n || fits(n))) notes?.moved(m.notes)
             return
           case 'pressed':
             notes?.pressed(m.id)
@@ -367,7 +371,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             }
             // The daemon does it: it sends the effect back to this window as client.effect, with its verdict on the
             // click, and the window acts or asks there. The page hears the daemon's answer.
-            attached.act(m.act, gesture).then(
+            attached.act(m.act, gesture, act).then(
               () => answer(null),
               (e: { code?: string; reason?: string }) => answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) }),
             )
@@ -403,11 +407,12 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
               window.focus()
             },
           }) ?? null
-        notes =
-          props.current.file?.notes?.({
-            show: (list) => ch.send({ t: 'notes', notes: list }),
-            reveal: (id) => ch.send({ t: 'toNote', id }),
-          }) ?? null
+        const page: NotesPage<Passage | TextPassage> = {
+          show: (list) => ch.send({ t: 'notes', notes: list }),
+          reveal: (id) => ch.send({ t: 'toNote', id }),
+        }
+        const { file, notes: take } = props.current
+        notes = ((file ? file.notes?.(page) : take?.(page)) ?? null) as typeof notes
         // Nothing done before the page was there was done in it.
         keys = null
         actedInPage()

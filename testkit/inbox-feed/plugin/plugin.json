@@ -1,0 +1,15 @@
+{
+  "api": 2,
+  "id": "test.inbox",
+  "name": "Test inbox",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "project",
+  "main": "backend/main.ts",
+  "description": "A list from the sources of Inbox, to press an item in it. For agentloft’s own tests.",
+  "contributes": {
+    "services": { "uses": { "inbox-feed": "^1.0" } },
+    "views": [{ "id": "list", "page": "view/index.html", "title": "Test inbox", "hosts": ["tab"] }],
+    "commands": [{ "name": "qa-inbox", "summary": "Open the list in a tab", "usage": "qa-inbox", "stdin": false }]
+  }
+}

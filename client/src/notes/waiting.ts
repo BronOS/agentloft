@@ -1,13 +1,13 @@
-// Notes sent from this window that their agent has not taken yet. One it never takes gives its notes back to the file:
+// Notes sent from this window that their agent has not taken yet. One it never takes gives its notes back to their subject:
 // they were gone from there once they were sent.
 
 import type { AgentsOutcomeData, AgentsQueueResult } from '@agentloft/sdk/protocol.gen.ts'
-import type { Session } from '../../session/session.ts'
-import { dropWords, refuseWords, type SendOutcome } from '../../agents/SendPanel.tsx'
-import { keepEarly, outcomeOf } from '../../agents/SendHost.tsx'
-import { toast } from '../../ui/toast.tsx'
-import { parts } from '../names.ts'
-import type { FileNotes, NotesStore, Where } from './store.ts'
+import type { Session } from '../session/session.ts'
+import { dropWords, refuseWords, type SendOutcome } from '../agents/SendPanel.tsx'
+import { keepEarly, outcomeOf } from '../agents/SendHost.tsx'
+import { toast } from '../ui/toast.tsx'
+import { count, type Notes, type NotesStore } from './store.ts'
+import type { Subject } from './subject.ts'
 
 /** How long a send may be on its way from the queue to its outcome, in milliseconds. */
 const SETTLES_MS = 500
@@ -15,9 +15,9 @@ const SETTLES_MS = 500
 interface Waits {
   terminal: number
   title: string
-  /** The file by the name it has now. */
-  at: () => Where
-  notes: FileNotes
+  /** The subject by the name it has now. */
+  on: () => Subject
+  notes: Notes
   text: string
 }
 
@@ -87,9 +87,9 @@ export class Waiting {
   }
 
   #back(w: Waits, why: string): void {
-    const at = w.at()
-    this.#store.back(at, w.notes)
-    toast(`Not sent: ${why} Your notes are back on ${parts(at.path).name}`, { error: true })
+    const on = w.on()
+    this.#store.back(on, w.notes)
+    toast(`Not sent: ${why}${count(w.notes) ? ` Your notes are back on ${on.name}` : ''}`, { error: true })
   }
 
   /** After the connection was away its outcomes are not told again: the daemon is asked. One it does not know (it started
@@ -138,9 +138,10 @@ export class Waiting {
       }
       this.#sends.delete(send)
       this.#away.delete(send)
-      const at = w.at()
-      this.#store.back(at, w.notes)
-      toast(`The connection was away: agentloft can’t tell whether ${w.title} got your notes. They are back on ${parts(at.path).name}`, { error: true })
+      const on = w.on()
+      this.#store.back(on, w.notes)
+      const mine = count(w.notes) > 0
+      toast(`The connection was away: agentloft can’t tell whether ${w.title} got ${mine ? `your notes. They are back on ${on.name}` : `the ${on.kind}`}`, { error: true })
     }
   }
 }

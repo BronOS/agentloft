@@ -1,27 +1,22 @@
-// The window's bar, two rows. The title row: the project dropdown on the left; the plugins' bar slots, the overlay
+// The window's bar, across the window: the title row. The project dropdown on the left; the plugins' bar slots, the overlay
 // mark, Share and the panels' buttons on the right. In the desktop app on macOS it is the window's title bar: the
-// system's is hidden, its window buttons sit at the row's left, and the row's empty part drags the window. The tab row
-// below it: the tabs, +, and the count of all tabs when the row overflows. A guest's bar: the project's name, its chip
-// and the shared tabs; no +, no Share, no panels.
+// system's is hidden, its window buttons sit at the row's left, and the row's empty part drags the window. A guest's bar:
+// the project's name and its chip; no Share, no panels. The tabs are the centre's (TabLine.tsx, ADR 0066).
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyOfTop, topOf } from '@agentloft/sdk/layout.ts'
-import { useCallback, useState } from 'react'
 import { useApp, useWin, type Win } from '../context.ts'
 import type { Model } from '../session/model.ts'
 import { fileWithKeys } from '../files/keys.ts'
 import { navigate } from '../router.ts'
 import { Icon } from '../ui/kit.tsx'
 import { paneCommands } from './Centre.tsx'
-import { entriesFor, entryLaunch } from './entries.ts'
-import { openEntryByKey } from './Overlays.tsx'
+import { entriesFor } from './entries.ts'
 import { OverlayMark } from './OverlayMark.tsx'
 import { PanelButtons } from './Panels.tsx'
-import { PlusMenu } from './PlusMenu.tsx'
 import { ProjectMenu } from './ProjectMenu.tsx'
 import { openSwitcher } from './Switcher.tsx'
 import { GroupDialogs } from './TabMenu.tsx'
-import { TabRow } from './TabRow.tsx'
 import { openProjects } from './tabs.ts'
 import './bar.css'
 import { BarSlots } from '../plugins/BarSlot.tsx'
@@ -46,7 +41,7 @@ export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand 
           else void w.actions.open({ kind: 'shell' })
         }
       : null,
-    newTabMenu: owner ? () => document.querySelector<HTMLButtonElement>('.bar .plus')?.click() : null,
+    newTabMenu: owner ? () => document.querySelector<HTMLButtonElement>('.tabline .plus')?.click() : null,
     closeTab: owner
       ? () => {
           const file = fileWithKeys()
@@ -80,10 +75,7 @@ export function Bar() {
   const { model } = useApp()
   const w = useWin()
   const { project, guest, ask } = w
-  const [overflow, setOverflow] = useState(false)
-  const all = project ? (model.tabs[project.id]?.length ?? 0) : 0
   const watching = project && model.access ? model.access.guests.filter((g) => g.project === project.id && g.online) : []
-  const onOverflow = useCallback((over: boolean) => setOverflow(over), [])
 
   return (
     <header className="bar">
@@ -116,35 +108,6 @@ export function Bar() {
         )}
         <PanelButtons />
       </div>
-      {project ? (
-        <div className="tabline">
-          <TabRow onOverflow={onOverflow} />
-          {guest ? null : (
-            <PlusMenu
-              project={project}
-              trigger={(t) => (
-                <button type="button" className="plus" aria-label="New tab" title="New tab" {...t}>
-                  <Icon name="plus" />
-                </button>
-              )}
-              onOpen={(e) => {
-                // An entry for a panel or the quick terminal opens there; one for the tab row opens here, named by its label.
-                if (e.place === 'tab') void w.actions.open(entryLaunch(e), e.launch.kind === 'shell' ? {} : { title: e.label })
-                else openEntryByKey(w, e.id, model.settings?.newTabMenu ?? [])
-              }}
-              onLaunch={(launch, title) => void w.actions.open(launch, { title })}
-              onCommand={() => ask({ kind: 'command' })}
-              onPage={() => void w.actions.openPage()}
-            />
-          )}
-          {overflow ? (
-            <button type="button" className="alltabs" aria-label={`All ${all} tabs`} title="All tabs" onClick={() => ask({ kind: 'find' })}>
-              {all}
-              <Icon name="chev" />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
       <GroupDialogs />
     </header>
   )

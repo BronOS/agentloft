@@ -22,6 +22,11 @@ function browser(uses = true) {
     take: () => acts.take(at.isActive, now),
     spend: () => acts.spend(),
     came: () => acts.came(),
+    /** The person presses one of core's own controls that goes to a plugin. */
+    own: () => {
+      at.isActive = true
+      acts.own()
+    },
   }
 }
 
@@ -67,6 +72,30 @@ it('what came of one click takes nothing from the next one, pressed and not let 
   expect([b.active(), b.message()]).toEqual([false, 3])
 })
 
+it('what came of a press on core’s own control uses that press up, and no page’s that is newer', () => {
+  const b = browser()
+  // No page has had an act yet.
+  b.own()
+  b.came()
+  expect([b.active(), b.message()]).toEqual([false, undefined])
+  // A page's last press brought nothing there.
+  b.press()
+  b.own()
+  b.came()
+  expect(b.active()).toBe(false)
+  // The person pressed in a page after it, and has not let go yet.
+  b.own()
+  b.press()
+  b.came()
+  expect(b.active()).toBe(true)
+  // Once: what comes later of an older act takes nothing from a page.
+  b.own()
+  b.came()
+  b.act()
+  b.came()
+  expect(b.active()).toBe(true)
+})
+
 it('typing banks nothing: all of it is one act until something came of it', () => {
   const b = browser()
   const typed = Array.from({ length: 20 }, () => {
@@ -107,4 +136,22 @@ it('an act is taken once for what this window does by itself, also when the brow
   b.end()
   b.wait(ACTIVE_MS + 1)
   expect(b.take()).toBe(false)
+})
+
+it('something may still come of an act: of core’s own control while the browser speaks of it, of one in a page for two seconds', () => {
+  let now = 0
+  const at = { isActive: true, hasBeenActive: true }
+  const acts = new Acts({ userActivation: at })
+  expect(acts.waits(now)).toBe(false)
+  acts.of(true, false, now)
+  expect([acts.waits(now), acts.waits(now + 2000), acts.waits(now + 2001)]).toEqual([true, true, false])
+  acts.came()
+  now = 10_000
+  acts.own(now)
+  expect([acts.waits(now + ACTIVE_MS), acts.waits(now + ACTIVE_MS + 1)]).toEqual([true, false])
+  acts.came()
+  expect(acts.waits(now)).toBe(false)
+  // Pressed, and nothing sent for it yet.
+  acts.pressed(now)
+  expect(acts.waits(now)).toBe(false)
 })

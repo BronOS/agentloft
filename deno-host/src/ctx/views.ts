@@ -1,5 +1,6 @@
 import type { CallOptions, Json, Registration, ViewHost } from "../../../sdk/src/plugin/base.ts";
 import type {
+  ItemTextRequest,
   SendOutcome,
   SendTextAnswer,
   SendTextRequest,
@@ -22,6 +23,11 @@ type Live = { instance: InstanceId; placement: PlacementId; view: string; from: 
 
 type SendTextHandler = (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>;
 
+type ItemTextHandler = (request: ItemTextRequest) => string | Promise<string>;
+
+/** The most of an item's text that goes to the daemon, in UTF-16 units: more than it sends on, so it sees what is cut. */
+const ITEM_UNITS = 64 * 1024;
+
 type MessageHandler = (message: Json, instance: ViewInstance) => Json | void | Promise<Json | void>;
 
 export function views(host: Host, router: Router, outcomes: OutcomeRoutes): Views {
@@ -29,6 +35,7 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
   const placementView = new Map<PlacementId, string>();
   const onMessage = new Map<string, MessageHandler>();
   const onSendText = new Map<string, SendTextHandler>();
+  const onItemText = new Map<string, ItemTextHandler>();
 
   const post = (placement: PlacementId, instance: InstanceId) => async (message: Json, options?: CallOptions) => {
     checkMessage(message);
@@ -129,6 +136,22 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
       throw bad("onSendText answers a string, or { text, typed? } with both strings");
     }
     return a.typed === undefined ? { text: a.text } : { text: a.text, typed: a.typed };
+  });
+
+  router.all("itemText", async (p, from) => {
+    const handler = onItemText.get(String(p["view"]));
+    if (handler === undefined) {
+      throw new AgentloftError("unavailable", "this view gives no item's text", { reason: "noHandler" });
+    }
+    const request = {
+      key: String(p["key"]),
+      placement: p["placement"] as PlacementId,
+      from: needFrom(from, "itemText"),
+    };
+    const text: unknown = await handler(request);
+    if (typeof text !== "string") throw bad("onItemText answers a string");
+    // Half of a pair is no text to the daemon; neither is what a cut leaves of one.
+    return { text: text.slice(0, ITEM_UNITS).toWellFormed() };
   });
 
   function handle(p: Placed): ViewHandle {
@@ -243,6 +266,11 @@ export function views(host: Host, router: Router, outcomes: OutcomeRoutes): View
       if (onSendText.has(view)) throw bad(`the view ${view} has a send handler already: dispose it first`);
       onSendText.set(view, handler);
       return host.register(() => onSendText.delete(view));
+    },
+    onItemText(view: string, handler: ItemTextHandler): Registration {
+      if (onItemText.has(view)) throw bad(`the view ${view} has an item handler already: dispose it first`);
+      onItemText.set(view, handler);
+      return host.register(() => onItemText.delete(view));
     },
     onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration {
       if (outcomes.byView.has(view)) throw bad(`the view ${view} has an outcome handler already: dispose it first`);

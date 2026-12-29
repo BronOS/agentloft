@@ -102,6 +102,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `agents.list` | `settings.read` | The agents an entry can start, each with its models and efforts. The owner's. |
 | `agents.check` | `settings.edit` | "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. |
 | `agents.sendText` | `agents.send` | The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. |
+| `agents.itemText` | `agents.send` | The text of the item a view with `notes` shows, from its backend, for the person's send. The owner's. |
 | `agents.send` | `agents.send` | The person's own send to an agent, through the send gate; its outcome follows as `agents.outcome`. |
 | `agents.cancel` | `agents.send` | Take back one queued send ("Don't send"): it is dropped, `cancelled`. |
 | `agents.clear` | `agents.send` | Drop every text queued for an agent (`cleared`). |

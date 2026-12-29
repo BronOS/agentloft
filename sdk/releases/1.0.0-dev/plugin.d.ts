@@ -101,6 +101,12 @@ export interface From {
      * called you): the daemon narrows what you do for this call as it would for that guest.
      */
     readonly guest?: 'read' | 'write';
+    /**
+     * Set when the plugin that called you handed on the person's click (`{ hand: true }`): the window it was made in. It
+     * allows one thing, once, within 2 s of the press: `oauth.authorize`, `views.open` with `focus: 'take'`, or
+     * `views.reveal` of your own view. The principal is still the plugin that called.
+     */
+    readonly handed?: ClientId;
 }
 
 /**
@@ -230,9 +236,18 @@ export interface ViewInstance {
     post(message: Json, options?: CallOptions): Promise<void>;
 }
 
+export interface ServiceCallOptions extends CallOptions {
+    /**
+     * Hands on the person's click this call answers: the provider may then start its own sign-in, or bring its own view to
+     * the front, once, within 2 s of the press. The click is used up here, also for a link of your page's. Without the
+     * person's own fresh click, or after a link was opened for it, the call is refused with the reason `noClick`, and the
+     * provider is not called.
+     */
+    readonly hand?: boolean;
+}
 /** A contract as its users see it: each method takes its argument and call options, and answers a promise. */
 export type ServiceClient<S> = {
-    readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: CallOptions) => Promise<Awaited<R>> : never;
+    readonly [M in keyof S]: S[M] extends (args: infer A) => infer R ? (args: A, options?: ServiceCallOptions) => Promise<Awaited<R>> : never;
 };
 /** A contract as its provider writes it: each method also gets who called. */
 export type ServiceImpl<S> = {
@@ -250,6 +265,11 @@ export interface ServiceProvider {
 export interface UseOptions {
     /** An app-scoped plugin names the project; a project-scoped one is in its own. */
     readonly project?: ProjectId;
+    /**
+     * This provider, instead of the project's pick: any that `collect` lists, for a service the manifest `collects`. Any
+     * other is refused with the reason `noProvider`.
+     */
+    readonly to?: PluginId;
 }
 export interface ServiceOptions extends CallOptions {
     /** An app-scoped plugin names the project; a project-scoped one is in its own. */
@@ -266,7 +286,7 @@ export interface ServiceAvailability {
 export interface Services {
     /** Answers calls to a service this plugin's manifest `provides`. */
     provide<S = UntypedService>(name: string, impl: ServiceImpl<NoInfer<S>>): Registration;
-    /** Calls a service this plugin's manifest `uses`, answered by the project's provider. */
+    /** Calls a service this plugin's manifest `uses`, answered by the project's provider, or one it `collects`, with `to`. */
     use<S = UntypedService>(name: string, options?: UseOptions): ServiceClient<S>;
     available(name: string, options?: ServiceOptions): Promise<ServiceProvider | null>;
     /** Every provider of the service that is on in the project (for a service the manifest `collects`). */
@@ -508,7 +528,13 @@ export interface AuthorizeOptions extends ProjectOptions {
  * Why a sign-in failed: the `reason` of the `AgentloftError` an OAuth call rejects with.
  * @open
  */
-export type OAuthFailure = 'denied' | 'invalidGrant' | 'timeout' | 'cancelled' | 'locked' | 'badResponse' | 'noClient' | 'notAllowed' | 'busy' | 'notFound';
+export type OAuthFailure = 'denied' | 'invalidGrant'
+/** The provider does not know the client ID, or its secret is wrong. */
+ | 'invalidClient' | 'timeout' | 'cancelled' | 'locked' | 'badResponse' | 'noClient' | 'notAllowed' | 'busy' | 'notFound'
+/** The click handed on is over 2 s old, or was used already. */
+ | 'noClick'
+/** The window is on another computer: the sign-in ends on the one agentloft runs on. */
+ | 'elsewhere';
 /**
  * Sign-in runs in the daemon (PKCE, a one-shot loopback listener) and opens the provider's page in the person's
  * browser, on a click. Up to 5 min; the signal aborts it. A failure's `reason` is an `OAuthFailure`.
@@ -529,7 +555,10 @@ export interface ViewOpenOptions extends ProjectOptions {
     readonly view: string;
     /** One of the hosts the manifest lists for it; never `file`, whose views core opens with the file. */
     readonly host: ViewHost;
-    /** The same key in the same project answers the open view instead of a second one. */
+    /**
+     * The same key in the same project answers the open view instead of a second one. A view with `notes` needs one, of at
+     * most 200 characters: its item's own, the same wherever the item is open, for the notes are kept by it.
+     */
     readonly key?: string;
     /** Given to the person's windows, never to a guest's. */
     readonly params?: Json;
@@ -541,7 +570,10 @@ export interface ViewOpenOptions extends ProjectOptions {
     readonly overlay?: ViewOverlay;
     /** An overlay's size, in percent of the window. */
     readonly size?: number;
-    /** Where the view's notes go by default: its header's send button sends there. Needs `agents.send`. */
+    /**
+     * Where the view's notes go by default: its header's send button sends there. Needs `agents.send`; a view with `notes`
+     * needs no right for a `newTab`, and takes no `typed`.
+     */
     readonly sendTo?: SendTo;
 }
 /**
@@ -574,6 +606,13 @@ export interface SendTextAnswer {
      * otherwise); the agent's adapter may refuse more starts, which the send's outcome says.
      */
     readonly typed?: string;
+}
+/** A request for the text of the item a view with `notes` shows. */
+export interface ItemTextRequest {
+    /** The item's key, as the view was opened with it. */
+    readonly key: string;
+    readonly placement: PlacementId;
+    readonly from: From;
 }
 /**
  * What became of a sent text.
@@ -623,6 +662,12 @@ export interface Views {
      * after it.
      */
     onSendText(view: string, handler: (request: SendTextRequest) => string | SendTextAnswer | Promise<string | SendTextAnswer>): Registration;
+    /**
+     * The text of the item a view with `notes` in its manifest shows, as the person sends it to an agent: asked for each
+     * time, for 10 s at most. It goes as other people's words, between two marks, with the person's notes after it; of
+     * more than 40 KiB of UTF-8 only the beginning goes. The plugin hears neither the notes nor what became of the send.
+     */
+    onItemText(view: string, handler: (request: ItemTextRequest) => string | Promise<string>): Registration;
     /** What became of a text this view's "Send to agent" sent. */
     onSendOutcome(view: string, handler: (outcome: SendOutcome) => void): Registration;
 }

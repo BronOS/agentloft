@@ -24,6 +24,11 @@ pub struct Manifest {
     /// The SDK range it was written for: `^M.m` only.
     pub sdk: String,
     pub scope: PluginScope,
+    /// Its one backend runs all the time while the plugin is on in any project: from the daemon's start, with no idle stop.
+    /// App scope only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub keep_running: bool,
     /// The backend's module, relative to the package, `.ts` or `.js`.
     pub main: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +282,12 @@ pub struct ViewDecl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub overlay_type: Option<String>,
+    /// The person may write notes for an agent on what it shows, and send it with them (ADR 0065): core keeps the notes,
+    /// draws them and sends. Only with the hosts `tab` and `overlay`; `title` is then also the word for what it shows
+    /// ("Mail"), and each is opened with a `key`, its item's own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub notes: bool,
 }
 
 /// Where an action's button is drawn.

@@ -4,18 +4,25 @@
 //! - a link is `http` or `https`, with a host and no `user:pass@`; clipboard text is at most 1 MiB;
 //! - links and the clipboard together: 3 per 10 s per plugin, a refusal counting none;
 //! - a gesture in that connection within 2 s makes it act at once (`click`); without one the client shows a
-//!   one-click notice instead, so a plugin never acts in a person's browser on its own;
+//!   one-click notice instead, so a plugin never acts in a person's browser on its own. A gesture whose act the plugin
+//!   handed on to another (ADR 0063) counts no more;
 //! - a file opened or shown takes the [`Click`] of the very act the call answers, and uses it up: one file for one click.
 //!   Without one it counts as a link does, and the notice asks. Finder and the file manager are only in the desktop
-//!   app's windows on this computer.
+//!   app's windows on this computer;
+//! - a click that another plugin handed on (ADR 0063) does one of two things, once: the plugin's sign-in page, or its own
+//!   view to the front. It acts at once or is refused, never a notice, and leaves the plugin no gesture for anything else.
+//!   One that opened a link at once is not handed on. When nothing came of it the window hears that
+//!   ([`Effect::Nothing`]), since it is used up all the same.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use agentloft_protocol::reason;
-use agentloft_protocol::{ClientEffect, ClientEffectData, Effect, ErrorCode, PlacementId, PluginId, WireError};
+use agentloft_protocol::{
+    ClientEffect, ClientEffectData, Effect, ErrorCode, PlacementId, PluginId, RevealTarget, WireError,
+};
 
-use super::click::{Click, Use};
+use super::click::{self, Click, Use};
 use super::hub::Deps;
 use super::ports::Effects;
 use crate::access::Identity;
@@ -42,10 +49,23 @@ pub struct Limiter {
     inner: Mutex<Inner>,
 }
 
+struct Gesture {
+    at: Time,
+    /// The act it is of, where that is known.
+    act: Option<Arc<Click>>,
+}
+
+impl Gesture {
+    /// At most [`GESTURE_MS`] old, and not handed on to another plugin.
+    fn is_good(&self, now: Time) -> bool {
+        (0..=GESTURE_MS).contains(&(now.0 - self.at.0)) && !self.act.as_ref().is_some_and(|act| act.is_handed_on())
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     /// The last gesture in each connection, by the plugin whose page or button it was in.
-    gestures: HashMap<(ConnectionId, PluginId), Time>,
+    gestures: HashMap<(ConnectionId, PluginId), Gesture>,
     /// When each plugin's recent links and clipboard writes went out.
     sent: HashMap<PluginId, VecDeque<Time>>,
 }
@@ -83,7 +103,8 @@ fn check(effect: Effect) -> Result<Effect, WireError> {
         | Effect::OpenFileWith { .. }
         | Effect::RevealFile { .. }
         | Effect::DownloadFile { .. }
-        | Effect::ShowFileTypes {}) => Ok(other),
+        | Effect::ShowFileTypes {}
+        | Effect::Nothing {}) => Ok(other),
     }
 }
 
@@ -95,8 +116,28 @@ fn once(effect: &Effect) -> Option<Use> {
         | Effect::RevealFile { .. }
         | Effect::DownloadFile { .. }
         | Effect::ShowFileTypes {} => Some(Use::Other),
-        Effect::Open { .. } | Effect::Copy { .. } | Effect::Focus { .. } | Effect::Reveal { .. } => None,
+        Effect::Open { .. }
+        | Effect::Copy { .. }
+        | Effect::Focus { .. }
+        | Effect::Reveal { .. }
+        | Effect::Nothing {} => None,
     }
+}
+
+/// What an effect goes by, beside the plugin's recent gestures.
+#[derive(Clone, Copy)]
+enum Act<'a> {
+    /// Nothing.
+    None,
+    /// The act of the very call it answers, for what takes a click of its own.
+    Own(&'a Click),
+    /// A click another plugin handed on: that, or nothing.
+    Handed(&'a Click),
+}
+
+/// The two things a click handed on allows. A link here is a sign-in's page: `links.open` never comes this way.
+fn for_a_handed_click(effect: &Effect) -> bool {
+    matches!(effect, Effect::Open { .. } | Effect::Reveal { target: RevealTarget::Placement(_) })
 }
 
 impl Limiter {
@@ -135,32 +176,61 @@ impl Limiter {
         effect: Effect,
         by: &PluginId,
         placement: Option<PlacementId>,
-        act: Option<&Click>,
+        act: Act,
     ) -> Result<(), WireError> {
         let effect = check(effect)?;
+        let handed = matches!(act, Act::Handed(_));
+        if handed && !for_a_handed_click(&effect) {
+            return Err(click::no_click());
+        }
         let now = self.clock.now();
         let key = (connection, by.clone());
+        // The act that this is the first link of.
+        let mut link: Option<Arc<Click>> = None;
+        let unlink = |link: &Option<Arc<Click>>| link.iter().for_each(|act| act.opened_no_link());
         let (click, capped) = {
             let mut inner = self.inner.lock().expect("effects lock");
-            let recent = |t: &Time| (0..=GESTURE_MS).contains(&(now.0 - t.0));
             let what = once(&effect);
             let asks = what.is_some();
-            let click = match what {
-                Some(what) => act.is_some_and(|act| act.take(now, what)),
-                None => inner.gestures.get(&key).is_some_and(recent),
+            let click = match (act, what) {
+                // Taken below, once nothing else refuses.
+                (Act::Handed(act), _) if act.is_good(now, &Use::Handed) => true,
+                (Act::Handed(_), _) => return Err(click::no_click()),
+                (Act::Own(act), Some(what)) => act.take(now, what),
+                (Act::None, Some(_)) => false,
+                (_, None) => match inner.gestures.get(&key) {
+                    Some(g) if g.is_good(now) => match (&effect, &g.act) {
+                        (Effect::Open { .. }, Some(act)) => {
+                            let first = act.opens_a_link();
+                            link = (first == Some(true)).then(|| act.clone());
+                            first.is_some()
+                        }
+                        _ => true,
+                    },
+                    _ => false,
+                },
             };
             let capped = matches!(effect, Effect::Open { .. } | Effect::Copy { .. }) || (asks && !click);
             if capped && let Err(wait) = self.take(&mut inner, by, now) {
                 let mut e =
                     WireError::new(ErrorCode::Limited, "3 links, clipboard writes or files without a click in 10 s");
                 e.retry_ms = Some(wait);
+                unlink(&link);
                 return Err(e);
+            }
+            // Only here, under this lock, is one used: it is as good as a moment ago.
+            if let Act::Handed(act) = act {
+                act.take(now, Use::Handed);
             }
             (click, capped)
         };
         let here = matches!(effect, Effect::RevealFile { .. });
-        let used = act.filter(|_| click && once(&effect).is_some());
-        let data = ClientEffectData { placement, plugin: by.clone(), effect, click };
+        let used = match act {
+            Act::Handed(act) => Some(act),
+            Act::Own(act) => (click && once(&effect).is_some()).then_some(act),
+            Act::None => None,
+        };
+        let data = ClientEffectData { placement, plugin: by.clone(), effect, click, handed };
         // Delivered outside the lock: the outbox takes its own.
         let mut sent = false;
         self.fanout.to(connection, &mut |who, outbox| {
@@ -177,6 +247,7 @@ impl Limiter {
         if let Some(act) = used {
             act.give_back();
         }
+        unlink(&link);
         let why = if here {
             "only the desktop app on this computer can show it"
         } else {
@@ -188,7 +259,7 @@ impl Limiter {
 
 impl Effects for Limiter {
     fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, None, None)
+        self.send_for(connection, effect, by, None, Act::None)
     }
 
     fn send_in(
@@ -198,7 +269,7 @@ impl Effects for Limiter {
         by: &PluginId,
         placement: Option<PlacementId>,
     ) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, placement, None)
+        self.send_for(connection, effect, by, placement, Act::None)
     }
 
     fn send_once(
@@ -208,14 +279,34 @@ impl Effects for Limiter {
         by: &PluginId,
         act: Option<&Click>,
     ) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, None, act)
+        self.send_for(connection, effect, by, None, act.map_or(Act::None, Act::Own))
     }
 
-    fn gesture(&self, connection: ConnectionId, plugin: &PluginId) {
+    fn send_handed(
+        &self,
+        connection: ConnectionId,
+        effect: Effect,
+        by: &PluginId,
+        act: &Click,
+    ) -> Result<(), WireError> {
+        self.send_for(connection, effect, by, None, Act::Handed(act))
+    }
+
+    fn nothing_came(&self, connection: ConnectionId, by: &PluginId) {
+        let effect = Effect::Nothing {};
+        let data = ClientEffectData { placement: None, plugin: by.clone(), effect, click: true, handed: true };
+        self.fanout.to(connection, &mut |who, outbox| {
+            if matches!(who, Identity::Owner { .. }) {
+                outbox.send_event::<ClientEffect>(&data);
+            }
+        });
+    }
+
+    fn gesture(&self, connection: ConnectionId, plugin: &PluginId, act: Option<&Arc<Click>>) {
         let now = self.clock.now();
         let mut inner = self.inner.lock().expect("effects lock");
-        inner.gestures.retain(|_, t| now.0 - t.0 <= GESTURE_MS);
-        inner.gestures.insert((connection, plugin.clone()), now);
+        inner.gestures.retain(|_, g| now.0 - g.at.0 <= GESTURE_MS);
+        inner.gestures.insert((connection, plugin.clone()), Gesture { at: now, act: act.cloned() });
     }
 }
 

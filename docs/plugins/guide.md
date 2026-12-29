@@ -112,6 +112,26 @@ switch (from.principal.kind) {
 **No rule rests on the SDK.** The SDK checks what it can early (a `$` key, a cap, a bad option) for a clear error,
 but the daemon checks every call again: a host that skips the SDK and writes its own frames gets the same refusals.
 
+### A backend that keeps running
+
+A backend starts when something calls it (a page, an action, a command, a service call, a kept timer), and stops 60 s after
+nothing holds it any more. For work now and then, `ctx.timers.every` is enough. One that has to be there with every page
+closed (it follows a service's events, it keeps a connection) says so in its manifest:
+
+```json
+{ "scope": "app", "keepRunning": true }
+```
+
+- It starts with agentloft and when the plugin is switched on in a first project, and has no idle stop. On in no project,
+  it stops.
+- Only with `"scope": "app"`: one backend for all projects.
+- The approval says "Runs all the time while it is on", and an update that adds it is asked about again.
+- It still ends: at an update, a restart, when the plugin is switched off in one of its projects, and after a crash
+  (then it starts again after 1, 5 and 30 s; the fourth crash within 5 minutes leaves it off until the person starts it). Begin
+  the work in `activate`, and keep in `ctx.storage` what must outlive a stop.
+
+It costs memory all the time. A slow first call is no reason for it.
+
 ### The project's files
 
 `ctx.files` reads, writes, lists and watches in the folders your manifest's `capabilities.files` names; nothing resolves
@@ -192,6 +212,61 @@ await ctx.transfers.offer('src')
   question and without a way back: do not use it for the person's files).
 - **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
   not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
+
+### Another plugin's services
+
+A service is a named contract: one plugin `provides` it, others name it in `uses` (the project's pick answers) or in
+`collects` (every provider that is on in the project). `services.collect` lists those, and `to` calls one of them:
+
+```ts
+// manifest: "services": { "collects": ["inbox-source"] }
+for (const { plugin } of await ctx.services.collect('inbox-source')) {
+  await ctx.services.use<InboxSource>('inbox-source', { to: plugin }).list({})
+}
+```
+
+A plugin that is not on there, or does not provide the service, is refused with the reason `noProvider`.
+
+A contract others can follow is `inbox-feed`, how a plugin gives its items to Inbox: [inbox-feed.md](inbox-feed.md).
+
+**A click counts only for the plugin whose page it was made in.** To let the provider act on it, hand it on, from the
+handler that the click reached:
+
+```ts
+ctx.views.onMessage('inbox', async () => {
+  await ctx.services.use<InboxSource>('inbox-source', { to: mail }).signIn({}, { hand: true })
+})
+```
+
+- Only the person's own click in their window, once, and at most 2 s after the press. Otherwise the call is refused with
+  the reason `noClick`, and the provider is not called. A call that never reached the provider leaves you the click.
+- After it you have none: a file, a link or a view of your own that you ask for in the same handler is asked about first,
+  and so is a link that your page opens (`view.openUrl`) for the same press. The other way round, a press that opened a
+  link is not handed on (`noClick`); one that copied text or brought a view of your own to the front still is.
+- The provider sees you in `from.principal`, and the click's window in `from.handed`. For that call it may do one thing:
+  `oauth.authorize`, `views.open` with `focus: 'take'`, or `reveal` of its own view with `{ client: from.handed }`. Not a
+  file, the Trash, a link or a terminal, and it cannot hand the click on. The 2 s still run from the press: a click that
+  came too late opens the view without bringing it to the front, and refuses the other two with `noClick`.
+- **A sign-in takes longer than a call may.** Start it in the handler, answer at once, and tell how it ended with an
+  event. agentloft keeps your backend running until then:
+
+  ```ts
+  ctx.services.provide<InboxSource>('inbox-source', {
+    signIn(_args, from) {
+      ctx.oauth.authorize(provider).then(
+        (token) => keep(token.grant),
+        (e) => tell(from.project, AgentloftError.is(e) ? e.reason : undefined), // an OAuthFailure
+      )
+      return { started: true }
+    },
+  })
+  ```
+
+  `elsewhere` means that the window is on another computer than agentloft: a sign-in ends on that one, so say to start it
+  there. `busy` means that one waits already. `invalidClient` means that the provider does not take the client ID and
+  secret, at the sign-in or at a later `refresh`; `invalidGrant` that a sign-in ended: ask the person to sign in again.
+  `denied` at a `refresh` means that an administrator at the provider stopped it: the sign-in is kept, and may work again.
+  `timeout` at the sign-in means that the person did not finish it in 5 min.
 
 ### Buttons and menu entries for a view
 
@@ -588,6 +663,50 @@ await view.setSendTo(null) // no default: the button goes
   tab and newline (a terminal's colour, title or link sequence in a copied passage, taken whole) are taken out of every
   part, so the gate never refuses the text for one, and so are spaces at line ends and blank lines around a part. It
   refuses no notes or an empty one (`badParams`) and a text over 64 KiB (`limited`, reason `tooBig`), as the gate would.
+
+### Notes on what a view shows
+
+A view of one item (a mail, a ticket, a conversation) can take the person's notes and go to an agent with them, as a file
+does. Core draws Notes and Send in the view's header, keeps the notes and sends them. In the manifest:
+
+```json
+{ "id": "mail", "title": "Mail", "page": "view/mail.html", "hosts": ["overlay", "tab"], "notes": true }
+```
+
+The backend names the item when it opens the view, and gives its text when the person sends it:
+
+```ts
+await ctx.views.open({ view: 'mail', host: 'overlay', key: thread.id, title: thread.subject, params: { thread: thread.id }, sendTo: { newTab: { agent: 'claude' } } })
+ctx.views.onItemText('mail', async ({ key }) => plainText(await threadOf(key)))
+```
+
+The page puts the item in as text or as elements it built itself, and hands over the element that holds it:
+
+```ts
+import { takeTextNotes, view } from '/sdk/1/view.js'
+
+await view.ready
+await draw()
+takeTextNotes(document.getElementById('mail'))
+```
+
+- `notes` is for the hosts `tab` and `overlay` only. The view's `title` in the manifest is the word for the item in what
+  the person reads ("On the whole mail"), so make it one noun. An agent gets it with the item, between the marks.
+- **`key`** is required, 1 to 200 characters. The person's notes are kept by it, so it must be the same wherever the item
+  opens, and never another item's.
+- **`sendTo: { newTab }`** needs no right here, since only the person's press sends, and it takes no `typed`. A
+  `terminal` needs `agents.send`. Without `sendTo` the person picks. An agent that is not offered is refused: open the
+  view again without it.
+- **`onItemText`** answers with plain text within 10 s; anything else, or a throw, sends nothing and tells the person. Over
+  40 KiB of UTF-8 only the beginning goes. Core puts the item and its title between two marks, says that other people
+  wrote them, and types a line of its own after it. No plugin can change that line.
+- Such a view has no `onSendText` and no `view.sendToAgent` (`refused`), and hears nothing of the notes or of the send.
+- **`takeTextNotes(element)`** reports the selection, marks the noted text and draws the numbers in the element's
+  own left padding: give it 36 px or more. It changes none of your elements, and finds the text again when you draw it anew. Colours
+  and underlines come with it. Call `dispose()` on what it returns to stop. Text you fold away keeps its notes.
+- A page that draws its text another way (a canvas, a PDF) uses `view.takeNotes(page)`, as `view.file.takeNotes` but with
+  places as `{ start, end, quote }`, counted in the page's own text.
+- A guest who sees the view sees no notes, and your page gets none there.
 
 ## Writing an adapter
 

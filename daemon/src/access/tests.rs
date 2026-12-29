@@ -920,6 +920,8 @@ fn view_info(placement: u32, plugin: &str, project: Option<&str>, place: ViewHos
         // Where the owner's notes go: never a guest's.
         send_to: Some(agentloft_protocol::SendTo::terminal(TerminalId(1))),
         file: Some(agentloft_protocol::ViewFile { file: agentloft_protocol::FileId(1), generation: 7, write: true }),
+        // What its notes are kept by: the owner's.
+        notes: Some(agentloft_protocol::ViewNotes { key: "thread-7".into(), kind: "Mail".into() }),
     }
 }
 
@@ -962,11 +964,13 @@ fn layout_changed_is_projected_to_scope() {
 }
 
 /// Snapshots whose layouts hold docked and overlay terminals as well as tabs and splits, with a tab for every
-/// terminal in them (any of them a program for a file), and some tabs no layout places.
+/// terminal in them (any of them a program for a file), and some tabs no layout places. As the daemon counts all projects'
+/// terminals together, no two have one id.
 fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
     let projects = proptest::sample::subsequence(vec!["p1", "p2", "p3"], 0..=3);
     let layouts = proptest::collection::vec(any_full_layout(), 3);
-    let stray = proptest::collection::vec((20u32..40, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..4);
+    // Which of the ids no layout holds, and whose tab it is.
+    let stray = proptest::collection::vec((0usize..20, prop_oneof![Just("p1"), Just("p2"), Just("p3")]), 0..4);
     let rest = (any::<u32>(), any::<bool>(), any::<u64>());
     (projects, layouts, stray, rest).prop_map(|(projects, layouts, stray, (seq, open, for_files))| {
         let tab = |id: u32, of: &str| if for_files >> (id % 64) & 1 == 1 { file_tab(id, of) } else { tab(id, of) };
@@ -979,6 +983,15 @@ fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
             .zip(layouts)
             .map(|(pr, layout)| ProjectLayout { project: pr.id.clone(), rev: 5, layout, repaired: Vec::new() })
             .collect();
+        // Each layout counts its terminals from 1 (33 at most). The projects a guest may have take turns, p1 the odd ids and
+        // p2 the even ones, so that a scope has some of both (`any_guest`); p3's come after.
+        for l in &mut full.layouts {
+            l.layout = match l.project.0.as_str() {
+                "p1" => renumbered(&l.layout, &|id| 2 * id - 1),
+                "p2" => renumbered(&l.layout, &|id| 2 * id),
+                _ => renumbered(&l.layout, &|id| 66 + id),
+            };
+        }
         // In each project a page as a tab (10, 20, …) and one in a panel (11, 21, …).
         full.pages = Vec::new();
         full.files = Vec::new();
@@ -1012,14 +1025,48 @@ fn any_snapshot() -> impl Strategy<Value = StateSnapshot> {
             .layouts
             .iter()
             .flat_map(|l| crate::layout::terminals(&l.layout).into_iter().map(|t| tab(t.0, &l.project.0)))
-            .chain(stray.into_iter().map(|(id, project)| tab(id, project)))
             .collect();
+        let mut free: Vec<u32> = (1..).filter(|id| full.tabs.iter().all(|t| t.terminal.0 != *id)).take(24).collect();
+        full.tabs.extend(stray.into_iter().map(|(nth, project)| tab(free.remove(nth), project)));
         full
     })
 }
 
+/// The same layout with other terminal ids.
+fn renumbered(layout: &Layout, to: &dyn Fn(u32) -> u32) -> Layout {
+    fn walk(v: &mut serde_json::Value, to: &dyn Fn(u32) -> u32) {
+        match v {
+            serde_json::Value::Array(all) => all.iter_mut().for_each(|x| walk(x, to)),
+            serde_json::Value::Object(all) => {
+                for (key, x) in all {
+                    match x.as_u64() {
+                        Some(id) if key == "terminal" => *x = to(id as u32).into(),
+                        _ => walk(x, to),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(layout).unwrap();
+    walk(&mut v, to);
+    serde_json::from_value(v).unwrap()
+}
+
+/// A guest of `any_grant`, whose scope of a project's first terminals holds those of p1 and of p2, as `any_snapshot` counts.
 fn any_guest() -> impl Strategy<Value = Grant> {
-    any_grant().prop_filter("a guest", |g| matches!(g, Grant::Guest { .. }))
+    any_grant().prop_filter_map("a guest", |g| match g {
+        Grant::Guest { project, scope, plugins, views } => {
+            let scope = match scope {
+                Scope::Only(ids) => {
+                    Scope::Only(ids.into_iter().flat_map(|t| [TerminalId(2 * t.0 - 1), TerminalId(2 * t.0)]).collect())
+                }
+                Scope::All => Scope::All,
+            };
+            Some(Grant::Guest { project, scope, plugins, views })
+        }
+        _ => None,
+    })
 }
 
 proptest! {
@@ -1072,7 +1119,7 @@ proptest! {
             .collect();
         prop_assert_eq!(seen.views.iter().map(|v| v.placement).collect::<Vec<_>>(), views);
         prop_assert!(seen.views.iter().all(|v| v.opener.is_none() && v.overlay_type.is_none() && v.send_to.is_none()));
-        prop_assert!(seen.views.iter().all(|v| v.file.is_none()));
+        prop_assert!(seen.views.iter().all(|v| v.file.is_none() && v.notes.is_none()));
         // Pages: that its project's main-area ones are open, to a guest of every tab; nothing of what they show.
         let pages: Vec<_> = full
             .pages

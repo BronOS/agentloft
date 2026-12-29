@@ -21,6 +21,7 @@ import { ranLine } from './argv.ts'
 import { focusedPane, isLone, leafOf, leaves, needsYou, rowItem, type RowItem, type Views } from './tabs.ts'
 import { IsoShield } from '../agents/IsoMark.tsx'
 import { openedByWords, TabMarks } from './TabMarks.tsx'
+import { uncover } from './covered.ts'
 
 /** The view's selection as React state: a component drawn from it draws again when it changes. */
 export function useViewState(view: ClientView): Pick<ClientView, 'selected' | 'shown' | 'focused'> {
@@ -179,6 +180,7 @@ export function TabRow({ needs = needsYou, onOverflow }: { needs?: (tab: TabInfo
     const next = order[(j + order.length) % order.length]
     if (!next || !project) return
     // The arrows show the tab and keep the keys in the row, to go on along it; Enter or a click gives them.
+    uncover(w.panelStore)
     const leaf = focusedPane(next, sel)
     const at = typeof leaf === 'number' ? { terminal: leaf } : 'view' in leaf ? { view: leaf.view } : 'page' in leaf ? { web: leaf.page } : 'room' in leaf ? { room: leaf.room } : { file: leaf.file }
     navigate(guest ? { page: 'guest', ...at } : { page: 'main', project: project.id, ...at })

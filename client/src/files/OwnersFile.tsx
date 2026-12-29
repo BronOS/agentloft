@@ -8,7 +8,11 @@ import { Suspense, useCallback, useContext, useEffect, useId, useMemo, useRef, u
 import { useApp, useWin } from '../context.ts'
 import { refusalWords } from '../main/actions.ts'
 import { allowFolder } from '../main/folders.ts'
-import type { FileAnswer, PageFile } from '../plugins/pageFile.ts'
+import type { Desk } from '../notes/desk.ts'
+import { NotesBar, NotesTrouble, WithNotes } from '../notes/Notes.tsx'
+import { useSending } from '../notes/sending.tsx'
+import { count } from '../notes/store.ts'
+import type { FileAnswer, PageFile, Passage } from '../plugins/pageFile.ts'
 import { HostsContext, ViewPlace } from '../plugins/ViewHost.tsx'
 import { focus } from '../terminal/focus.ts'
 import { Notice } from '../ui/kit.tsx'
@@ -27,10 +31,8 @@ import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
-import { deskOf, type Desk } from './notes/desk.ts'
-import { NotesBar, NotesTrouble, saysKept, WithNotes } from './notes/Notes.tsx'
-import { useSending } from './notes/sending.tsx'
-import { count } from './notes/store.ts'
+import { deskOf } from './notes/desk.ts'
+import { filePane, saysKept } from './notes/pane.ts'
 
 const OpenWith = lazyDialog(() => import('./OpenWith.tsx').then((m) => m.default))
 
@@ -134,7 +136,7 @@ function pageAnswer(read: FileRead): FileAnswer {
 /** Gives the file's page what it may have: its name, line and bytes, and, for an opener that writes, the way to change it.
  * `kept`: the window has text of the person's for it, which its page shows whatever is on disk. Whether it is in its place
  * yet. */
-function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void, desk: Desk | null): boolean {
+function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void, desk: Desk<Passage> | null): boolean {
   const { session } = useApp()
   const hosts = useContext(HostsContext)
   const { id, generation, line, path, project } = f
@@ -234,7 +236,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
     onClose?.()
     actions.closeFile(f.id)
   }
-  const sending = useSending(desk, f, docs, (onShow) => (onShow ? close() : actions.closeFile(f.id)))
+  const sending = useSending(desk, filePane(f, docs, (onShow) => (onShow ? close() : actions.closeFile(f.id))))
   const notes = desk && sending ? { desk, sending } : null
   /** Closed or moved by the person, with notes that are still to send. */
   const kindly = (how: 'closed' | 'tab') => notes && saysKept(count(notes.desk.notes()), f.path, how)
@@ -260,7 +262,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const compare = useCompare(f, doc, docs)
   const beside = (shows: ReactNode) =>
     notes ? (
-      <WithNotes desk={notes.desk} listId={listId} file={id} sending={notes.sending}>
+      <WithNotes desk={notes.desk} listId={listId} toText={() => focusFile(id)} sending={notes.sending}>
         {shows}
       </WithNotes>
     ) : (
@@ -281,7 +283,7 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? <NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /> : null} onLeave={kindly} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? (<><span className="sep" aria-hidden="true" /><NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /></>) : null} onLeave={kindly} />
       {asking === generation ? (
         <Suspense fallback={null}>
           <OpenWith f={f} held={held} onClose={() => setAsking(null)} />

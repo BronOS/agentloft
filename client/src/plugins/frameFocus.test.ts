@@ -50,6 +50,29 @@ describe('whose click it is', () => {
   })
 })
 
+it('keys given to a page a second time, once its content is drawn, leave the next click where it was made', () => {
+  const tree = document.createElement('iframe')
+  frame.parentElement!.append(tree)
+  giveFrameFocus(tree)
+  over(tree)
+  giveFrameFocus(frame)
+  giveFrameFocus(frame)
+  // A press in the tree that crossed with the first of them still gets the keys back.
+  expect(crossed(tree, performance.now())).toBe(true)
+  giveFrameFocus(frame)
+  saysHere(frame, true)
+  giveFrameFocus(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([true, false])
+  // The person clicks in the tree: the document stays on the other one.
+  saysHere(tree, true)
+  saysHere(frame, false)
+  expect(document.activeElement).toBe(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([false, true])
+  // And back by a key, as Enter on the file that is open already.
+  giveFrameFocus(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([true, false])
+})
+
 it('a page still loading cannot say that the keys left it: the word of the page under the pointer is enough until it speaks', () => {
   const other = document.createElement('iframe')
   frame.parentElement!.append(other)
@@ -88,6 +111,12 @@ it('a press that crossed with this window’s own move of the keys gets them bac
   expect(crossed(opened, performance.now()), 'the page that lost them again takes nothing').toBe(false)
   expect(crossed(frame, performance.now())).toBe(false)
 })
+
+const pointer = (type: 'pointerdown' | 'pointerup', kind: 'touch' | 'mouse', at: Element) => at.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: kind }))
+const grabs = () => {
+  const all: HTMLElement[] = []
+  return { all, stop: onFrameGrab((f) => void all.push(f)) }
+}
 
 describe('focus entering a plugin’s frame', () => {
   it('a page that takes the focus on its own gives it back to where the person was typing', { timeout: 2000 }, () => {
@@ -249,6 +278,189 @@ describe('focus entering a plugin’s frame', () => {
     pageTakesFocus()
     await vi.runAllTimersAsync()
     expect(document.activeElement).toBe(term)
+  })
+
+  // No pointer comes over a frame for a finger, nor for a mouse where the frame is in a process of its own (Chrome).
+  describe('where the window sees no pointer over a frame', () => {
+    const word = { userActivation: { isActive: false, hasBeenActive: true } }
+    /** The browser's word of an act, until this window uses it up. */
+    const act = (on: boolean) => (word.userActivation.isActive = on)
+    let waits = false
+    const guard = (refuses: boolean, hides = false) => {
+      off?.()
+      waits = false
+      act(false)
+      off = guardFrameFocus(document, { activation: word, refuses, hides, spend: () => act(false), waits: () => waits })
+    }
+
+    it('a press in the page is known by the browser’s word, each time the person comes back to it', { timeout: 2000 }, () => {
+      guard(true, true)
+      const g = grabs()
+      for (let i = 0; i < 3; i++) {
+        over(term)
+        term.focus()
+        term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+        vi.runAllTimers()
+        act(true)
+        pageTakesFocus()
+        expect(document.activeElement).toBe(frame)
+      }
+      expect(g.all).toEqual([])
+      g.stop()
+    })
+
+    it('the word may come a moment after the focus; without one the focus is taken back', { timeout: 2000 }, () => {
+      guard(true, true)
+      term.focus()
+      frame.focus()
+      window.dispatchEvent(new FocusEvent('blur'))
+      vi.advanceTimersByTime(20)
+      act(true)
+      vi.advanceTimersByTime(10)
+      expect(document.activeElement).toBe(frame)
+      term.focus()
+      act(false)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+    })
+
+    it('what is left of a press in the page is no press once the person is back where they type', { timeout: 2000 }, () => {
+      guard(true, true)
+      const g = grabs()
+      term.focus()
+      act(true)
+      pageTakesFocus()
+      expect(document.activeElement).toBe(frame)
+      // The person clicks the terminal, which the browser calls an act as well.
+      pointer('pointerdown', 'mouse', term)
+      act(true)
+      term.focus()
+      // While the button is down, too: the act is not used up before the click has done its work.
+      pageTakesFocus()
+      expect(document.activeElement).toBe(term)
+      expect(word.userActivation.isActive).toBe(true)
+      pointer('pointerup', 'mouse', term)
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(false)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+      expect(g.all).toEqual([frame, frame])
+      g.stop()
+    })
+
+    it('a mouse, in a browser that hides the pointer and lets pages grab: a press stays, typing here speaks for no page', { timeout: 2000 }, () => {
+      guard(false, true)
+      const g = grabs()
+      for (let i = 0; i < 2; i++) {
+        pointer('pointerdown', 'mouse', term)
+        act(true)
+        term.focus()
+        pointer('pointerup', 'mouse', term)
+        act(true)
+        term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+        vi.advanceTimersByTime(1)
+        act(true)
+        pageTakesFocus()
+        expect(document.activeElement).toBe(frame)
+      }
+      expect(g.all).toEqual([])
+      term.focus()
+      vi.advanceTimersByTime(1)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+      // Once it showed the pointer over a page, it does so for each press: the word alone is not enough.
+      frame.setAttribute('sandbox', 'allow-scripts')
+      over(frame)
+      over(term)
+      act(true)
+      pageTakesFocus()
+      expect(document.activeElement).toBe(term)
+      expect(g.all).toEqual([frame, frame])
+      g.stop()
+    })
+
+    it('uses no act up that something may still come of, nor one that took the keys out of the field', { timeout: 2000 }, () => {
+      guard(true, true)
+      term.focus()
+      vi.advanceTimersByTime(1)
+      waits = true
+      act(true)
+      term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(true)
+      waits = false
+      const button = document.body.appendChild(document.createElement('button'))
+      pointer('pointerdown', 'mouse', button)
+      button.focus()
+      pointer('pointerup', 'mouse', button)
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(true)
+      term.focus()
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(false)
+    })
+
+    it('a tap in a page that brought no focus is no press once the person typed here', { timeout: 2000 }, () => {
+      guard(true, true)
+      term.focus()
+      vi.advanceTimersByTime(1)
+      act(true)
+      term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+      vi.advanceTimersByTime(1)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+    })
+
+    it('a press that crossed with this window’s own move of the keys gets them back without a pointer', () => {
+      guard(true, true)
+      const tree = document.createElement('iframe')
+      frame.parentElement!.append(tree)
+      giveFrameFocus(tree)
+      giveFrameFocus(frame)
+      expect(crossed(frame, performance.now())).toBe(false)
+      expect(crossed(tree, performance.now())).toBe(true)
+      expect(crossed(tree, performance.now())).toBe(false)
+    })
+
+    it('a finger: a tap in the page is a press, a grab while the person types is not, in a browser that lets pages grab', { timeout: 2000 }, () => {
+      guard(false)
+      const g = grabs()
+      pointer('pointerdown', 'touch', term)
+      term.focus()
+      act(true)
+      pointer('pointerup', 'touch', term)
+      term.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      vi.advanceTimersByTime(1)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+      act(true)
+      term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+      vi.advanceTimersByTime(1)
+      pageTakesFocus()
+      vi.advanceTimersByTime(200)
+      expect(document.activeElement).toBe(term)
+      expect(g.all).toEqual([frame, frame])
+      act(true)
+      pageTakesFocus()
+      expect(document.activeElement).toBe(frame)
+      expect(g.all).toHaveLength(2)
+      g.stop()
+    })
+
+    it('a mouse, in a browser that lets pages grab and shows the pointer: the word alone is not enough', { timeout: 2000 }, () => {
+      guard(false)
+      pointer('pointerdown', 'mouse', term)
+      over(term)
+      term.focus()
+      act(true)
+      pageTakesFocus()
+      expect(document.activeElement).toBe(term)
+    })
   })
 
     it('stays when the window itself moved it there (a view opened with the keys), and only that once', { timeout: 2000 }, () => {

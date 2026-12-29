@@ -4,6 +4,9 @@
 //! does not call `host.ready` in time has crashed: its calls are answered `unavailable` (`backendDown`), and while
 //! holds remain it starts again after 1 s, 5 s, 30 s; the fourth crash within five minutes is `failed`.
 //!
+//! A plugin that keeps running (ADR 0064) has a hold of its own while it is on anywhere, and nobody has to call it:
+//! after each change to the records, each stop and each turn-off that ends, its backend is started where it is absent.
+//!
 //! A stop: the `stop` call with its grace, then the link is closed, TERM to the group, a short grace, KILL.
 //!
 //! How a backend's process starts is a [`Launch`] (Deno, or an in-process fake), and how its link reaches the daemon
@@ -179,6 +182,7 @@ struct Inner {
     idle_epoch: u64,
     /// Stops begun, so a call that waited knows one came (and maybe went) meanwhile.
     stops: u64,
+    /// The current run's crash is waited out. Only that run's timer ends it, or the next start.
     restart_scheduled: bool,
     /// The stop under way: one task a run, owned here, which every caller awaits (a dropped caller drops only its
     /// wait).
@@ -230,6 +234,10 @@ pub struct Supervisor {
     /// Turn-offs under way (`Hosts::turning_off`): their backends do not start.
     off: Arc<Mutex<Vec<TurningOff>>>,
     next_off: std::sync::atomic::AtomicU64,
+    /// A stop or a turn-off ended: what keeps running may be absent now.
+    look: Arc<tokio::sync::Notify>,
+    /// The daemon is exiting: nothing starts any more.
+    exiting: std::sync::atomic::AtomicBool,
 }
 
 impl Supervisor {
@@ -254,6 +262,8 @@ impl Supervisor {
             children: std::sync::OnceLock::new(),
             off: Arc::default(),
             next_off: std::sync::atomic::AtomicU64::new(0),
+            look: Arc::default(),
+            exiting: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -334,11 +344,8 @@ impl Supervisor {
             HostState::Absent => {}
         }
         let key = &host.key;
-        let off = self.off.lock().expect("off lock").iter().any(|(_, plugin, project)| {
-            *plugin == key.plugin && project.as_ref().is_none_or(|p| key.project.as_ref() == Some(p))
-        });
-        if off {
-            return Err(refused("the plugin is being turned off"));
+        if let Some(why) = self.held_off(key) {
+            return Err(refused(why));
         }
         let record = self.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))?;
         let on = match &key.project {
@@ -374,6 +381,67 @@ impl Supervisor {
         drop(inner);
         self.watch_run(host.clone(), run, launched.process, ended);
         Ok(())
+    }
+
+    /// Why no backend of `key` may start now, whoever asks.
+    fn held_off(&self, key: &HostKey) -> Option<&'static str> {
+        if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some("agentloft is stopping");
+        }
+        let off = self.off.lock().expect("off lock").iter().any(|(_, plugin, project)| {
+            *plugin == key.plugin && project.as_ref().is_none_or(|p| key.project.as_ref() == Some(p))
+        });
+        off.then_some("the plugin is being turned off")
+    }
+
+    // ---- plugins that keep running -----------------------------------------------------------------------------
+
+    /// One look at every plugin that keeps running: held and started where it is absent, and let go where it is on
+    /// nowhere any more, or no longer asks for it.
+    async fn look_after_kept(&self) {
+        let kept = self.registry.kept();
+        let hosts: Vec<Arc<Host>> = self.hosts.lock().expect("hosts lock").values().cloned().collect();
+        for host in hosts.iter().filter(|h| !kept.contains(&h.key.plugin)) {
+            let mut inner = host.lock();
+            let before = inner.holds.len();
+            inner.holds.retain(|_, (kind, _)| *kind != HoldKind::Kept);
+            if inner.holds.len() != before {
+                inner.idle_epoch += 1;
+                self.maybe_idle(host, &mut inner);
+            }
+        }
+        // Together: one that is slow to start holds up no other.
+        let kept = kept.into_iter().map(|plugin| self.keep(HostKey { plugin, project: None }));
+        futures_util::future::join_all(kept).await;
+    }
+
+    /// Holds one, and starts it where it is absent. Not one that waits out a crash, or that failed: those come back as
+    /// any other backend with a hold does.
+    async fn keep(&self, key: HostKey) {
+        let host = self.host(&key);
+        {
+            let mut inner = host.lock();
+            if !inner.holds.values().any(|(kind, _)| *kind == HoldKind::Kept) {
+                inner.next_hold += 1;
+                let id = inner.next_hold;
+                inner.holds.insert(id, (HoldKind::Kept, None));
+                inner.idle_epoch += 1;
+            }
+            // A stop for new code or a turn-off forgets the crashes, and with them the wait.
+            let waits = inner.restart_scheduled && !inner.crashes.is_empty();
+            if inner.state() != HostState::Absent || waits || self.held_off(&key).is_some() {
+                return;
+            }
+        }
+        // Refused (turned off meanwhile, a folder that cannot be read): no crash; the next change looks again.
+        if let Err(e) = self.start_fresh(&host, "started", false).await
+            && e.code != ErrorCode::Refused
+        {
+            let mut inner = host.lock();
+            if inner.state() == HostState::Absent {
+                self.crashed(&host, &mut inner, format!("did not start: {}", e.message));
+            }
+        }
     }
 
     /// Watches one run: its process's end, its link's end, and the ready deadline.
@@ -470,7 +538,11 @@ impl Supervisor {
                 let Some(me) = me.upgrade() else { return };
                 {
                     let mut inner = host.lock();
-                    if inner.run != run || inner.state() != HostState::Absent || inner.holds.is_empty() {
+                    if inner.run != run {
+                        // A call started it meanwhile. Has that run crashed too, the wait under way is its own.
+                        return;
+                    }
+                    if inner.state() != HostState::Absent || inner.holds.is_empty() {
                         inner.restart_scheduled = false;
                         return;
                     }
@@ -478,7 +550,9 @@ impl Supervisor {
                 }
                 if let Err(e) = me.start_fresh(&host, "restarted after a crash", true).await {
                     let mut inner = host.lock();
-                    inner.restart_scheduled = false;
+                    if inner.run == run {
+                        inner.restart_scheduled = false;
+                    }
                     if e.code == ErrorCode::Refused {
                         // Refused (being turned off, no longer on): no crash, and no more tries; the next call
                         // starts it, when it may.
@@ -503,7 +577,7 @@ impl Supervisor {
             let _ = p.answer.send(Err(backend_down("the backend ended")));
         }
         inner.subs.clear();
-        inner.holds.retain(|_, (kind, _)| !matches!(kind, HoldKind::Asked(_) | HoldKind::Watch(_)));
+        inner.holds.retain(|_, (kind, _)| !matches!(kind, HoldKind::Asked(_) | HoldKind::Watch(_) | HoldKind::SignIn));
         inner.idle_epoch += 1;
         inner.process = None;
         inner.pid = None;
@@ -610,7 +684,7 @@ impl Supervisor {
             if inner.state() != HostState::Ready {
                 return Err(backend_down("the backend is not running"));
             }
-            inner.pending.insert(call, Pending { from, act, answer: tx, max });
+            inner.pending.insert(call, Pending { from, act: act.clone(), answer: tx, max });
             inner.idle_epoch += 1;
         }
         // Past its deadline, or given up by its caller (cancelled, its connection closed: this future is dropped), the
@@ -620,6 +694,10 @@ impl Supervisor {
             give_up.armed = false;
             self.forget(&host, call);
             return Err(backend_down("the backend's link is closed"));
+        }
+        // A click that was handed on is used up from here; until here it goes back when this call ends.
+        if let Some(act) = act {
+            act.arrived();
         }
         match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(answer)) => {
@@ -779,6 +857,8 @@ struct StopGuard {
 
 impl Drop for StopGuard {
     fn drop(&mut self) {
+        // However it ended: one that keeps running is started again, unless it is on nowhere any more.
+        self.sup.look.notify_one();
         if self.done {
             return;
         }
@@ -892,6 +972,8 @@ fn hold_word(kind: &HoldKind) -> &'static str {
         HoldKind::Process(_) => "process",
         HoldKind::Asked(_) => "asked",
         HoldKind::Agent(_) => "agent",
+        HoldKind::SignIn => "signIn",
+        HoldKind::Kept => "keepRunning",
     }
 }
 
@@ -999,6 +1081,7 @@ impl Hosts for Supervisor {
             project: key.project.clone(),
             chain: Vec::new(),
             guest: None,
+            handed: None,
         }))
     }
 
@@ -1056,8 +1139,11 @@ impl Hosts for Supervisor {
     fn turning_off(&self, plugin: &PluginId, project: Option<&ProjectId>) -> HoldGuard {
         let id = self.next_off.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.off.lock().expect("off lock").push((id, plugin.clone(), project.cloned()));
-        let off = self.off.clone();
-        HoldGuard::new(move || off.lock().expect("off lock").retain(|(i, ..)| *i != id))
+        let (off, look) = (self.off.clone(), self.look.clone());
+        HoldGuard::new(move || {
+            off.lock().expect("off lock").retain(|(i, ..)| *i != id);
+            look.notify_one();
+        })
     }
 
     fn restart_where(
@@ -1098,7 +1184,24 @@ impl Hosts for Supervisor {
         .boxed()
     }
 
+    fn keep_running(&self) {
+        let (me, look, mut changes) = (self.me.clone(), self.look.clone(), self.registry.changes());
+        tokio::spawn(async move {
+            loop {
+                let Some(sup) = me.upgrade() else { return };
+                sup.look_after_kept().await;
+                drop(sup);
+                tokio::select! {
+                    changed = changes.changed() => if changed.is_err() { return },
+                    () = look.notified() => {}
+                }
+            }
+        });
+    }
+
     fn stop_all(&self, by: Instant) -> BoxFuture<'static, ()> {
+        // First, under no lock: a start under way holds its host's lock, so the stop below finds it running.
+        self.exiting.store(true, std::sync::atomic::Ordering::SeqCst);
         let hosts: Vec<Arc<Host>> = self.hosts.lock().expect("hosts lock").values().cloned().collect();
         let me = self.me.clone();
         async move {

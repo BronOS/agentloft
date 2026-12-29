@@ -1,0 +1,4 @@
+body { margin: 0; font: 13px/1.6 var(--al-font-ui, system-ui, sans-serif); color: var(--al-fg); background: var(--al-bg); }
+#mail { max-width: 78ch; padding: 16px 20px 24px 40px; }
+#mail p { margin: 0 0 12px; white-space: pre-line; overflow-wrap: anywhere; }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 20px 40px; }
