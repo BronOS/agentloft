@@ -420,6 +420,10 @@ pub trait Blobs: Send + Sync {
     /// Uninstall: every blob of `plugin`'s is deleted (a plugin it shared one with loses it too), and every share with
     /// it is dropped, so a later install under the same id reads none of them. It deletes files: off the async workers.
     fn remove_plugin(&self, plugin: &PluginId);
+    /// Deletes the blobs past their hour. It deletes files: off the async workers.
+    fn sweep(&self);
+    /// The daemon stops: every blob is deleted, for none outlives it.
+    fn clear(&self);
 }
 
 // ---- clients ----------------------------------------------------------------------------------------------------

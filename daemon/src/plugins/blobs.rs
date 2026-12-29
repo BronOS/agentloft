@@ -2,8 +2,8 @@
 //! plugins by reference. A blob belongs to the plugin that put it; a plugin it was handed to in a service call, result
 //! or event may read it too ([`BlobStore::share`]); nobody else can, and a blob another plugin may not read looks
 //! exactly like one that does not exist. Each is a file of the daemon's own (`<data>/plugins/blobs/`, 0600), 64 MiB at
-//! most, kept an hour; a plugin holds at most 256 MiB of them. Blobs do not survive a restart: the folder is emptied
-//! when the daemon starts.
+//! most, kept an hour ([`keep_swept`]); a plugin holds at most 256 MiB of them. Blobs do not survive the daemon: the
+//! folder is emptied when it stops, and when it starts, for one that was killed.
 //!
 //! These calls block (they read and write files): callers run them off the async workers.
 
@@ -24,6 +24,9 @@ pub const BLOB_MAX: u64 = 64 << 20;
 pub const PLUGIN_MAX: u64 = 256 << 20;
 /// How long a blob is kept after it was put.
 pub const KEPT_MS: i64 = 60 * 60 * 1000;
+
+/// How often the ones past it are looked for, for a daemon nobody asks for a blob in the meantime.
+const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Why a blob was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +178,15 @@ impl BlobStore {
         }
     }
 
+    /// Drops every blob.
+    pub fn clear(&self) {
+        let mut inner = self.inner.lock();
+        for (id, b) in std::mem::take(&mut inner.blobs) {
+            let _ = fs::remove_file(self.dir.join(&id));
+            release(&mut inner, &b.owner, b.size);
+        }
+    }
+
     /// Bytes `plugin`'s blobs hold (or are being written).
     pub fn used(&self, plugin: &str) -> u64 {
         self.inner.lock().used.get(plugin).copied().unwrap_or(0)
@@ -258,6 +270,24 @@ impl super::ports::Blobs for BlobStore {
     fn remove_plugin(&self, plugin: &agentloft_protocol::PluginId) {
         BlobStore::remove_plugin(self, &plugin.0)
     }
+
+    fn sweep(&self) {
+        BlobStore::sweep(self)
+    }
+
+    fn clear(&self) {
+        BlobStore::clear(self)
+    }
+}
+
+/// Deletes blobs past their hour every ten minutes, for as long as the daemon runs: a mail's pictures are such blobs,
+/// and nothing may ask for one after them.
+pub async fn keep_swept(blobs: std::sync::Weak<dyn super::ports::Blobs>) {
+    loop {
+        tokio::time::sleep(SWEEP_EVERY).await;
+        let Some(b) = blobs.upgrade() else { return };
+        let _ = tokio::task::spawn_blocking(move || b.sweep()).await;
+    }
 }
 
 impl BlobRefusal {
@@ -321,6 +351,32 @@ mod tests {
         s.remove_plugin("gmail");
         assert!(s.open_for("reviewer", &b.id).is_none(), "gone with its owner");
         assert_eq!(s.used("gmail"), 0);
+    }
+
+    #[test]
+    fn nothing_is_left_at_a_stop() {
+        let (t, s, _) = store();
+        for plugin in ["a.one", "b.two"] {
+            put(&s, plugin, b"bytes").unwrap();
+        }
+        s.clear();
+        assert_eq!(fs::read_dir(t.path().join("blobs")).unwrap().count(), 0);
+        assert_eq!((s.used("a.one"), s.used("b.two")), (0, 0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_timer_deletes_the_files_nobody_asks_for() {
+        let (t, s, clock) = store();
+        put(&s, "a.one", b"bytes").unwrap();
+        let store: Arc<dyn crate::plugins::ports::Blobs> = Arc::new(s);
+        let files = || fs::read_dir(t.path().join("blobs")).unwrap().count();
+        tokio::spawn(keep_swept(Arc::downgrade(&store)));
+        tokio::time::sleep(SWEEP_EVERY * 2).await;
+        assert_eq!(files(), 1);
+        clock.0.lock().unwrap().0 += KEPT_MS;
+        while files() > 0 {
+            tokio::time::sleep(SWEEP_EVERY).await;
+        }
     }
 
     #[test]
