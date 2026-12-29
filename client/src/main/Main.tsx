@@ -43,7 +43,7 @@ import { Hosts } from '../plugins/frames.ts'
 import { acts } from '../plugins/gesture.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark, showTopFile } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showTopFile, showView } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -605,7 +605,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         const v = m.views[t.placement]
         return v?.project === p.id ? viewName(v, t.placement) : null
       },
-      show: (t, keys) => {
+      show: (t, keys, clicked) => {
         const { project: p, byId: ts, pick: choose, layout: l, actions: a } = pluginWin.current
         if (!p) return
         if ('terminal' in t) {
@@ -615,11 +615,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         const at = t.placement
         if (topOfView(l, at)) choose(p.id, { view: at })
         else if ([...l.left, ...l.right, ...l.bottom].some((d) => 'placement' in d && d.placement === at)) a.showDocked(`v${at}`)
-        else {
-          const top = l.overlays.at(-1)
-          if (!top || !('placement' in top) || top.placement !== at) return
-          showFromMark()
-        }
+        else showView(at, clicked)
         if (keys) focusPage(at)
       },
     }

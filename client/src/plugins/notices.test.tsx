@@ -133,12 +133,12 @@ describe('a backend’s effects in this client', () => {
 
   it('reveal shows a terminal or a view of this window; focus also gives the view the keys', async () => {
     const shown: string[] = []
-    const reveal: Reveal = { name: (t) => ('terminal' in t ? 'server' : 'Review'), show: (t, keys) => void shown.push(`${JSON.stringify(t)} ${keys}`) }
+    const reveal: Reveal = { name: (t) => ('terminal' in t ? 'server' : 'Review'), show: (t, keys, click) => void shown.push(`${JSON.stringify(t)} ${keys} ${click}`) }
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { terminal: 7 } }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'focus', placement: 6 }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
     // Its own view, shown again: the page it asks the keys for gets them.
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 6 } }, click: true }, NAMES, new PluginNotices(), reveal, NO_FILES)
-    expect(shown).toEqual(['{"terminal":7} false', '{"placement":6} true', '{"placement":6} true'])
+    expect(shown).toEqual(['{"terminal":7} false true', '{"placement":6} true true', '{"placement":6} true true'])
   })
 
   it('a file opens at once after a click, and only once the person says so without one', async () => {
@@ -215,6 +215,18 @@ describe('a backend’s effects in this client', () => {
     expect(order).toEqual([])
   })
 
+  it('a click handed on for a view that is not this window’s to show is used up here all the same', async () => {
+    const came = vi.spyOn(acts, 'came').mockImplementation(() => {})
+    const n = new PluginNotices()
+    const elsewhere = { plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 7 } }, click: true } as const
+    await runEffect({ ...elsewhere, handed: true }, NAMES, n, NO_REVEAL, NO_FILES)
+    expect(came).toHaveBeenCalledTimes(1)
+    // The plugin's own click is not touched, as before.
+    await runEffect(elsewhere, NAMES, n, NO_REVEAL, NO_FILES)
+    expect(came).toHaveBeenCalledTimes(1)
+    expect(n.get()).toEqual([])
+  })
+
   it('a click handed on that nothing came of is used up here, and nothing is shown', async () => {
     const came = vi.spyOn(acts, 'came').mockImplementation(() => {})
     const n = new PluginNotices()
@@ -252,7 +264,7 @@ describe('a backend’s effects in this client', () => {
 
   it('without a click a reveal asks first; one not this window’s to show is dropped', async () => {
     const shown: string[] = []
-    const reveal: Reveal = { name: (t) => ('placement' in t && t.placement === 6 ? 'Review' : null), show: (t) => void shown.push(JSON.stringify(t)) }
+    const reveal: Reveal = { name: (t) => ('placement' in t && t.placement === 6 ? 'Review' : null), show: (t, _keys, click) => void shown.push(`${JSON.stringify(t)} ${click}`) }
     const n = new PluginNotices()
     render(<PluginNoticeList notices={n} />)
     await runEffect({ plugin: 'dev.x.review', effect: { kind: 'reveal', target: { placement: 9 } }, click: false }, NAMES, n, reveal, NO_FILES)
@@ -263,6 +275,7 @@ describe('a backend’s effects in this client', () => {
     expect(shown).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Show' }))
     await act(async () => ran)
-    expect(shown).toEqual(['{"placement":6}'])
+    // The daemon knows nothing of this answer: it brings no overlay up for it.
+    expect(shown).toEqual(['{"placement":6} false'])
   })
 })

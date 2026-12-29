@@ -138,7 +138,7 @@ impl Blobs for NotBuilt {
 }
 
 impl Effects for NotBuilt {
-    fn send(&self, _: ConnectionId, _: Effect, _: &PluginId) -> Result<(), WireError> {
+    fn send(&self, _: ConnectionId, _: Effect, _: &PluginId) -> Result<bool, WireError> {
         Err(not_built())
     }
 }

@@ -78,8 +78,8 @@ impl crate::plugins::ports::Effects for SeenEffects {
         connection: ConnectionId,
         effect: agentloft_protocol::Effect,
         by: &PluginId,
-    ) -> Result<(), agentloft_protocol::WireError> {
-        self.send_in(connection, effect, by, None)
+    ) -> Result<bool, agentloft_protocol::WireError> {
+        self.send_in(connection, effect, by, None).map(|()| true)
     }
 
     fn send_in(

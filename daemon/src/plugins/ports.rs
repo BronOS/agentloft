@@ -430,7 +430,8 @@ pub trait Blobs: Send + Sync {
 
 /// What core does in a client for a plugin: the one limiter of links and the clipboard.
 pub trait Effects: Send + Sync {
-    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError>;
+    /// Whether it acts at once there (a recent gesture); without one the window asks the person first.
+    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<bool, WireError>;
     /// [`Effects::send`] for a page: its one-click notice shows in `placement`'s frame.
     fn send_in(
         &self,
@@ -439,7 +440,7 @@ pub trait Effects: Send + Sync {
         by: &PluginId,
         _placement: Option<PlacementId>,
     ) -> Result<(), WireError> {
-        self.send(connection, effect, by)
+        self.send(connection, effect, by).map(|_| ())
     }
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
     /// message stamped with one): it lets that plugin's effects act at once, not another's (S17). `act`: the one it is of,
@@ -455,7 +456,7 @@ pub trait Effects: Send + Sync {
         act: Option<&Click>,
     ) -> Result<(), WireError> {
         let _ = act;
-        self.send(connection, effect, by)
+        self.send(connection, effect, by).map(|_| ())
     }
     /// The one act of a click that another plugin handed on (`act`, which it uses up): the plugin's sign-in page, or its own
     /// view to the front, at once. Refused (`noClick`) for anything else, and where the click is no good any more.

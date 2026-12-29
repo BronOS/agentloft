@@ -1,12 +1,13 @@
 import type { Layout, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent } from '@testing-library/react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import { setWhere } from '../keys.ts'
 import { focus } from '../terminal/focus.ts'
 import type { Actions } from './actions.ts'
-import { Overlays, showFromMark } from './Overlays.tsx'
+import { Overlays, showFromMark, showView } from './Overlays.tsx'
 import { NO_PANEL_STATE } from './panelStore.ts'
 
 // A terminal needs xterm.js and a live connection; these tests look only at what sits around it.
@@ -25,17 +26,16 @@ beforeAll(() => {
 const pad: ViewInfo = { placement: 7, project: 'p1', plugin: 'dev.x.pad', pluginName: 'Pad', view: 'pad', place: 'overlay', title: 'Pad', backend: 'up', dirty: false, hosts: ['overlay'] }
 const LAYOUT: Layout = { main: [], left: [], right: [], bottom: [], overlays: [{ placement: 7, opener: { kind: 'shell' } }], slots: [] }
 
-/** The overlays with Pad on top, shown; what the window was asked to close. */
-async function padOnTop(): Promise<{ dialog: HTMLDialogElement; closed: number[] }> {
-  const closed: number[] = []
-  const win = {
+/** A window with these overlays, all of them hidden. */
+function winWith(layout: Layout, closed: number[] = []): Win {
+  return {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
-    layout: LAYOUT,
+    layout,
     tabs: new Map(),
     rooms: new Map(),
     files: new Map(),
     news: new Set(),
-    views: new Map([[7, pad]]),
+    views: new Map([pad, { ...pad, placement: 8, title: 'Pad 8' }].map((v) => [v.placement, v])),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
     panels: NO_PANEL_STATE,
@@ -44,8 +44,13 @@ async function padOnTop(): Promise<{ dialog: HTMLDialogElement; closed: number[]
     ask: () => {},
     notice: () => {},
   } as unknown as Win
+}
+
+/** The overlays with Pad on top, shown; what the window was asked to close. */
+async function padOnTop(): Promise<{ dialog: HTMLDialogElement; closed: number[] }> {
+  const closed: number[] = []
   renderInApp(
-    <WinContext.Provider value={win}>
+    <WinContext.Provider value={winWith(LAYOUT, closed)}>
       <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
         <Overlays />
       </HereContext.Provider>
@@ -85,6 +90,70 @@ describe('a plugin view on top of the overlays', () => {
     expect(dialog.textContent).toContain('Pad')
     expect(dialog.textContent).not.toMatch(/hides/)
     setWhere({ entries: [] })
+  })
+})
+
+const over = (...ids: number[]): Layout => ({ ...LAYOUT, overlays: ids.map((placement) => ({ placement, opener: { kind: 'plugin', plugin: 'dev.x.pad' } })) })
+const dialog = () => document.querySelector<HTMLDialogElement>('dialog.ovl')!
+/** What the window shows: the top overlay by its title's id, or nothing. */
+const seen = () => (dialog().hasAttribute('open') ? `${dialog().getAttribute('aria-labelledby')}${dialog().hasAttribute('data-nokeys') ? ' without the keys' : ''}` : 'hidden')
+
+/** The daemon's order of the two views, changed. */
+let order: (...ids: number[]) => Promise<void>
+
+function Window() {
+  const [layout, setLayout] = useState(over(7, 8))
+  useEffect(() => {
+    order = async (...ids) => act(async () => setLayout(over(...ids)))
+  }, [])
+  return (
+    <WinContext.Provider value={winWith(layout)}>
+      <Overlays />
+    </WinContext.Provider>
+  )
+}
+
+const draw = async () => {
+  renderInApp(
+    <HereContext.Provider value={{ tab: null, fresh: null, pick: () => {} }}>
+      <Window />
+    </HereContext.Provider>,
+    { views: [pad, { ...pad, placement: 8, title: 'Pad 8' }] },
+  )
+  await act(async () => {})
+  expect(seen()).toBe('hidden')
+}
+
+describe('a view that is under another overlay, for the person’s click', () => {
+  it('is shown with the keys once the daemon has it on top, whether the window hears that before or after', async () => {
+    await draw()
+    await act(async () => showView(7, true))
+    expect(seen(), 'not the one that is on top still').toBe('hidden')
+    await order(8, 7)
+    expect(seen()).toBe('ovl--7-t')
+    cleanup()
+    await draw()
+    await order(8, 7)
+    expect(seen()).toBe('hidden')
+    await act(async () => showView(7, true))
+    expect(seen()).toBe('ovl--7-t')
+  })
+
+  it('one click is good for one time: a plugin that raises it later by itself takes no keys', async () => {
+    await draw()
+    await act(async () => showView(7, true))
+    await order(8, 7)
+    await order(7, 8)
+    expect(seen()).toBe('ovl--8-t without the keys')
+    await order(8, 7)
+    expect(seen()).toBe('ovl--7-t without the keys')
+  })
+
+  it('without a click nothing is waited for', async () => {
+    await draw()
+    await act(async () => showView(7, false))
+    await order(8, 7)
+    expect(seen()).toBe('hidden')
   })
 })
 

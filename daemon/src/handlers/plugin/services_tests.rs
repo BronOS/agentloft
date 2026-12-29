@@ -52,7 +52,7 @@ struct Rig {
 struct Told(Mutex<Vec<(ConnectionId, PluginId)>>);
 
 impl crate::plugins::ports::Effects for Told {
-    fn send(&self, _: ConnectionId, effect: agentloft_protocol::Effect, _: &PluginId) -> Result<(), WireError> {
+    fn send(&self, _: ConnectionId, effect: agentloft_protocol::Effect, _: &PluginId) -> Result<bool, WireError> {
         panic!("no effect here: {effect:?}")
     }
     fn nothing_came(&self, connection: ConnectionId, by: &PluginId) {

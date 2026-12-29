@@ -12,7 +12,8 @@ import type { CommandCall, Ctx, From, Json, ProjectId, ViewHandle } from 'agentl
 interface TestEcho {
   echo(args: Json): { args: Json; from: From }
   whoami(args: Json): { plugin: string; from: From }
-  /** Opens its page with the focus asked for, or brings the one open to the front. */
+  /** Opens its page with the focus asked for, or brings the one open to the front. `{ item }`: that item's own page over the
+   * window, by its key, opened again each time as a source of Inbox does. */
   front(args: Json): { how: string; from: From }
   signIn(args: Json): { started: true; from: From }
 }
@@ -40,8 +41,13 @@ export default definePlugin({
         saw('service:whoami', from, null)
         return { plugin: ctx.plugin.id, from }
       },
-      async front(_args: Json, from: From) {
+      async front(args: Json, from: From) {
         saw('service:front', from, null)
+        const { item } = (args ?? {}) as { item?: string }
+        if (item !== undefined) {
+          await ctx.views.open({ view: 'front', host: 'overlay', key: item, title: item, project: from.project, focus: 'take' })
+          return { how: 'opened', from }
+        }
         if (page === undefined) {
           page = await ctx.views.open({ view: 'front', host: 'tab', project: from.project, focus: 'take' })
           page.closed.then(() => (page = undefined))

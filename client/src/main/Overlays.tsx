@@ -125,6 +125,14 @@ export function showTopFile(file: number): void {
   if (!state.stack.shown && state.stack.top !== null && fileOfId(state.stack.top) === file) showStack()
 }
 
+/** A view that comes to the front here is an overlay: the top one is shown, with the keys. `raised`: for the person's click,
+ * so the daemon brings it up from under the others, and it is shown as soon as it is on top, whichever comes first. */
+export function showView(placement: number, raised: boolean): void {
+  const id = -placement
+  if (state.stack.top === id) showStack()
+  else if (raised) state.mine.add(id)
+}
+
 /** `raiseFile` for the terminal of the person's command for a file, also when they opened it from this window. */
 export function raiseCommand(t: Pick<TabInfo, 'terminal' | 'project' | 'file'>, overlays: readonly Overlay[]): boolean {
   const o = overlays.find((x) => 'terminal' in x && x.terminal === t.terminal)
@@ -431,6 +439,8 @@ export function Overlays(): ReactNode {
     const ended = s.top !== null && !ids.includes(s.top) ? endedOf(s.top, was.tabs, tabs) : null
     const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
     for (const t of state.mine) if (!ids.includes(t)) state.mine.delete(t)
+    // One click brings a view up once: a plugin that raises it later does so by itself.
+    if (next.top !== null && placementOf(next.top) !== null) state.mine.delete(next.top)
     set(next)
     if (next.top !== null && next.shown) {
       if (next.keys) giveKeys(next.top)

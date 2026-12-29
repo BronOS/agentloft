@@ -37,15 +37,21 @@ pub fn register(r: &mut Router<State>) {
         // only opens.
         if focus == Some(Focus::Take) {
             let (cause, effects) = (caller.cause(), &s.plugins.effects);
-            let reveal = Effect::Reveal { target: RevealTarget::Placement(opened.placement) };
-            if let Some((client, act)) =
+            let target = RevealTarget::Placement(opened.placement);
+            let reveal = Effect::Reveal { target: target.clone() };
+            let at_once = if let Some((client, act)) =
                 super::links::handed(s, &caller.identity, cause.as_ref(), caller.cause_call(), asked)
             {
-                let _ = effects.send_handed(client, reveal, &key.plugin, &act);
+                effects.send_handed(client, reveal, &key.plugin, &act).is_ok()
             } else if let Some(CallFrom { principal: FromPrincipal::Owner, client: Some(client), .. }) = cause
                 && asked.is_none_or(|a| a == client)
             {
-                let _ = effects.send(ConnectionId(client), reveal, &key.plugin);
+                effects.send(ConnectionId(client), reveal, &key.plugin).unwrap_or(false)
+            } else {
+                false
+            };
+            if at_once {
+                super::links::to_the_top(s, cause.as_ref(), &target);
             }
         }
         Ok(opened)

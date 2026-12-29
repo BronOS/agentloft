@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use agentloft_protocol::{
-    CallFrom, CallId, Effect, Empty, ErrorCode, FromPrincipal, HostLinksOpen, RevealTarget, WireError, reason,
+    CallFrom, CallId, Effect, Empty, ErrorCode, FromPrincipal, HostLinksOpen, RevealTarget, Target, WireError, reason,
 };
 
 use super::files::{click_of, host_of};
-use crate::access::Identity;
+use crate::access::{Identity, Resolved};
 use crate::plugins::click::Click;
 use crate::router::{ConnectionId, HandlerError, Router};
 use crate::state::State;
@@ -48,12 +48,30 @@ pub(super) fn reveal_for(
     if matches!(target, RevealTarget::Placement(_))
         && let Some((client, act)) = handed(s, who, cause, cause_call, Some(client))
     {
-        effects.send_handed(client, Effect::Reveal { target }, &key.plugin, &act).map_err(HandlerError)?;
+        effects
+            .send_handed(client, Effect::Reveal { target: target.clone() }, &key.plugin, &act)
+            .map_err(HandlerError)?;
+        to_the_top(s, cause, &target);
         return Ok(Empty {});
     }
     let client = cause_client(cause, client).map_err(HandlerError)?;
-    effects.send(ConnectionId(client), Effect::Reveal { target }, &key.plugin).map_err(HandlerError)?;
+    let reveal = Effect::Reveal { target: target.clone() };
+    if effects.send(ConnectionId(client), reveal, &key.plugin).map_err(HandlerError)? {
+        to_the_top(s, cause, &target);
+    }
     Ok(Empty {})
+}
+
+/// The person's click `cause` just brought a view to the front in their window. Where it is an overlay with others over it,
+/// it comes to the top of its project's stack, whose top one is all a window shows. Only in the project the click was in:
+/// another project's stack may be in sight in another window. Never without a click: a plugin's `raise` gives no keys.
+pub(super) fn to_the_top(s: &State, cause: Option<&CallFrom>, target: &RevealTarget) {
+    let RevealTarget::Placement(id) = target else { return };
+    let Some(Resolved::View { project: Some(project), .. }) = s.model.resolve(&Target::View(*id)) else { return };
+    if cause.and_then(|c| c.project.as_ref()) == Some(&project) {
+        // A tab or a panel's view is not in the stack (`gone`): the window shows it by itself.
+        let _ = s.plugins.views.raise(*id);
+    }
 }
 
 /// The person's click that another plugin handed on to the call `cause` (ADR 0063), and its window: when the plugin names

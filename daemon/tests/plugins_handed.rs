@@ -141,6 +141,27 @@ impl World {
         all.filter(|m| m["topic"] == "client.effect").map(|m| m["data"].clone()).collect()
     }
 
+    /// The titles of the project's overlays, the top one last.
+    async fn stack(&mut self) -> Vec<String> {
+        let all = self.window.call("state.sync", json!({})).await["result"].clone();
+        let title = |at: &Value| {
+            let view = all["views"].as_array().unwrap().iter().find(|v| v["placement"] == *at);
+            view.unwrap_or_else(|| panic!("{at} in {all}"))["title"].as_str().unwrap().to_string()
+        };
+        let layouts = all["layouts"].as_array().unwrap();
+        let ours = layouts.iter().find(|l| l["project"] == *self.project).unwrap();
+        ours["layout"]["overlays"].as_array().unwrap().iter().map(|o| title(&o["placement"])).collect()
+    }
+
+    /// Waits for the stack that a message with no answer brings about.
+    async fn until_stack(&mut self, want: &[&str]) {
+        let until = Instant::now() + WAIT;
+        while self.stack().await != want {
+            assert!(Instant::now() < until, "{:?}, not {want:?}", self.stack().await);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Whether the provider's backend runs.
     async fn provider_runs(&mut self) -> bool {
         let status = self.window.call("plugin.status", json!({"plugin": "test.provider"})).await;
@@ -241,6 +262,41 @@ async fn a_double_click_is_handed_on_once() {
     assert_eq!(w.answer(two).await.unwrap()["how"], "revealed");
     assert_eq!(w.effect(1).await["effect"], shown["effect"], "the same page");
     assert_eq!(w.effects().len(), 2);
+}
+
+/// An item that is open already, under another one, comes to the top of the stack for the click that asks for it again,
+/// handed on or in the plugin's own page. An open that no click asked for moves nothing.
+#[tokio::test]
+async fn an_overlay_asked_for_again_by_a_click_comes_to_the_top() {
+    let mut w = World::new().await;
+    let order = |item: &str| json!({"t": "service", "method": "front", "args": {"item": item}, "hand": true});
+    for (act, item, stack) in
+        [(1, "A", vec!["A"]), (2, "B", vec!["A", "B"]), (3, "A", vec!["B", "A"]), (4, "A", vec!["B", "A"])]
+    {
+        let req = w.say(order(item), Some(act)).await;
+        assert_eq!(w.answer(req).await.unwrap()["how"], "opened");
+        assert_eq!(w.effect(act as usize - 1).await["handed"], true);
+        assert_eq!(w.stack().await, stack, "act {act}");
+    }
+    // The act is used up: the item stays where it is.
+    let mut again = order("B");
+    again["hand"] = false.into();
+    let req = w.say(again, Some(5)).await;
+    w.answer(req).await.unwrap();
+    assert_eq!(w.stack().await, ["B", "A"]);
+
+    // The plugin's own page and its own view.
+    for (n, key, stack) in
+        [(4, "C", vec!["B", "A", "C"]), (5, "D", vec!["B", "A", "C", "D"]), (6, "C", vec!["B", "A", "D", "C"])]
+    {
+        w.say(json!({"t": "item", "key": key}), Some(n + 2)).await;
+        let shown = w.effect(n as usize).await;
+        assert_eq!((&shown["click"], shown.get("handed")), (&true.into(), None), "{shown}");
+        w.until_stack(&stack).await;
+    }
+    let by_itself = w.probe(&["open-view", "overlay", "D", "view=item", "focus=take"]).await;
+    assert_eq!(by_itself["ok"], true, "{by_itself}");
+    assert_eq!(w.stack().await, ["B", "A", "D", "C"]);
 }
 
 /// A click handed on is no click of the plugin's own any more: a link its backend opens for the same act asks first, and

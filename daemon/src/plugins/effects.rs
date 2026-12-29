@@ -170,6 +170,7 @@ impl Limiter {
 }
 
 impl Limiter {
+    /// Whether it acts at once in the window; else that asks the person first.
     fn send_for(
         &self,
         connection: ConnectionId,
@@ -177,7 +178,7 @@ impl Limiter {
         by: &PluginId,
         placement: Option<PlacementId>,
         act: Act,
-    ) -> Result<(), WireError> {
+    ) -> Result<bool, WireError> {
         let effect = check(effect)?;
         let handed = matches!(act, Act::Handed(_));
         if handed && !for_a_handed_click(&effect) {
@@ -239,7 +240,7 @@ impl Limiter {
             }
         });
         if sent {
-            return Ok(());
+            return Ok(click);
         }
         if capped {
             self.give_back(by, now);
@@ -258,7 +259,7 @@ impl Limiter {
 }
 
 impl Effects for Limiter {
-    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError> {
+    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<bool, WireError> {
         self.send_for(connection, effect, by, None, Act::None)
     }
 
@@ -269,7 +270,7 @@ impl Effects for Limiter {
         by: &PluginId,
         placement: Option<PlacementId>,
     ) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, placement, Act::None)
+        self.send_for(connection, effect, by, placement, Act::None).map(|_| ())
     }
 
     fn send_once(
@@ -279,7 +280,7 @@ impl Effects for Limiter {
         by: &PluginId,
         act: Option<&Click>,
     ) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, None, act.map_or(Act::None, Act::Own))
+        self.send_for(connection, effect, by, None, act.map_or(Act::None, Act::Own)).map(|_| ())
     }
 
     fn send_handed(
@@ -289,7 +290,7 @@ impl Effects for Limiter {
         by: &PluginId,
         act: &Click,
     ) -> Result<(), WireError> {
-        self.send_for(connection, effect, by, None, Act::Handed(act))
+        self.send_for(connection, effect, by, None, Act::Handed(act)).map(|_| ())
     }
 
     fn nothing_came(&self, connection: ConnectionId, by: &PluginId) {

@@ -177,9 +177,9 @@ impl crate::plugins::ports::Effects for Sent {
         connection: crate::router::ConnectionId,
         effect: agentloft_protocol::Effect,
         _: &PluginId,
-    ) -> Result<(), agentloft_protocol::WireError> {
+    ) -> Result<bool, agentloft_protocol::WireError> {
         self.0.lock().unwrap().push((connection.0, effect));
-        Ok(())
+        Ok(true)
     }
 }
 

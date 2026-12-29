@@ -182,6 +182,10 @@ export default definePlugin({
           const { method, args, ...how } = msg
           return json(await echoOnce(String(method), args ?? {}, how))
         }
+        case 'item':
+          // The made-up mail of that key over the window, as a click in the page asks for it.
+          await ctx.views.open({ view: 'item', host: 'overlay', key: String(msg.key), title: String(msg.key), params: { key: String(msg.key) }, focus: 'take' })
+          return
         case 'link':
           // The page's own openUrl is the gesture path; this is the backend's, for the cause's client.
           try {

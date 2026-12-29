@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
+import { acts } from '../../plugins/gesture.ts'
 import { currentRoute, navigate } from '../../router.ts'
 import { Settings } from '../Settings.tsx'
 import { plugin } from './fixtures.ts'
@@ -160,6 +161,20 @@ describe('Settings › Plugins', () => {
       emit('notice.show', { plugin: 'reviewer', text: 'Signed in', level: 'info' })
       expect(screen.getByText('Reviewer: Signed in')).toBeTruthy()
       open.mockRestore()
+    })
+
+    it('a click handed on for a view that no settings page can show is used up here', async () => {
+      const came = vi.spyOn(acts, 'came').mockImplementation(() => {})
+      const { emit } = renderInApp(<Settings section="plugin" sub="reviewer" />, { live: true, plugins: [plugin({ scope: 'app', settingsView: 9 })], views: [{ ...rules, hosts: [...rules.hosts] }], answer: (m) => (m === 'view.attach' ? attach : answer(m)) })
+      await settle()
+      const front = (handed: boolean) => emit('client.effect', { plugin: 'reviewer', effect: { kind: 'reveal', target: { placement: 3 } }, click: handed, handed })
+      front(true)
+      expect(came).toHaveBeenCalledTimes(1)
+      // One that would ask first asks nothing here.
+      front(false)
+      expect(came).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText(/Reviewer wants to/)).toBeNull()
+      came.mockRestore()
     })
 
     it('a project plugin with no project picked has none', async () => {
