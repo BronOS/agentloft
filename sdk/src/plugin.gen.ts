@@ -1334,6 +1334,8 @@ export type HostFilesOpenOwnParams = { project?: ProjectId, key: string, client:
  */
 keep?: boolean, };
 
+export type HostFilesSaveOwnParams = { project?: ProjectId, key: string, client: number, };
+
 export type HostFilesOwnChangedParams = { key: string, };
 
 export type HostFilesOpenParams = { 
@@ -1545,6 +1547,8 @@ export type HostMethods = {
   "host.files.openWith": { params: HostFilesShowParams; result: Empty };
   /** Open a file the plugin itself keeps, by the person's rules, in one window: one file for one click there. */
   "host.files.openOwn": { params: HostFilesOpenOwnParams; result: Empty };
+  /** Give the person a copy of a file the plugin itself keeps, as a download, in one window, after a click there. */
+  "host.files.saveOwn": { params: HostFilesSaveOwnParams; result: Empty };
   /** Say that a file the plugin itself keeps has other content now, or is gone: windows that show it read it again. */
   "host.files.ownChanged": { params: HostFilesOwnChangedParams; result: Empty };
   /** Show a file or a folder in Finder or the file manager, after a click in a window of the desktop app here. */

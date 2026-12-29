@@ -425,11 +425,13 @@ async fn read_own(
 }
 
 /// The file "Open with..." is about, and its pane if it has one.
-async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
+async fn asked(s: &Arc<State>, call: &Call, at: FileAt) -> Result<(ProjectId, Found, Option<FileInfo>), HandlerError> {
     match at {
         FileAt::Pane { file, generation } => {
             let file = pane(s, file, generation)?;
             if let Some(own) = Own::of(&file.path) {
+                // What opens it gets it, so that is chosen in a window too.
+                windows_only(call)?;
                 let is = own::stat(s, &file.project, &own).await?;
                 let text = own::is_text(s, &file.project, &own, &is).await;
                 // No program gets it: it is not on the disk.
@@ -452,7 +454,7 @@ async fn asked(s: &Arc<State>, at: FileAt) -> Result<(ProjectId, Found, Option<F
 }
 
 async fn offered(s: Arc<State>, call: Call, p: FilesOpenersParams) -> Result<FilesOpenersResult, HandlerError> {
-    let (project, file, _) = asked(&s, p.at).await?;
+    let (project, file, _) = asked(&s, &call, p.at).await?;
     let (list, offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &project));
     let may = may_for(&call, &offers, &file);
     let name = |plugin: &PluginId| s.plugins.registry.record(plugin).map(|r| r.manifest.name.clone());
@@ -479,7 +481,7 @@ async fn offered(s: Arc<State>, call: Call, p: FilesOpenersParams) -> Result<Fil
 }
 
 async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<FilesOpened, HandlerError> {
-    let (project, file, pane) = asked(&s, p.at).await?;
+    let (project, file, pane) = asked(&s, &call, p.at).await?;
     let offers = openers::offers(&s.plugins, &project);
     let may = may_for(&call, &offers, &file);
     if let FileOpener::Command { argv } = &p.opener {
@@ -585,6 +587,9 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
         windows_only(&call)?;
         let got = own::read(&s, &p.project, &own).await?;
         let name = download::said(got.is.name.as_ref());
+        // As its pane has it: the window looks there for what is typed and not saved yet.
+        let open = s.file_panes.files_of(&p.project).into_iter().find(|f| Own::of(&f.path).as_ref() == Some(&own));
+        let path = open.map_or_else(|| own.path(&got.is), |f| f.path);
         let wanted = download::Wanted {
             spot: Spot::inside(&project(&s, &p.project)?.folder, &p.path),
             project: p.project,
@@ -595,7 +600,7 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
             own: Some(Kept(got.bytes.into())),
         };
         let (download, token) = s.transfers.downloads.begin(call.connection, &call.outbox, wanted, Instant::now())?;
-        return Ok(FilesDownloadResult { download, token, name, path: p.path });
+        return Ok(FilesDownloadResult { download, token, name, path });
     }
     let (fence, folder) = (s.transfers.fence.clone(), project(&s, &p.project)?.folder);
     let allowed = s.folders.folders_of(&p.project);

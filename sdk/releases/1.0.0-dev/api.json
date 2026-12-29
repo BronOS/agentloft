@@ -2305,6 +2305,30 @@
             }
           ]
         },
+        "saveOwn": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "key: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ShowFileOptions",
+                  "type": "ShowFileOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
         "search": {
           "kind": "method",
           "optional": false,

@@ -136,7 +136,7 @@ function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode;
   }
   if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile' || act.kind === 'downloadFile') {
     // Where the file already is, a download shows it.
-    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
+    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile && !ownOf(act.path)) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
     return {
       title: `${plugin} wants to ${does === 'download' ? 'give you a download' : does}`,
       text: (

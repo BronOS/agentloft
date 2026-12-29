@@ -17,7 +17,7 @@ core builds from what the plugin's backend says of the file. The backend gives t
 - The bytes are in the daemon's memory on their way, and in no file, log or store of agentloft's; the store has the address, as it has every open file's path. The browser keeps no draft of
   unsaved text: the window says that it has the only copy. A crash can lose what was typed in the last second.
 - Only a signed-in window opens, reads, saves or downloads one. Not an agent, and not the local shell, which a program of an
-  agent's can be.
+  agent's can be; nor does either choose what opens one. Another plugin cannot ask for one: only the plugin that keeps it.
 - Only views open it. A command or the system's app would need it on the disk.
 - It has no notes for an agent. Its content goes to the plugin that opens it, as every file's does.
 - A save goes over the version it was typed on; the plugin decides that, in one step. Texts up to 512 KiB can be changed, files up
@@ -33,6 +33,9 @@ core builds from what the plugin's backend says of the file. The backend gives t
 ## Consequences
 A plugin needs no right for it: it shows what is its own, after a click. The bar names the plugin, so that no file can pass for one of
 the project's.
+
+This does not stop a program that is out to get a file. One at the local shell can sign itself in as a window (`aloft open`, ADR
+0021) or approve a plugin that opens the kind, as it can for everything else in agentloft. No text may promise more than that.
 
 A program at the local shell learns the address, and with it the file's name, from the list of open files, as it does every open
 file's. Opening one in another app (a temporary copy and its end) is not decided here.

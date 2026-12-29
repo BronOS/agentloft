@@ -329,6 +329,10 @@ export function files(host: Host, router: Router): Files {
       const at = { project: host.project(options?.project), client: windowOf(host, options) };
       await host.call("host.files.openOwn", { ...at, key: ownKey(key), place, keep }, options);
     },
+    async saveOwn(key: string, options?: ShowFileOptions): Promise<void> {
+      const at = { project: host.project(options?.project), client: windowOf(host, options) };
+      await host.call("host.files.saveOwn", { ...at, key: ownKey(key) }, options);
+    },
     async ownChanged(key: string): Promise<void> {
       await host.call("host.files.ownChanged", { key: ownKey(key) });
     },

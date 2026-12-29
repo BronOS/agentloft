@@ -2,11 +2,12 @@
 
 use std::sync::Weak;
 
-use agentloft_protocol::{FileInfo, FileSaved, WireError};
+use agentloft_protocol::{ErrorCode, FileInfo, FileSaved, WireError};
 use axum::body::Bytes;
 
 use super::tokens::Held;
 use crate::files::own::{self, Own};
+use crate::plugins::services::key_in;
 use crate::state::State;
 
 /// How many a connection may have waiting: each holds its bytes.
@@ -38,7 +39,8 @@ pub struct OwnWriting {
     pub state: Weak<State>,
 }
 
-/// Has the plugin keep the text that came for a token. `None`: the token is good for nothing any more.
+/// Has the plugin keep the text that came for a token. `None`: the token is good for nothing any more, or nobody knows
+/// whether the plugin has kept it.
 pub async fn write(held: Held<OwnWriting>, text: &str) -> Option<Result<FileSaved, WireError>> {
     let OwnWriting { file, own, base, save, state } = held.of;
     let s = state.upgrade()?;
@@ -46,8 +48,14 @@ pub async fn write(held: Held<OwnWriting>, text: &str) -> Option<Result<FileSave
         return None;
     }
     let saved = own::write(&s, &file.project, &own, base.as_deref(), text).await;
-    if saved.is_ok() {
-        s.transfers.watching.says(&file, Some(save));
+    match &saved {
+        Ok(_) => {
+            let scope = s.plugins.registry.record(&own.plugin).and_then(|r| key_in(&r, &file.project).project);
+            own::tell(&s, &own, scope.as_ref(), Some((file.id, save)));
+        }
+        // It may be kept or not: the window reads what there is.
+        Err(e) if matches!(e.code, ErrorCode::Timeout | ErrorCode::Unavailable) => return None,
+        Err(_) => {}
     }
     Some(saved)
 }

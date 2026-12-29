@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agentloft_protocol::{
-    CallFrom, CallPayload, ErrorCode, FileReadOnly, FileSaved, FileText, FromPrincipal, OWN_FILE_PART, OwnFile,
+    CallFrom, CallPayload, ErrorCode, FileId, FileReadOnly, FileSaved, FileText, FromPrincipal, OWN_FILE_PART, OwnFile,
     OwnFilePart, PLUGIN_FILE, PluginId, ProjectId, WireError, is_invisible,
 };
 use base64::Engine;
@@ -94,7 +94,7 @@ fn failed(why: &str) -> WireError {
 }
 
 fn too_big() -> WireError {
-    WireError::new(ErrorCode::Refused, "a plugin's own file is saved up to 512 KB").because(Refusal::TooBig.reason())
+    WireError::new(ErrorCode::Refused, "this file is kept by a plugin, and is saved up to 512 KB").because("tooLong")
 }
 
 /// A backend's refusal, by its reason alone: its words may say what is in the file.
@@ -105,6 +105,17 @@ fn told(e: WireError) -> WireError {
         Some("tooBig") => too_big(),
         Some("noSpace") => refused(Refused::NoSpace),
         _ => WireError::new(e.code, "the plugin that keeps this file did not answer for it"),
+    }
+}
+
+/// Tells the windows that `own` has other content now, in every project its backend serves (`project`: in that one alone).
+/// `saved`: by this pane's save, of this number.
+pub fn tell(s: &State, own: &Own, project: Option<&ProjectId>, saved: Option<(FileId, u32)>) {
+    for file in s.file_panes.every_file() {
+        if project.is_none_or(|p| *p == file.project) && Own::of(&file.path).as_ref() == Some(own) {
+            let save = saved.filter(|(id, _)| *id == file.id).map(|(_, save)| save);
+            s.transfers.watching.says(&file, save);
+        }
     }
 }
 

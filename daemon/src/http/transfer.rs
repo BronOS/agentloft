@@ -160,7 +160,7 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
 /// [`put`], of a file a plugin keeps itself.
 async fn put_own(front: &Front, held: Held<OwnWriting>, req: Request) -> Response {
     let too_big = || not_saved(refused(crate::files::save::Refused::TooBig));
-    let (slot, bytes) = match body(front, &front.saves, &held.outbox, req, EDIT_MAX, too_big).await {
+    let (slot, bytes) = match body(front, &front.own_saves, &held.outbox, req, EDIT_MAX, too_big).await {
         Ok(got) => got,
         Err(answer) => return answer,
     };

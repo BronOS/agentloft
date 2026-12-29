@@ -867,6 +867,20 @@ method!(HostFilesOpenOwn, "host.files.openOwn", "Open a file the plugin itself k
     project_target(&p.project)
 });
 
+/// One of the plugin's own files, for one window.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostFilesSaveOwnParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+    pub key: String,
+    pub client: u32,
+}
+
+method!(HostFilesSaveOwn, "host.files.saveOwn", "Give the person a copy of a file the plugin itself keeps, as a download, in one window, after a click there.", PluginSelf, HostFilesSaveOwnParams => Empty, |p| {
+    project_target(&p.project)
+});
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostFilesOwnChangedParams {
     pub key: String,

@@ -108,6 +108,8 @@ async fn a_plugin_s_own_file_is_for_a_window_alone() {
         ("files.read", read.clone()),
         ("files.save", save),
         ("files.download", at(&project, "k")),
+        ("files.openers", pane(&file, json!({}))),
+        ("files.openWith", pane(&file, json!({"opener": file["opener"], "place": "tab", "always": false}))),
     ] {
         let no = shell.call(method, params).await;
         assert_eq!(no["error"]["code"], "refused", "{method}: {no}");
@@ -116,6 +118,25 @@ async fn a_plugin_s_own_file_is_for_a_window_alone() {
     let read = owner.call("files.read", read).await;
     assert_eq!(get(&d, &read).await.as_deref(), Some("one\r\ntwo\r\n"));
     assert_eq!(get(&d, &read).await, None, "once");
+}
+
+#[tokio::test]
+async fn another_plugin_has_nothing_done_with_it() {
+    let (folder, d, _owner, project) = started("own-other").await;
+    let rights =
+        json!({"protocol": ["files.open", "transfers.offer"], "files": [{"root": "$project", "access": "write"}]});
+    let reach = plugins::reach_plugin(&folder.0.join("reach"), rights);
+    let approved = plugins::link_and_approve(&d, &reach, Some(&project)).await;
+    assert!(approved.get("result").is_some(), "{approved}");
+    let path = "plugin://dev.test.keeps/k";
+    for call in ["files.open", "files.openWith", "files.reveal", "transfers.offer", "files.read", "files.stat"] {
+        let args = json!([path, {"client": 1}]);
+        let no = plugins::reach(&d, &project, call, args).await;
+        assert!(no.get("error").is_some() || no["result"].is_null(), "{call}: {no}");
+        if ["files.open", "files.openWith", "files.reveal", "transfers.offer"].contains(&call) {
+            assert_eq!(no["error"]["reason"], "outside", "{call}: {no}");
+        }
+    }
 }
 
 #[tokio::test]

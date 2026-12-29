@@ -32,7 +32,7 @@ test.afterAll(async () => {
 
 const PAGE = `<!doctype html><html lang="en"><head><title>Box</title><link rel="stylesheet" href="/sdk/1/al.css">
 <script type="module" src="page.js"></script></head><body><main>
-<p>${['key', 'dump', 'fixed', 'gone', 'over'].map((b) => `<button type="button">${b}</button>`).join(' ')}</p>
+<p>${['key', 'dump', 'fixed', 'gone', 'over', 'copy'].map((b) => `<button type="button">${b}</button>`).join(' ')}</p>
 <output aria-label="Said">none</output></main></body></html>`
 const SCRIPT = `import { view } from '/sdk/1/view.js'
 await view.ready
@@ -93,7 +93,8 @@ export default definePlugin({
     })
     ctx.views.onMessage('box', async (key, instance) => {
       try {
-        await ctx.files.openOwn(key === 'over' ? 'key' : key, { project: instance.from.project, ...(key === 'over' ? { place: 'overlay' } : { keep: true }) })
+        if (key === 'copy') await ctx.files.saveOwn('fixed', { project: instance.from.project })
+        else await ctx.files.openOwn(key === 'over' ? 'key' : key, { project: instance.from.project, ...(key === 'over' ? { place: 'overlay' } : { keep: true }) })
         await instance.post({ said: 'opened' })
       } catch (e) {
         await instance.post({ said: 'refused ' + e.code + ' ' + e.reason })
@@ -227,6 +228,8 @@ test('it is saved as a copy, opens with views alone, and has no notes for an age
   const bar = await savedIn(out, page, () => page.getByRole('button', { name: 'Save a copy of fixed.txt' }).click())
   expect(bar.name).toBe('fixed.txt')
   expect(readFileSync(bar.path, 'utf8')).toBe('OWN-FIXED\n')
+  const own = await savedIn(out, page, () => press(page, 'copy'))
+  expect(readFileSync(own.path, 'utf8')).toBe('OWN-FIXED\n')
   const menu = await tabMenu(page, 'fixed.txt')
   await expect(menu.getByRole('menuitem', { name: 'Save a copy…' })).toBeVisible()
   await menu.getByRole('menuitem', { name: 'Open with…' }).click()

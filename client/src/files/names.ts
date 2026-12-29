@@ -29,6 +29,9 @@ export function ownOf(path: string): Own | null {
   return { plugin, within: rest.length > 1 ? rest[0]! : null, name: rest.at(-1) ?? 'File' }
 }
 
+/** What tells one file from another: its path, and of one that a plugin keeps its key there, whatever it is called now. */
+export const sameAs = (path: string): string => (ownOf(path) ? path.split('/').slice(0, 4).join('/') : path)
+
 /** Where a file is, for a person: its folder, or the plugin that keeps it and where it is there. */
 export function whereIs(path: string, plugins: readonly PluginInfo[] | null): { dir: string; name: string; whole: string } {
   const own = ownOf(path)

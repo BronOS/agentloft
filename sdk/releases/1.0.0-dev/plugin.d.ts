@@ -1090,6 +1090,8 @@ export interface Files {
     provideOwn(files: OwnFiles): Registration;
     /** Opens one of them, as `open` does a file of the project. Needs no right: it shows what is yours. */
     openOwn(key: string, options?: OpenOwnOptions): Promise<void>;
+    /** Gives the person a copy of one, as a download: an ordinary file, which is no longer yours to protect. After a click, as `openOwn`. */
+    saveOwn(key: string, options?: ShowFileOptions): Promise<void>;
     /** Says that one has other content now, or is gone, by another way than `write`: tabs that show it read it again. */
     ownChanged(key: string): Promise<void>;
     /** Reads a file outside the grants under core's one rule for that, read-only, 16 MiB. Needs `files.outside`. */

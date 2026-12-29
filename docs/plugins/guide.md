@@ -225,6 +225,7 @@ ctx.files.provideOwn({
   write: async (key, bytes, { revision }) => newStat,            // over `revision` and no other
 })
 await ctx.files.openOwn(key)       // after a click, as `open`
+await ctx.files.saveOwn(key)       // a copy for the person, as a download; after a click too
 await ctx.files.ownChanged(key)    // it changed by another way than `write`, or is gone
 ```
 
