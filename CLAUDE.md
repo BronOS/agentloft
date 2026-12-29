@@ -53,9 +53,10 @@ the tree and on a terminal. The owner tried the editor and the tree on 2026-12-2
 downloads on 2026-12-27, in Safari and in the desktop app: all work; on 2026-12-28, in the installed 0.3.0,
 a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Notes on a file in an overlay, sent to an
 agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the person's login shell (ADR 0062) are in
-0.4.0; the owner tried both on 2026-12-28. Open items
-are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and no
-plugin for people (Step 4). The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
+0.4.0; the owner tried both on 2026-12-28. What the plugins of Step 4 need is in 0.5.0 (ADRs 0063 to 0069): plugins that call each
+other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. Open items
+are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
+plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
 
 ## Layout

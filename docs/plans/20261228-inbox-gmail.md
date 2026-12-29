@@ -254,14 +254,14 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - Create: `agentloft-inbox/` (`plugin.json`, `backend/{main.ts,sources,items,state,search}.js`, `test/`,
   `deno-test/`)
 
-- [ ] collects `inbox-feed` from the sources on in the project; an event that comes while a list is being read is not lost; a
+- [x] collects `inbox-feed` from the sources on in the project; an event that comes while a list is being read is not lost; a
       source that is gone, stopped or slow never holds up the others
-- [ ] every item is checked and cut as the contract says, bad ones counted on the source's line
-- [ ] snooze by item and `rev`: it comes back at its time, or sooner when something new happens; Undo for Mark read and for
+- [x] every item is checked and cut as the contract says, bad ones counted on the source's line
+- [x] snooze by item and `rev`: it comes back at its time, or sooner when something new happens; Undo for Mark read and for
       snooze; search over what is loaded
-- [ ] `keepRunning`, so the badge is right with the panel closed; no net capability at all; it sees no full text
-- [ ] tests with `testkit/inbox-feed/` and made-up sources: reconnect, a lying source, 1,000 items
-- [ ] suites green
+- [x] `keepRunning`, so the badge is right with the panel closed; no net capability at all; it sees no full text
+- [x] tests with `testkit/inbox-feed/` and made-up sources: reconnect, a lying source, 1,000 items
+- [x] suites green
 
 ### Task 9: Inbox: the screen [model: opus]
 

@@ -1,25 +1,30 @@
-# Handoff: what is next (2026-12-28, 0.4.0 with notes on a file is released)
+# Handoff: what is next (2026-12-29, 0.5.0 with what Inbox, Team and Vault need)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
 ## Next
 
-1. The owner runs 0.4.0 since 2026-12-28 and has tried all of files' main parts: a path opens by ⌘-click in a Claude tab
-   (a plain click is Claude Code's own), and a picture dropped on it arrives. A drop on a real Codex tab is not tried.
-2. Whether files open in an overlay by default the owner decides later.
-3. (In work since 2026-12-28.) Inbox with Gmail, Google Chat, Jira, Calendar and Secretary comes first (the owner, 2026-12-28), on the branch `inbox`:
-   the mock-up `docs/ux/screens/inbox.html` and the design `docs/design/022-inbox/design.md` are approved. The plan of the first part, Inbox with Gmail, is `docs/plans/20261228-inbox-gmail.md`.
-4. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until
-   it works.
+1. The owner tries Inbox and Gmail, first with made-up mails in a throwaway copy, then with his own Gmail. They are plugins in
+   repositories of their own (`../agentloft-inbox`, `../agentloft-gmail`) and need 0.5.0. Then Secretary, Google Chat and Jira,
+   Calendar (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
+2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault's is `use-a-card` of `../agentloft-vault`. The owner tries
+   `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
+3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
+4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
-## In main for the next release: what Team needs (2026-12-29)
+## 0.5.0: what the plugins of Step 4 need
 
-`rooms.remove` with `close`, and `cwd` and `mode` for an agent a plugin opens (ADR 0069), beside what Inbox and Vault brought. Team's
-own half is the branch `let-go` of `../agentloft-team`; its messages say "agentloft 0.5". The owner tries `aloft team fire`, a
-member in a worktree and Code Mode after the update: no real agent has run them yet.
+The owner gave his yes to the release on 2026-12-29, before the last tests ended, and before he had tried Inbox.
+- Plugins call each other, hand on the person's click and keep running (ADRs 0063, 0064); core's notes work on a plugin's page
+  (ADR 0065); a press in a plugin's page counts in Chrome and by touch (ADR 0067).
+- The tabs are the head of the centre's card (ADR 0066).
+- A service call names the agent behind it (ADR 0068); a plugin lets go of the members it opened, and opens one in a folder and a
+  mode (ADR 0069).
 
-The suites on the Mac before the merge, all green: `cargo test` 2,179; the client 1,287; the SDK 294; the desktop's own 148 and
-66 of its windows; Playwright 1,065 in Chromium and WebKit.
+The suites on the Mac, all green: `cargo test` 2,179; the client 1,287; the SDK 294; the desktop's own 148 and 66 of its windows;
+Playwright: Chromium 583, plugin pages in a process of their own 62, WebKit in the 1,065 of both engines that the Team session
+counted on the same code before its merge. The tests of Gmail, Inbox, Team and Vault pass on it in Chromium.
+Not verified: dragging the window by its title row by hand, web pages while a panel opens in the desktop app, a real phone.
 
 ## 0.4.0: notes on a file, and two fixes in terminals
 
