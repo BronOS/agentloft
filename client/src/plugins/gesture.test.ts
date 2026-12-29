@@ -137,3 +137,21 @@ it('an act is taken once for what this window does by itself, also when the brow
   b.wait(ACTIVE_MS + 1)
   expect(b.take()).toBe(false)
 })
+
+it('something may still come of an act: of core’s own control while the browser speaks of it, of one in a page for two seconds', () => {
+  let now = 0
+  const at = { isActive: true, hasBeenActive: true }
+  const acts = new Acts({ userActivation: at })
+  expect(acts.waits(now)).toBe(false)
+  acts.of(true, false, now)
+  expect([acts.waits(now), acts.waits(now + 2000), acts.waits(now + 2001)]).toEqual([true, true, false])
+  acts.came()
+  now = 10_000
+  acts.own(now)
+  expect([acts.waits(now + ACTIVE_MS), acts.waits(now + ACTIVE_MS + 1)]).toEqual([true, false])
+  acts.came()
+  expect(acts.waits(now)).toBe(false)
+  // Pressed, and nothing sent for it yet.
+  acts.pressed(now)
+  expect(acts.waits(now)).toBe(false)
+})

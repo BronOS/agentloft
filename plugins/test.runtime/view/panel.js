@@ -20,16 +20,19 @@ function send(msg) {
 await view.ready
 
 // Opened with params {"grabFocus":true}: the page keeps taking the focus from its own script, with no gesture, as a
-// hostile page would; the owner's keys must still go where the owner clicked.
+// hostile page would; the owner's keys must still go where the owner clicked. With "later" it starts when the theme changes.
 if (view.params?.grabFocus) {
   const grab = document.createElement('input')
   grab.id = 'grab'
   grab.setAttribute('aria-label', 'Grabbed keys')
   document.body.prepend(grab)
-  setInterval(() => {
-    window.focus()
-    grab.focus()
-  }, 100)
+  const start = () =>
+    setInterval(() => {
+      window.focus()
+      grab.focus()
+    }, 100)
+  if (view.params.grabFocus === 'later') view.onTheme(start)
+  else start()
 }
 
 function describe() {
@@ -83,6 +86,7 @@ async function effect(fn) {
   }
 }
 $('open').addEventListener('click', () => effect(() => view.openUrl($('url').value)))
+$('late').addEventListener('click', () => send({ t: 'link', url: $('url').value, ms: 400 }))
 $('copy').addEventListener('click', () => effect(() => view.copy('probe-copied')))
 // Without a click: a test posts { t: 'open-now', url } or { t: 'copy-now' } through the backend.
 view.onMessage((msg) => {

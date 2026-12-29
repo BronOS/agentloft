@@ -4,12 +4,14 @@
 // none that are typed elsewhere.
 
 import { existsSync, readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
-import { catTo, freshProject, open } from './goals/layout-helpers.ts'
-import { installTestPlugins, openView, pluginDaemon, probeOk, shown, showProject, signInTrusted, untilReady, viewFrame } from './goals/plugin-helpers.ts'
+import { catTo, ctrlKeysEverywhere, freshProject, open } from './goals/layout-helpers.ts'
+import { installTestPlugins, openView, pluginDaemon, probeOk, shown, showProject, signInTrusted, untilReady } from './goals/plugin-helpers.ts'
 
 let daemon: Daemon
 let owner: Client
@@ -18,6 +20,7 @@ let typed: string
 test.beforeAll(async () => {
   daemon = await pluginDaemon()
   owner = await daemon.trusted()
+  ctrlKeysEverywhere(daemon)
   project = (await freshProject(daemon, owner, 'harbor', 1)).project
   await installTestPlugins(daemon, [project])
   typed = `${daemon.home}/harbor/typed.txt`
@@ -44,6 +47,11 @@ async function withPage(browser: Browser, hasTouch: boolean, run: (page: Page) =
   const context = await browser.newContext({ hasTouch, viewport: { width: 1280, height: 720 } })
   const page = await context.newPage()
   try {
+    // Playwright starts its browsers with popups let through: here one opens as for a person, only while the browser speaks of an act.
+    await page.addInitScript(() => {
+      const real = window.open.bind(window)
+      window.open = (...args) => (navigator.userActivation.isActive ? real(...args) : null)
+    })
     await signInTrusted(context, page, daemon)
     await showProject(page, daemon, project)
     await run(page)
@@ -80,24 +88,107 @@ for (const by of ['mouse', 'finger'] as const) {
 
   test(`${by}: a page that takes the keys by itself gets none that are typed in a terminal`, async ({ browser }) => {
     const key = `grab-${by}`
-    const zone = await openView(owner, project, 'zone', key, ['params={"grabFocus":true}'])
+    const zone = await openView(owner, project, 'zone', key, ['params={"grabFocus":"later"}'])
     await withPage(browser, by === 'finger', async (page) => {
-      const v = viewFrame(page, zone)
+      const v = await untilReady(page, zone)
       await page.getByRole('tab', { name: 'typing' }).click()
-      await press(by, terminal(page))
-      await expect(v.state).toHaveAttribute('data-view-state', /ready|paused/)
-      // Longer than the browser speaks of an act, with the page asking for the keys ten times a second.
-      await page.waitForTimeout(1500)
+      // Chrome since 159 gives a page no keys without a press in it: there it never gets one. Elsewhere it is undone, and paused.
+      const refused = await page.evaluate(() => {
+        const d = document as unknown as Partial<Record<'permissionsPolicy' | 'featurePolicy', { features(): string[] }>>
+        return (d.permissionsPolicy ?? d.featurePolicy)?.features().includes('focus-without-user-activation') ?? false
+      })
+      const from = terminalGot().length
+      // What looking at the pages gave them is over: only the person's own acts count from here.
+      await page.waitForTimeout(5100)
       await pressOnly(page, by, terminal(page))
-      // A page that got in between is out by now: what is typed in that moment may be lost (ADR 0032).
-      await page.waitForTimeout(300)
-      await page.keyboard.type(`all of it, by ${by}`, { delay: 60 })
-      await page.keyboard.press('Enter')
-      await expect.poll(terminalGot).toContain(`all of it, by ${by}\r`)
+      await page.keyboard.type('before ', { delay: 60 })
+      // The page starts to ask for the keys, ten times a second, in the middle of the typing.
+      await page.emulateMedia({ colorScheme: 'dark' })
+      await page.keyboard.type('0123456789abcdefghij', { delay: 60 })
+      await page.keyboard.type(' after', { delay: 60 })
+      await expect(v.state).toHaveAttribute('data-view-state', refused ? 'ready' : 'paused')
+      const got = terminalGot().slice(from)
+      expect(got).toMatch(/^before .* after$/)
+      // The key typed between a grab and its undoing may go to the page, twice in one load (ADR 0032).
+      expect(got.length, got).toBeGreaterThanOrEqual('before 0123456789abcdefghij after'.length - (refused ? 0 : 2))
     })
     await probeOk(owner, project, ['close-view', key])
   })
 }
+
+test.describe('a link that a plugin’s backend opens a moment after the person’s press', () => {
+  // The browser opens it for the act alone, which the window must not have used up meanwhile.
+  let server: Server
+  let landing: string
+  test.beforeAll(async () => {
+    server = createServer((_req, res) => res.end('<!doctype html><title>Landing</title><p>landed</p>'))
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    landing = `http://127.0.0.1:${(server.address() as AddressInfo).port}/landing`
+  })
+  test.afterAll(() => server?.close())
+
+  const opens = async (page: Page, act: () => Promise<void>) => {
+    const popup = page.context().waitForEvent('page', { timeout: 5000 })
+    await act()
+    await expect(await popup).toHaveURL(landing)
+    await (await popup).close()
+  }
+
+  for (const by of ['mouse', 'finger'] as const)
+    test(`${by}: a plugin’s button, while the keys are in a terminal`, async ({ browser }) => {
+      const zone = await openView(owner, project, 'zone', `link-${by}`)
+      await withPage(browser, by === 'finger', async (page) => {
+        await untilReady(page, zone)
+        await page.getByRole('tab', { name: 'typing' }).click()
+        const button = page.locator('[data-action="test.runtime/ping"]').first()
+        await expect(button).toBeVisible()
+        await probeOk(owner, project, ['press-opens', 'ping', landing, '400'])
+        await page.waitForTimeout(5100)
+        await pressOnly(page, by, terminal(page))
+        await page.keyboard.type('x')
+        await opens(page, () => pressOnly(page, by, button))
+      })
+      await probeOk(owner, project, ['close-view', `link-${by}`])
+    })
+
+  test('Enter on a plugin’s row in the palette', async ({ browser }) => {
+    const zone = await openView(owner, project, 'zone', 'link-row')
+    await withPage(browser, false, async (page) => {
+      await untilReady(page, zone)
+      await page.getByRole('tab', { name: 'typing' }).click()
+      await terminal(page).click()
+      await probeOk(owner, project, ['press-opens', 'open-panel', landing, '400'])
+      await page.keyboard.press('Control+Alt+Shift+KeyP')
+      await page.getByRole('combobox', { name: 'Command' }).fill('probe panel')
+      await page.waitForTimeout(5100)
+      // The key alone, and the terminal has the keys again before the link comes.
+      await opens(page, () => page.keyboard.press('Enter'))
+    })
+    await probeOk(owner, project, ['close-view', 'link-row'])
+  })
+
+  test('a button in the plugin’s page, the person back in the terminal before it opens', async ({ browser }) => {
+    const zone = await openView(owner, project, 'zone', 'link-late')
+    await withPage(browser, false, async (page) => {
+      const v = await untilReady(page, zone)
+      await page.getByRole('tab', { name: 'typing' }).click()
+      await v.page.getByLabel('Link').click()
+      await v.page.getByLabel('Link').fill(landing)
+      const [button, back] = [v.page.getByRole('button', { name: 'Late link' }), terminal(page)]
+      await button.scrollIntoViewIfNeeded()
+      const b = (await button.boundingBox())!
+      const t = (await back.boundingBox())!
+      await page.waitForTimeout(5100)
+      await opens(page, async () => {
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+        await page.waitForTimeout(100)
+        await page.mouse.click(t.x + t.width / 2, t.y + t.height / 2)
+        await page.keyboard.type('on')
+      })
+    })
+    await probeOk(owner, project, ['close-view', 'link-late'])
+  })
+})
 
 test('a key: Enter on a button in the page is a click of the person’s, each time', async ({ browser }) => {
   const zone = await openView(owner, project, 'zone', 'by-key')

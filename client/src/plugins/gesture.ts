@@ -11,6 +11,9 @@ export function gesture(nav: Activation | undefined = globalThis.navigator): boo
 /** The longest an act activates a window, in ms (5 s in Chromium, WebKit and Firefox). */
 export const ACTIVE_MS = 5000
 
+/** For how long after an act in a page something may still come of it from its backend: as long as a click may be handed on (ADR 0063). */
+const COMES_MS = 2000
+
 /**
  * The person's acts in this window's pages, counted. One act is good for one thing (one file, one question), however many
  * messages a page posts for it: the daemon goes by the number. The browser says "active" for seconds after an act, and says
@@ -28,6 +31,8 @@ export class Acts {
   #at = -Infinity
   /** The person's last press was on core's own control: the act that the browser speaks of then is no page's. */
   #own = false
+  /** When that was. */
+  #ownAt = -Infinity
   readonly #nav: Activation | undefined
 
   constructor(nav?: Activation) {
@@ -55,8 +60,15 @@ export class Acts {
   }
 
   /** The person pressed a control of core's that goes to a plugin (its button, its row in the palette): no page counts it. */
-  own(): void {
+  own(now = performance.now()): void {
     this.#own = true
+    this.#ownAt = now
+  }
+
+  /** Something may still come of the last act: a link that a plugin's backend opens for it needs the browser's word then. */
+  waits(now = performance.now()): boolean {
+    if (this.#own) return now - this.#ownAt <= ACTIVE_MS
+    return !this.#spent && this.#sent === this.#n && now - this.#at <= COMES_MS
   }
 
   #count(active: boolean, now: number): number | undefined {

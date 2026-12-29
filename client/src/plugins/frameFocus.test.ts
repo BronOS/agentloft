@@ -285,10 +285,12 @@ describe('focus entering a plugin’s frame', () => {
     const word = { userActivation: { isActive: false, hasBeenActive: true } }
     /** The browser's word of an act, until this window uses it up. */
     const act = (on: boolean) => (word.userActivation.isActive = on)
+    let waits = false
     const guard = (refuses: boolean, hides = false) => {
       off?.()
+      waits = false
       act(false)
-      off = guardFrameFocus(document, { activation: word, refuses, hides, spend: () => act(false) })
+      off = guardFrameFocus(document, { activation: word, refuses, hides, spend: () => act(false), waits: () => waits })
     }
 
     it('a press in the page is known by the browser’s word, each time the person comes back to it', { timeout: 2000 }, () => {
@@ -370,6 +372,7 @@ describe('focus entering a plugin’s frame', () => {
       vi.advanceTimersByTime(200)
       expect(document.activeElement).toBe(term)
       // Once it showed the pointer over a page, it does so for each press: the word alone is not enough.
+      frame.setAttribute('sandbox', 'allow-scripts')
       over(frame)
       over(term)
       act(true)
@@ -377,6 +380,27 @@ describe('focus entering a plugin’s frame', () => {
       expect(document.activeElement).toBe(term)
       expect(g.all).toEqual([frame, frame])
       g.stop()
+    })
+
+    it('uses no act up that something may still come of, nor one that took the keys out of the field', { timeout: 2000 }, () => {
+      guard(true, true)
+      term.focus()
+      vi.advanceTimersByTime(1)
+      waits = true
+      act(true)
+      term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(true)
+      waits = false
+      const button = document.body.appendChild(document.createElement('button'))
+      pointer('pointerdown', 'mouse', button)
+      button.focus()
+      pointer('pointerup', 'mouse', button)
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(true)
+      term.focus()
+      vi.advanceTimersByTime(1)
+      expect(word.userActivation.isActive).toBe(false)
     })
 
     it('a tap in a page that brought no focus is no press once the person typed here', { timeout: 2000 }, () => {

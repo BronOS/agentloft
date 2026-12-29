@@ -15,6 +15,8 @@ import type { Bridge } from '@agentloft/sdk/bridge.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 
 const FRAME = '.vframe iframe, .vframe webview'
+/** A plugin's own page. A page of the Browser is in a frame of agentloft's own, without a sandbox. */
+const PLUGIN_FRAME = '.vframe iframe[sandbox]'
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
 
 /** Who hears of a frame whose page took the focus on its own: its view pauses it. */
@@ -133,6 +135,8 @@ export interface GuardOptions {
   /** The browser's word of an act, how to use it up, and whether it keeps pages from the focus (tests replace them). */
   activation?: Activation
   spend?: () => void
+  /** Whether something may still come of the person's last act, which needs the browser's word. */
+  waits?: () => boolean
   refuses?: boolean
   /** Whether this browser may keep a page's frame in another process, and so the pointer over it from this window. */
   hides?: boolean
@@ -180,9 +184,10 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   const refuses = o.refuses ?? refusesGrabs(doc)
   const hides = o.hides ?? /\bChrome\//.test(win.navigator.userAgent)
   const spend = o.spend ?? (() => acts.spend())
-  /** The person's last press here was a finger's, or there is nothing else to press with. */
+  const waits = o.waits ?? (() => acts.waits())
+  /** The person's last press here was a finger's or a pen's, or there is nothing else to press with. */
   let finger = win.matchMedia?.('(hover: none)').matches ?? false
-  /** The pointer was seen over a page's frame: it always is, then. */
+  /** The pointer was seen over a plugin's frame: it always is, then. Over a page of the Browser it is seen anyway: its outer frame is ours. */
   let seen = false
   const byWordHere = () => finger || (hides && !seen)
   blind = byWordHere
@@ -193,9 +198,12 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   const doubtful = () => !o.pressedIn && (leftover || byWordHere())
   /** The keys are where the person types, and the act that brought them there is not used up yet: a page's it is not. */
   let due = 0
+  const typing = () => was?.matches(TYPED_IN) === true && doc.activeElement === was
   const settle = () => {
-    win.clearTimeout(due)
     due = 0
+    // It was for something else (a button, a menu that closed), or a link may still come of it: the person's link is worth more than
+    // what a page may do meanwhile.
+    if (!typing() || waits()) return
     leftover = false
     spend()
   }
@@ -204,10 +212,9 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     win.clearTimeout(due)
     due = win.setTimeout(settle, ms)
   }
-  const typing = () => was?.matches(TYPED_IN) === true && doc.activeElement === was
   let down = false
   const onPress = (e: PointerEvent) => {
-    finger = e.pointerType === 'touch'
+    finger = e.pointerType !== 'mouse'
     down = true
     if (typing() && doubtful()) typesHere(HELD_MS)
   }
@@ -221,7 +228,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   }
 
   const onOver = (e: PointerEvent) => {
-    if (e.target instanceof win.Element && e.target.matches(FRAME)) seen = true
+    if (e.target instanceof win.Element && e.target.matches(PLUGIN_FRAME)) seen = true
     if (e.target !== over) typed = false
     over = e.target
   }

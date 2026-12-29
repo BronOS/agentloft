@@ -185,6 +185,7 @@ export default definePlugin({
         case 'link':
           // The page's own openUrl is the gesture path; this is the backend's, for the cause's client.
           try {
+            await new Promise((r) => setTimeout(r, Number(msg.ms ?? 0)))
             await ctx.links.open(String(msg.url), { client: instance.from.client })
             await instance.post({ t: 'link', ok: true })
           } catch (e) {
@@ -222,10 +223,18 @@ export default definePlugin({
 
     // ── Actions: each press is recorded with its target and `From`, and counted per action ──
     const presses = new Map<string, number>()
+    /** What the next press of an action opens, and after how long, for the client it was pressed in. */
+    const opens = new Map<string, { url: string; ms: number }>()
     for (const id of ['ping', 'hover', 'file-tool', 'open-panel', 'tab-menu', 'switch']) {
       ctx.actions.on(id, async (target: ActionTarget, from: From) => {
         saw(`action:${id}`, from, target)
         presses.set(id, (presses.get(id) ?? 0) + 1)
+        const link = opens.get(id)
+        if (link) {
+          opens.delete(id)
+          await new Promise((r) => setTimeout(r, link.ms))
+          return void (await ctx.links.open(link.url, from.client === undefined ? {} : { client: from.client }))
+        }
         if (id === 'open-panel') {
           await ctx.views.open({ view: 'panel', host: 'overlay', key: 'palette', focus: 'take' })
         }
@@ -514,6 +523,10 @@ export default definePlugin({
         } catch (e) {
           return fail(e)
         }
+      },
+      async 'press-opens'(a) {
+        opens.set(a[0], { url: a[1], ms: Number(a[2] ?? 0) })
+        return { ok: true }
       },
       async presses() {
         return { ok: true, presses: Object.fromEntries(presses) }
