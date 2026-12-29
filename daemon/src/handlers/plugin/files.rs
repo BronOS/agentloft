@@ -10,12 +10,13 @@ use std::sync::{Arc, LazyLock};
 
 use agentloft_protocol::{
     CallId, Effect, Empty, ErrorCode, FileRoot, HostFilesList, HostFilesListParams, HostFilesListResult,
-    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenWith, HostFilesPathParams, HostFilesRead, HostFilesReadOutside,
-    HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult, HostFilesRemove, HostFilesRename,
-    HostFilesRenameParams, HostFilesReveal, HostFilesSearch, HostFilesSearchParams, HostFilesSearchResult,
-    HostFilesShowParams, HostFilesShowTypes, HostFilesStat, HostFilesStatResult, HostFilesTrash, HostFilesTrashParams,
-    HostFilesTrashResult, HostFilesWatch, HostFilesWrite, HostFilesWriteParams, ProjectId, RevisionResult, StreamId,
-    SubId, SubResult, TrashAnswer, TrashAskData, WireError,
+    HostFilesMakeFolder, HostFilesOpen, HostFilesOpenOwn, HostFilesOpenWith, HostFilesOwnChanged, HostFilesPathParams,
+    HostFilesRead, HostFilesReadOutside, HostFilesReadOutsideParams, HostFilesReadParams, HostFilesReadResult,
+    HostFilesRemove, HostFilesRename, HostFilesRenameParams, HostFilesReveal, HostFilesSaveOwn, HostFilesSearch,
+    HostFilesSearchParams, HostFilesSearchResult, HostFilesShowParams, HostFilesShowTypes, HostFilesStat,
+    HostFilesStatResult, HostFilesTrash, HostFilesTrashParams, HostFilesTrashResult, HostFilesWatch, HostFilesWrite,
+    HostFilesWriteParams, PLUGIN_FILE, ProjectId, RevisionResult, StreamId, SubId, SubResult, TrashAnswer,
+    TrashAskData, WireError,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -23,6 +24,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::links::cause_client;
 use crate::access::Identity;
+use crate::files::own::{self, Own};
 use crate::plugins::click::{Click, Use};
 use crate::plugins::fence::{FILE_MAX, Refusal, RelPath, Root};
 use crate::plugins::fetch::Slots;
@@ -93,6 +95,24 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<HostFilesOpenWith>(|s, caller, p| {
         show(s, caller, p, |project, path| Effect::OpenFileWith { project, path })
+    });
+    r.add::<HostFilesOpenOwn>(|s, caller, p| {
+        let (place, keep) = (p.place, p.keep);
+        own_effect(s, caller, p.project, &p.key, p.client, |project, path| Effect::OpenFile {
+            project,
+            path,
+            line: None,
+            place,
+            keep,
+        })
+    });
+    r.add::<HostFilesSaveOwn>(|s, caller, p| {
+        own_effect(s, caller, p.project, &p.key, p.client, |project, path| Effect::DownloadFile { project, path })
+    });
+    r.add::<HostFilesOwnChanged>(|s, caller, p| {
+        let key = host_of(&caller.identity).map_err(HandlerError)?;
+        own::tell(s, &Own { plugin: key.plugin, key: p.key }, key.project.as_ref(), None);
+        Ok(Empty {})
     });
     r.add::<HostFilesReveal>(|s, caller, p| show(s, caller, p, |project, path| Effect::RevealFile { project, path }));
     r.add::<HostFilesShowTypes>(|s, caller, p| {
@@ -444,6 +464,32 @@ async fn trash(
     Ok(HostFilesTrashResult { trashed: true })
 }
 
+/// An effect on a file the plugin itself keeps (ADR 0070), in the window of the person's click: one file for one click.
+fn own_effect(
+    s: &State,
+    caller: &Caller,
+    project: Option<ProjectId>,
+    key: &str,
+    client: u32,
+    effect: impl FnOnce(ProjectId, String) -> Effect,
+) -> Result<Empty, HandlerError> {
+    let me = host_of(&caller.identity).map_err(HandlerError)?;
+    if !own::is_key(key) {
+        return Err(HandlerError::bad_params("a file's key is 1 to 100 letters, digits, dots, dashes or underscores"));
+    }
+    let client = cause_client(caller.cause().as_ref(), client).map_err(HandlerError)?;
+    let project = project.or(me.project).ok_or_else(|| {
+        HandlerError(WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject"))
+    })?;
+    let path = Own { plugin: me.plugin.clone(), key: key.to_string() }.address();
+    let act = click_of(s, &caller.identity, caller.cause_call());
+    s.plugins
+        .effects
+        .send_once(ConnectionId(client), effect(project, path), &me.plugin, act.as_deref())
+        .map_err(HandlerError)?;
+    Ok(Empty {})
+}
+
 /// Has the window of the person's click do something with a file of the project. The path goes to that window as the
 /// plugin gave it: the window asks the daemon about it as the person, and the plugin does not hear what came of it.
 pub(super) fn show(
@@ -453,12 +499,16 @@ pub(super) fn show(
     effect: impl FnOnce(ProjectId, String) -> Effect,
 ) -> Result<Empty, HandlerError> {
     let key = host_of(&caller.identity).map_err(HandlerError)?;
+    // Only a file beneath the project, whatever a window would take: a file some plugin keeps itself is asked for by its own
+    // plugin alone, by its key.
+    if p.path.starts_with(PLUGIN_FILE) {
+        return Err(HandlerError(Refusal::Outside.wire()));
+    }
+    RelPath::parse(&p.path).map_err(|e| HandlerError(e.wire()))?;
     let client = cause_client(caller.cause().as_ref(), p.client).map_err(HandlerError)?;
     let project = p.project.or(key.project).ok_or_else(|| {
         HandlerError(WireError::new(ErrorCode::BadParams, "an app plugin names the project").because("noProject"))
     })?;
-    // Only a file beneath the project, whatever a window would take.
-    RelPath::parse(&p.path).map_err(|e| HandlerError(e.wire()))?;
     let act = click_of(s, &caller.identity, caller.cause_call());
     s.plugins
         .effects

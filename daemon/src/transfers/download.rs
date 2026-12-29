@@ -22,6 +22,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use super::own::Kept;
 use super::tokens::{TTL, Tokens};
 use super::unseen;
 use super::upload::numbered;
@@ -67,6 +68,8 @@ pub struct Wanted {
     pub folder: bool,
     /// The bytes of its files.
     pub size: u64,
+    /// A plugin keeps it itself: these are its bytes, and it is at no spot.
+    pub own: Option<Kept>,
 }
 
 /// Why a download ended before its end.
@@ -384,6 +387,12 @@ impl Taken {
         sink.say(DownloadState::Running);
         opened.send(sending).map_err(|_| End::Cancelled)?;
         match source {
+            Source::Own(kept) => {
+                for chunk in kept.0.chunks(CHUNK) {
+                    gauge.read.set(gauge.read.get() + chunk.len() as u64);
+                    sink.write_all(chunk)?;
+                }
+            }
             Source::File(file, mark) => write_file(&file, &mark, &mut sink)?,
             Source::Folder(root, top, name) => write_folder(&root, &top, &name, &gauge, &mut sink)?,
         }
@@ -425,6 +434,7 @@ fn body(
 // ---- what is read ---------------------------------------------------------------------------------------------------
 
 enum Source {
+    Own(Kept),
     File(File, Mark),
     /// With the name of its top folder in the .zip.
     Folder(Root, RelPath, String),
@@ -432,6 +442,9 @@ enum Source {
 
 impl Source {
     fn open(fence: &dyn Fence, wanted: &Wanted) -> Result<Source, End> {
+        if let Some(own) = &wanted.own {
+            return Ok(Source::Own(own.clone()));
+        }
         let root = wanted.spot.root(fence).map_err(|e| End::Failed(e.message))?;
         if wanted.folder {
             let name = wanted.name.strip_suffix(".zip").unwrap_or(&wanted.name).to_string();
@@ -444,6 +457,7 @@ impl Source {
 
     fn length(&self) -> Option<u64> {
         match self {
+            Source::Own(kept) => Some(kept.0.len() as u64),
             Source::File(_, mark) => Some(mark.size),
             Source::Folder(..) => None,
         }

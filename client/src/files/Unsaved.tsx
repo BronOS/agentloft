@@ -7,15 +7,18 @@ import { Dialog } from '../ui/dialog.tsx'
 import { Notice, type NoticeAction } from '../ui/kit.tsx'
 import type { Documents, DocView } from './documents.ts'
 import { focusFile } from './keys.ts'
-import { parts, sizeWords } from './names.ts'
+import { ownOf, parts, sizeWords } from './names.ts'
 import { SHOW_ONLY, whyNot } from './saving.ts'
+
+/** As the bar says it; a screen reader too. */
+export const CHANGED = 'Changed on disk just now'
 
 /** The bar's word. */
 export function stateWords(doc: DocView | null, live: boolean): string {
   if (!doc) return ''
   if (doc.conflict || (doc.unsaved && doc.failed)) return 'Not saved'
   if (doc.unsaved) return live ? 'Editing…' : 'Not saved yet'
-  return doc.said === 'saved' ? 'Saved' : doc.said === 'changed' ? 'Changed on disk just now' : ''
+  return doc.said === 'saved' ? 'Saved' : doc.said === 'changed' ? CHANGED : ''
 }
 
 const LOOSE = 'This browser keeps no copy of it: copy your text before you close or reload the window.'
@@ -45,6 +48,8 @@ function Note({ file, children }: { file: number; children: ReactNode }): ReactN
 export function FileNotice({ f, doc, docs, live, compare, close, project, allow }: { f: FileInfo; doc: DocView; docs: Documents; live: boolean; compare: () => void; close: () => void; project: string; allow: (folder: string) => void }): ReactNode {
   const c = doc.conflict
   const loose = doc.loose ? LOOSE : null
+  // Kept by a plugin: there is no disk to speak of, and only the plugin makes such a file.
+  const own = ownOf(f.path)
   const say = (tone: 'warn' | 'error', title: string, text: readonly (string | null)[], actions: NoticeAction[]) => (
     <Note file={f.id}>
       <Notice tone={tone} title={title} actions={actions}>
@@ -78,8 +83,8 @@ export function FileNotice({ f, doc, docs, live, compare, close, project, allow 
   const second = c.other === null ? null : `A second text, written at the same moment, is beside it as ${c.other}.`
   const { disk } = c
   if (disk === 'gone') {
-    return say('warn', 'This file is gone', [`${f.path} was deleted, moved or renamed.`, second, loose ?? 'Your text is kept here until you choose.'], [
-      { label: 'Save it again', primary: true, onClick: then(() => docs.keepMine(f, 'gone')) },
+    return say('warn', 'This file is gone', [`${own?.name ?? f.path} was deleted${own ? '' : ', moved or renamed'}.`, second, loose ?? 'Your text is kept here until you choose.'], [
+      ...(own ? [] : [{ label: 'Save it again', primary: true, onClick: then(() => docs.keepMine(f, 'gone')) }]),
       {
         label: 'Close without saving',
         onClick: () => {
@@ -92,23 +97,23 @@ export function FileNotice({ f, doc, docs, live, compare, close, project, allow 
   const choices: NoticeAction[] = [
     ...(disk.text === null ? [] : [{ label: 'Compare', primary: true, onClick: compare }]),
     { label: 'Keep mine', onClick: then(() => docs.keepMine(f, disk)) },
-    { label: 'Take the one on disk', onClick: then(() => docs.take(f)) },
+    { label: own ? 'Take the saved one' : 'Take the one on disk', onClick: then(() => docs.take(f)) },
   ]
   if (c.draft !== null) {
     const since = disk.revision === doc.base.revision ? 'The file is as it was then.' : 'The file has changed on disk since.'
     return say('warn', 'Text you typed here was not saved', [`It is from ${when.format(c.draft)}. ${since}`, second, loose ?? 'Nothing is saved until you choose.'], choices)
   }
-  return say('warn', disk.text === null ? 'This file is not text any more' : 'This file changed on disk while you were typing', ['Nothing was overwritten.', second, loose ?? 'Your text is kept here until you choose.'], choices)
+  return say('warn', disk.text === null ? 'This file is not text any more' : own ? 'This file was changed elsewhere while you were typing' : 'This file changed on disk while you were typing', ['Nothing was overwritten.', second, loose ?? 'Your text is kept here until you choose.'], choices)
 }
 
 /** An opener that writes cannot change this file: why. */
-export function ReadOnly({ is }: { is: FilesReadResult }): ReactNode {
+export function ReadOnly({ is, own }: { is: FilesReadResult; own: boolean }): ReactNode {
   if (is.readOnly === undefined || is.readOnly === 'notText') return null
   const big = is.readOnly === 'tooBig'
   return (
     <div className="note">
       <Notice title={big ? `Read only: this file is ${sizeWords(is.size)}` : 'Read only'} quiet>
-        {big ? 'Files over 5 MB open for reading.' : whyNot(is.readOnly)}
+        {big ? own ? 'A plugin’s own files over 512 KB open for reading.' : 'Files over 5 MB open for reading.' : whyNot(is.readOnly)}
       </Notice>
     </div>
   )
@@ -118,7 +123,7 @@ export function ReadOnly({ is }: { is: FilesReadResult }): ReactNode {
 export function CloseUnsaved({ f, doc, docs, close }: { f: FileInfo; doc: DocView; docs: Documents; close: () => void }): ReactNode {
   const { name } = parts(f.path)
   const c = doc.conflict
-  const why = c === null ? (doc.failed ?? 'agentloft is not answering.') : c.disk === 'gone' ? 'The file is gone from the disk.' : c.draft !== null ? 'You have not chosen between it and the file on disk.' : 'The file changed on disk while you were typing.'
+  const why = c === null ? (doc.failed ?? 'agentloft is not answering.') : c.disk === 'gone' ? 'The file is gone.' : c.draft !== null ? 'You have not chosen between it and the saved one.' : 'The file was changed elsewhere while you were typing.'
   return (
     <Dialog
       open={doc.asking}

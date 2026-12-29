@@ -16,10 +16,10 @@ import type { FileAnswer, PageEdits, PageSide } from '../plugins/pageFile.ts'
 import type { LiveClient, Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileRead } from './bytes.ts'
-import { openDrafts, type Draft, type Drafts } from './drafts.ts'
+import { exceptOwn, openDrafts, type Draft, type Drafts } from './drafts.ts'
 import { notesFollow } from './notes/desk.ts'
 import { held } from './held.ts'
-import { parts } from './names.ts'
+import { parts, sameAs } from './names.ts'
 import { saveText } from './saving.ts'
 import {
   endsDiffer, found, fresh, giveUp, keep, landed, lineEnds, lost, missing, offered, refused, same, take, typed, unsaved,
@@ -157,7 +157,7 @@ export class Documents {
   constructor(session: Session, d: DocumentsDeps = {}) {
     this.#session = session
     this.#d = d
-    this.#drafts = d.drafts ?? openDrafts()
+    this.#drafts = exceptOwn(d.drafts ?? openDrafts())
     let off = nothing
     const live = (c: LiveClient | null) => {
       off()
@@ -762,7 +762,7 @@ export class Documents {
 
   #pane(f: Pick<FileInfo, 'project' | 'path'>): FileInfo | null {
     const files = this.#session.getView().model?.files ?? {}
-    return Object.values(files).find((x) => x.project === f.project && x.path === f.path) ?? null
+    return Object.values(files).find((x) => keyOf(x) === keyOf(f)) ?? null
   }
 
   /** A pane that another window closed, or gave to the next file, while something typed in it is not saved: the file opens
@@ -934,7 +934,7 @@ export class Documents {
   }
 }
 
-const keyOf = (f: Pick<FileInfo, 'project' | 'path'>) => `${f.project}\n${f.path}`
+const keyOf = (f: Pick<FileInfo, 'project' | 'path'>) => `${f.project}\n${sameAs(f.path)}`
 
 const all = new WeakMap<Session, Documents>()
 

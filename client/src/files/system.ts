@@ -21,13 +21,17 @@ export const REVEAL = app?.platform === 'mac' ? 'Reveal in Finder' : 'Show in fi
 
 /** Gives the person the file, or the folder as a .zip, and shows how that goes; it says itself why when it fails. Null in
  * the app on this computer: the file is here already, and Reveal shows it. `pressed`: when the person asked for it. */
-export const download = app
-  ? null
-  : (session: Session, project: string, path: string, pressed = performance.now()): Promise<void> =>
-      import('./downloads.tsx').then(
-        (m) => m.download(session, project, path, pressed),
-        () => toast(notLoaded('download'), { error: true }),
-      )
+export const download = app ? null : bring
+
+/** The same for a file a plugin keeps itself, in the app too: it is in no folder there to show. */
+export const saveCopy = bring
+
+function bring(session: Session, project: string, path: string, pressed = performance.now()): Promise<void> {
+  return import('./downloads.tsx').then(
+    (m) => m.download(session, project, path, pressed),
+    () => toast(notLoaded('download'), { error: true }),
+  )
+}
 
 function noUpload(paths: null[]): Uploaded {
   const message = notLoaded('upload')

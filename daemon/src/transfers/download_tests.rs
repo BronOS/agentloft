@@ -412,6 +412,7 @@ async fn so_many_at_once_and_no_more() {
         name: "a.md".into(),
         folder: false,
         size: 1,
+        own: None,
     };
     let now = Instant::now();
     for _ in 0..PER_CONNECTION {

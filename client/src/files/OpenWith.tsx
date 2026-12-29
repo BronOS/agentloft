@@ -12,7 +12,7 @@ import { toast } from '../ui/toast.tsx'
 import { documentsOf } from './documents.ts'
 import type { Held } from './FileBar.tsx'
 import { focusFile } from './keys.ts'
-import { parts } from './names.ts'
+import { ownOf, parts } from './names.ts'
 import { fileCommand, kindWords, openerKey, typedCommand } from './openers.ts'
 import { openInSystem } from './system.ts'
 
@@ -38,6 +38,8 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
   const [place, setPlace] = useState<FilePlace>(held === 'over' ? 'overlay' : 'tab')
   const [always, setAlways] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A program would need it on the disk (ADR 0070).
+  const own = ownOf(f.path) !== null
   const [error, setError] = useState<string | null>(null)
   const { id, generation, project, path } = f
   const [at] = useState(() => (id === undefined || generation === undefined ? { project, path } : { file: id, generation }))
@@ -76,7 +78,7 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
   const showing = openerKey(f.opener ?? has?.now ?? { kind: 'card' })
   // An app older than this page cannot open with the system's.
   const openers = (has?.openers ?? []).filter((o) => openInSystem || o.opener.kind !== 'system')
-  const pick = picked ?? (openers.length === 0 ? NEW : Math.max(0, openers.findIndex((o) => openerKey(o.opener) === showing)))
+  const pick = picked ?? (openers.length === 0 && !own ? NEW : Math.max(0, openers.findIndex((o) => openerKey(o.opener) === showing)))
   const chosen = openers[pick]
   const kind = pick === NEW ? has?.kind : chosen?.kind
   const runs = pick === NEW || chosen?.opener.kind === 'command'
@@ -130,7 +132,7 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
           <button type="button" onClick={close}>
             Cancel
           </button>
-          <button type="submit" form={form} className="al-primary" disabled={!has || busy}>
+          <button type="submit" form={form} className="al-primary" disabled={!has || busy || (pick !== NEW && !chosen)}>
             Open
           </button>
         </>
@@ -169,7 +171,7 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
                   </span>
                 </label>
               ))}
-              <div className="own">
+              {own ? null : <div className="own">
                 <label>
                   <input type="radio" name={`${form}o`} checked={pick === NEW} onChange={() => setPicked(NEW)} />
                   <span>A command</span>
@@ -190,7 +192,7 @@ export default function OpenWith({ f, held, onClose }: { f: OpenWithFile; held: 
                     setWrong(null)
                   }}
                 />
-              </div>
+              </div>}
             </fieldset>
             {wrong === null ? null : (
               <span className="al-error" id={`${form}e`} role="alert">

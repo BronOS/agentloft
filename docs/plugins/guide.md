@@ -213,6 +213,29 @@ await ctx.transfers.offer('src')
 - **`rename` takes open tabs along**, also when it moves a file or the folder above it, with what is typed in them and
   not saved yet. It is refused (`tabOpen`) when a tab still has a file of the new name open.
 
+### Files your plugin keeps itself
+
+A file that is not on the disk (sealed in `ctx.secrets`, in your storage) opens like any other, with what the person chose for its
+kind (ADR 0070):
+
+```ts
+ctx.files.provideOwn({
+  stat: async (key) => ({ name: 'server.pem', within: 'Staging', size, revision, write: true }),
+  read: async (key, { at, length, revision }) => bytes,          // exactly `length` bytes from `at`
+  write: async (key, bytes, { revision }) => newStat,            // over `revision` and no other
+})
+await ctx.files.openOwn(key)       // after a click, as `open`
+await ctx.files.saveOwn(key)       // a copy for the person, as a download; after a click too
+await ctx.files.ownChanged(key)    // it changed by another way than `write`, or is gone
+```
+
+- Call `provideOwn` when your plugin starts: a tab with such a file outlives a restart.
+- Refuse with `new AgentloftError('refused', '…', { reason })`: `notFound`, `stale` (not that revision any more) or `noSpace`. Your
+  words are not shown.
+- `write` comes about a second after the person stops typing, so keep an earlier version yourself if they may want it back.
+- Texts up to 512 KiB can be changed, files up to 16 MiB open. The bar says your plugin's name and `within`.
+- It is in no file, log or draft of agentloft's, and no agent, guest or command of the person's gets it. The plugin that opens it does.
+
 ### Another plugin's services
 
 A service is a named contract: one plugin `provides` it, others name it in `uses` (the project's pick answers) or in

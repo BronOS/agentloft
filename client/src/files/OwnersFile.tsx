@@ -25,9 +25,9 @@ import { FileBar } from './FileBar.tsx'
 import { FileCard, FileTrouble } from './FileCard.tsx'
 import type { PaneProps } from './FilePane.tsx'
 import { contentDrawn, fileWithKeys, focusFile } from './keys.ts'
-import { openerWords, parts } from './names.ts'
-import { download, openInSystem } from './system.ts'
-import { CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
+import { openerWords, ownOf, parts } from './names.ts'
+import { download, openInSystem, saveCopy } from './system.ts'
+import { CHANGED, CloseUnsaved, FileNotice, ReadOnly, stateWords } from './Unsaved.tsx'
 import { PlainText } from './PlainText.tsx'
 import { shownText, type ShownText } from './shownText.ts'
 import { viewOfFile } from './views.ts'
@@ -197,8 +197,9 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const { view, none } = useOpenersView(f)
   const { read, live, again } = useRead(f, none ? 'text' : 'facts', docs)
   const { name } = parts(f.path)
-  // Notes for an agent, only in an overlay (ADR 0061).
-  const desk = held === 'over' ? deskOf(f, model.files) : null
+  const own = ownOf(f.path) !== null
+  // Notes for an agent, only in an overlay (ADR 0061); what a plugin keeps itself goes to none (ADR 0070).
+  const desk = held === 'over' && !own ? deskOf(f, model.files) : null
   const listId = useId()
   const box = useRef<HTMLDivElement>(null)
   const atId = useId()
@@ -240,7 +241,8 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
   const notes = desk && sending ? { desk, sending } : null
   /** Closed or moved by the person, with notes that are still to send. */
   const kindly = (how: 'closed' | 'tab') => notes && saysKept(count(notes.desk.notes()), f.path, how)
-  const save = download ? () => void download!(session, project, path) : undefined
+  const bring = own ? saveCopy : download
+  const save = bring ? () => void bring(session, project, path) : undefined
 
   // An earlier window may have left a text for a file that is gone.
   const gone = read?.kind === 'gone' && write === true
@@ -257,7 +259,8 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
     if (drawn !== null) contentDrawn(id)
   }, [drawn, id])
 
-  const state = stateWords(doc, live)
+  const words = stateWords(doc, live)
+  const state = own && words === CHANGED ? 'Changed just now' : words
   const barIs = none ? is : paged?.generation === generation ? paged.is : null
   const compare = useCompare(f, doc, docs)
   const beside = (shows: ReactNode) =>
@@ -283,13 +286,13 @@ function ShownFile({ f, held = 'tab', titleId, extra, onClose }: { f: FileInfo }
         docs.save(f)
       }}
     >
-      <FileBar f={f} state={state} aloud={state === 'Not saved' || state === 'Changed on disk just now' || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? (<><span className="sep" aria-hidden="true" /><NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /></>) : null} onLeave={kindly} />
+      <FileBar f={f} state={state} aloud={state === 'Not saved' || words === CHANGED || (state === 'Saved' && doc?.asked === true)} is={barIs} cut={shown?.cut ?? null} by={by} cannot={none && by !== null} held={held} titleId={titleId} extra={extra} onDownload={trouble ? undefined : save} onOpenWith={() => setAsking(generation)} onClose={onClose} notes={notes ? (<><span className="sep" aria-hidden="true" /><NotesBar desk={notes.desk} listId={listId} sending={notes.sending} /></>) : null} onLeave={kindly} />
       {asking === generation ? (
         <Suspense fallback={null}>
           <OpenWith f={f} held={held} onClose={() => setAsking(null)} />
         </Suspense>
       ) : null}
-      {write && is?.readOnly && !kept ? <ReadOnly is={is} /> : null}
+      {write && is?.readOnly && !kept ? <ReadOnly is={is} own={own} /> : null}
       {doc && !compare.shown ? <FileNotice doc={doc} live={live} compare={compare.open} docs={docs} f={f} close={close} project={projectName} allow={(folder) => void allow(folder)} /> : null}
       {doc ? <CloseUnsaved doc={doc} f={f} docs={docs} close={close} /> : null}
       {notes ? <NotesTrouble desk={notes.desk} sending={notes.sending} /> : null}
