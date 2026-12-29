@@ -2958,7 +2958,11 @@ newProjects?: boolean,
 /**
  * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
  */
-guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, 
+guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, 
+/**
+ * Its panels, as its manifest lists them; absent when it has none.
+ */
+panels?: Array<PanelInfo>, permissions: Array<Permission>, 
 /**
  * The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
  * with it only where no other plugin and no choice of the person's names it.
@@ -2972,6 +2976,8 @@ settingsView?: PlacementId, setup?: Array<SetupInfo>,
  * The plugin answers "it works" (`plugin.check`): its manifest's `setup.check`. Absent when it does not.
  */
 setupCheck?: boolean, data?: DataInfo, };
+
+export type PanelInfo = { view: string, title: string, };
 
 export type HostState = "absent" | "starting" | "ready" | "stopping" | "failed";
 
@@ -3058,6 +3064,18 @@ export type PluginEnableParams = { plugin: PluginId,
  * the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
  */
 project: ProjectId | null, on: boolean, };
+
+export type PluginPanelOpenParams = { plugin: PluginId, 
+/**
+ * A project it is on in.
+ */
+project: ProjectId, 
+/**
+ * The panel's view.
+ */
+view: string, };
+
+export type PluginPanelOpenResult = { placement: PlacementId, };
 
 export type PluginVisibilityParams = { plugin: PluginId, project: ProjectId, 
 /**
@@ -3802,6 +3820,8 @@ export type Methods = {
   "plugin.discard": { params: PluginStagedParams; result: Empty };
   /** Turn a plugin on or off in a project, or in every current project. Requires `plugin.manage`. */
   "plugin.enable": { params: PluginEnableParams; result: Empty };
+  /** Put a plugin's panel back in a project; where it is, when it is there. Requires `plugin.manage`. */
+  "plugin.panel.open": { params: PluginPanelOpenParams; result: PluginPanelOpenResult };
   /** Let a project's guests see a guest-aware plugin, or stop them. Requires `plugin.manage`. */
   "plugin.visibility": { params: PluginVisibilityParams; result: Empty };
   /** Pick which plugin provides a service in a project. Requires `plugin.manage`. */
