@@ -191,6 +191,7 @@ pub fn register(r: &mut Router<State>) {
             cwd: None,
             file: None,
             name: None,
+            mode: None,
         };
         let (terminal, _) = state.open_at(caller, open)?;
         // Its opener hears its end, and the presses of buttons it sets.
@@ -276,6 +277,7 @@ mod tests {
                 cwd: None,
                 file: None,
                 name: None,
+                mode: None,
             };
             state.open_at(&c.caller, open)
         };

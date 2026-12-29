@@ -382,7 +382,13 @@ impl Rooms for SqlDomains {
         Ok(())
     }
 
-    fn leave_room(&self, terminal: TerminalId, tell: Option<&str>, now: i64) -> Result<Vec<Do>, DomainError> {
+    fn leave_room(
+        &self,
+        terminal: TerminalId,
+        tell: Option<&str>,
+        by: Option<TerminalId>,
+        now: i64,
+    ) -> Result<Vec<Do>, DomainError> {
         let _emit = self.emitting();
         let id = seat(&self.read(), terminal).ok_or(DomainError::NotFound)?;
         let mut room = self.room_copy(id)?;
@@ -395,7 +401,7 @@ impl Rooms for SqlDomains {
         } else if let Some(why) = tell {
             let seq = room.last + 1;
             let coordinators: Vec<TerminalId> =
-                room.book.members().iter().filter(|(_, m)| m.coordinator).map(|(t, _)| *t).collect();
+                room.book.members().iter().filter(|(t, m)| m.coordinator && Some(**t) != by).map(|(t, _)| *t).collect();
             let mut unread = Vec::new();
             for t in coordinators {
                 if let Ok(d) = room.book.send(t, u64::from(seq)) {

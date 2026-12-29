@@ -1151,6 +1151,10 @@ export interface AgentOpenOptions extends ProjectOptions {
      * person gives the tab.
      */
     readonly name?: string;
+    /** The folder it starts in, in the project's folder: relative to it or whole. Absent, the project's folder. */
+    readonly cwd?: string;
+    /** A named mode of its adapter, for the agent's whole life: `code` runs Claude Code in Code Mode. */
+    readonly mode?: string;
 }
 /** A text on its way: its outcome comes once, when it is delivered, dropped or refused. */
 export interface SendHandle {
@@ -1203,6 +1207,8 @@ export interface Detected {
     readonly signedIn?: boolean;
     readonly models: readonly AgentModel[];
     readonly efforts: readonly AgentChoice[];
+    /** Named ways to run the agent that a plugin may ask for when it opens one (`code`, "Code Mode"). */
+    readonly modes?: readonly AgentChoice[];
     /** Shown beside the agent: what to do when it is not ready. */
     readonly note?: string;
     /**
@@ -1219,6 +1225,8 @@ export interface LaunchInput {
     readonly terminal: TerminalId;
     readonly model?: string;
     readonly effort?: string;
+    /** One of `detect`'s `modes`, on a resume too. Never with `isolated`. */
+    readonly mode?: string;
     readonly isolated: boolean;
     /** The skill folder for this agent; absent when isolated or when no plugin on here has skills. */
     readonly skills?: string;
@@ -1337,6 +1345,18 @@ export interface RoomOpenOptions extends RoomMemberOptions, CallOptions {
     readonly model?: string;
     readonly effort?: string;
     readonly place?: TerminalPlace;
+    /** The folder it starts in, in the project's folder: relative to it or whole. Absent, the project's folder. */
+    readonly cwd?: string;
+    /** A named mode of its adapter, for the agent's whole life: `code` runs Claude Code in Code Mode. */
+    readonly mode?: string;
+}
+export interface RoomRemoveOptions extends CallOptions {
+    /** Also close its tab, unless the person ever typed there. */
+    readonly close?: boolean;
+}
+/** What `remove` did. `closed` is false when it was not asked for, or the person typed in the tab: it is theirs. */
+export interface RoomRemoved {
+    readonly closed: boolean;
 }
 /** An invite: the agent that runs `command` in its own tab joins. It works once, for ten minutes. */
 export interface RoomInvite {
@@ -1412,6 +1432,8 @@ export interface Rooms {
     list(options?: ProjectOptions): Promise<RoomInfo[]>;
     /** Starts an agent as a member of the room. */
     open(room: RoomId, options: RoomOpenOptions): Promise<TerminalHandle>;
+    /** Takes out a member `open` started. One that joined by an invite is the person's to take out. */
+    remove(room: RoomId, name: string, options?: RoomRemoveOptions): Promise<RoomRemoved>;
     /** An invite for an agent that runs already. A plugin never puts one in a room: the agent joins by itself. */
     invite(room: RoomId, options: RoomMemberOptions, call?: CallOptions): Promise<RoomInvite>;
     /** A message from the plugin to one member, by name, or to `all`. */

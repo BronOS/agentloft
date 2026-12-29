@@ -162,6 +162,7 @@ pub fn register(r: &mut Router<State>) {
                     cwd,
                     file: None,
                     name: None,
+                    mode: None,
                 };
                 let (t, _) = s.open_at(caller, open)?;
                 if let Some(k) = keyed {

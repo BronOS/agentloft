@@ -70,7 +70,13 @@ impl Rooms for Memory {
             other => panic!("not in this test: {other:?}"),
         })
     }
-    fn leave_room(&self, terminal: TerminalId, _: Option<&str>, _: i64) -> Result<Vec<Do>, DomainError> {
+    fn leave_room(
+        &self,
+        terminal: TerminalId,
+        _: Option<&str>,
+        _: Option<TerminalId>,
+        _: i64,
+    ) -> Result<Vec<Do>, DomainError> {
         Ok(self.0.lock().unwrap().leave(terminal))
     }
 }

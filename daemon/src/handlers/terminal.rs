@@ -148,6 +148,7 @@ pub fn register(r: &mut Router<State>) {
                 cwd: None,
                 file: None,
                 name: None,
+                mode: None,
             };
             Ok(open)
         };
@@ -210,6 +211,7 @@ pub fn register(r: &mut Router<State>) {
                 cwd: None,
                 file: None,
                 name: None,
+                mode: None,
             };
             Ok((open, overlay))
         };
@@ -299,7 +301,11 @@ pub fn register(r: &mut Router<State>) {
             return Err(HandlerError::bad_params(format!("input is at most {MAX_INPUT} bytes")));
         }
         let colours = state.appearance(caller.connection);
-        live(state, p.terminal)?.input_coloured(caller.connection, p.data.as_bytes(), colours)?;
+        let live = live(state, p.terminal)?;
+        live.input_coloured(caller.connection, p.data.as_bytes(), colours)?;
+        if live.keys_to_keep() && state.keep_typed(p.terminal) {
+            live.keys_kept();
+        }
         Ok(Empty {})
     });
     r.add::<TerminalFit>(|state: &State, caller, p| {

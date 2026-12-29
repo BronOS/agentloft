@@ -245,3 +245,112 @@ async fn an_agent_makes_a_room_and_opens_another_into_it() {
     // The lead's tab is still open: agentloft types there that the room has ended.
     told_of_an_end(&d, at, 2).await;
 }
+
+/// A plugin opens a member in a folder of the project and in a named mode, and takes it out again: with its tab only when
+/// the person never typed there, and never one that joined by itself (ADR 0069).
+#[tokio::test]
+async fn a_plugin_lets_go_of_the_members_it_opened() {
+    let (folder, d, mut owner, project) = with_adapter("rooms-remove").await;
+    let at = folder.0.as_path();
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/test.rooms");
+    plugins::link_and_approve(&d, &plugin, Some(&project)).await;
+    let state = owner.call("state.sync", json!({})).await;
+    let root = state["result"]["projects"][0]["folder"].as_str().unwrap_or_else(|| panic!("{state}")).to_string();
+    let root = Path::new(&root);
+    std::fs::create_dir_all(root.join("trees/bob")).unwrap();
+    std::os::unix::fs::symlink("/", root.join("out")).unwrap();
+    let id = rooms(&d, &project, "create", json!(["Team"])).await["value"].clone();
+
+    for cwd in ["..", "/", "out", "out/tmp", "nowhere", ""] {
+        let no = rooms(&d, &project, "open", json!([id, {"agent": "qa", "name": "x", "cwd": cwd}])).await;
+        assert_eq!(no["error"]["code"], "badParams", "{cwd}: {no}");
+    }
+    let no = rooms(&d, &project, "open", json!([id, {"agent": "qa", "name": "x", "mode": "loud"}])).await;
+    assert!(no["error"]["message"].as_str().is_some_and(|m| m.contains("loud")), "{no}");
+
+    let mut tabs = Vec::new();
+    for (name, more) in [("bob", json!({"cwd": "trees/bob", "mode": "quiet"})), ("eve", json!({})), ("kim", json!({}))]
+    {
+        let mut how = json!({"agent": "qa", "name": name});
+        how.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let opened = rooms(&d, &project, "open", json!([id, how])).await;
+        tabs.push(opened["value"].as_u64().unwrap_or_else(|| panic!("{opened}")));
+    }
+    for t in &tabs {
+        tab_when(&d, *t, |t| t["agent"]["status"] == "waiting").await;
+    }
+    let seen = agents::qa(&d, &project, &["seen", "launch"]).await;
+    let first = &seen["seen"][0]["data"];
+    let bobs = root.join("trees/bob").canonicalize().unwrap();
+    assert_eq!((&first["folder"], &first["mode"]), (&json!(bobs), &json!("quiet")), "{seen}");
+    assert!(seen["seen"][1]["data"]["mode"].is_null(), "{seen}");
+
+    // One that joined by itself is the person's to take out.
+    let open = json!({"project": project, "launch": {"kind": "agent", "agent": "qa"}, "cols": 100, "rows": 30});
+    let lead = owner.call("terminal.open", open).await["result"]["terminal"].as_u64().unwrap();
+    let invite = rooms(&d, &project, "invite", json!([id, {"name": "lead", "coordinator": true}])).await;
+    let join = invite["value"]["command"].as_str().unwrap().strip_prefix("aloft room ").unwrap().to_string();
+    room(&d, at, lead, &join).await;
+    let no = rooms(&d, &project, "remove", json!([id, "lead", {"close": true}])).await;
+    assert_eq!(no["error"]["code"], "refused", "{no}");
+    assert_eq!(rooms(&d, &project, "remove", json!([id, "nobody"])).await["error"]["code"], "badParams");
+
+    // Nobody typed in bob's tab: it closes, though core typed the line of a message there. A click is no typing.
+    assert_eq!(rooms(&d, &project, "send", json!([id, "bob", "hi"])).await["ok"], true);
+    room_when(&d, &id, |r| member(r, "bob")["wait"] == "told").await;
+    let mouse = json!({"terminal": tabs[0], "data": "\u{1b}[<0;5;5M"});
+    owner.call("terminal.attach", json!({"terminal": tabs[0], "cols": 100, "rows": 30})).await;
+    assert!(owner.call("terminal.input", mouse).await.get("result").is_some());
+    assert_eq!(rooms(&d, &project, "remove", json!([id, "bob", {"close": true}])).await["value"]["closed"], true);
+    let gone = |r: &Value, name: &str| member(r, name).is_null();
+    room_when(&d, &id, |r| gone(r, "bob") && member(r, "lead")["unread"] == 1).await;
+    let left = owner.call("state.sync", json!({})).await["result"]["tabs"].clone();
+    assert!(left.as_array().unwrap().iter().all(|t| t["terminal"] != tabs[0]), "{left}");
+
+    // The person typed in eve's: out of the room, its tab stays. Kim's was not to be closed.
+    type_line(&d, tabs[1], "hello").await;
+    tab_when(&d, tabs[1], |t| t["agent"]["status"] == "waiting").await;
+    assert_eq!(rooms(&d, &project, "remove", json!([id, "eve", {"close": true}])).await["value"]["closed"], false);
+    assert_eq!(rooms(&d, &project, "remove", json!([id, "kim"])).await["value"]["closed"], false);
+    room_when(&d, &id, |r| gone(r, "eve") && gone(r, "kim")).await;
+    let left = owner.call("state.sync", json!({})).await["result"]["tabs"].clone();
+    for t in &tabs[1..] {
+        assert!(left.as_array().unwrap().iter().any(|x| x["terminal"] == *t), "{t}: {left}");
+    }
+}
+
+/// That the person typed to a member, or sent it a text, holds after a restart too; and a member whose folder is gone does
+/// not start in the project's instead.
+#[tokio::test]
+async fn what_the_person_did_in_a_member_s_tab_outlives_the_daemon() {
+    let (folder, mut d, mut owner, project) = with_adapter("rooms-typed").await;
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/test.rooms");
+    plugins::link_and_approve(&d, &plugin, Some(&project)).await;
+    let bobs = folder.0.join("project/wt");
+    std::fs::create_dir_all(&bobs).unwrap();
+    let id = rooms(&d, &project, "create", json!(["Team"])).await["value"].clone();
+    let mut tabs = Vec::new();
+    for (name, cwd) in [("typed", "."), ("sent", "."), ("left", "."), ("bob", "wt")] {
+        let opened = rooms(&d, &project, "open", json!([id, {"agent": "qa", "name": name, "cwd": cwd}])).await;
+        tabs.push(opened["value"].as_u64().unwrap_or_else(|| panic!("{opened}")));
+    }
+    for t in &tabs {
+        tab_when(&d, *t, |t| t["agent"]["status"] == "waiting").await;
+    }
+    type_line(&d, tabs[0], "hello").await;
+    let sent = owner.call("agents.send", json!({"terminal": tabs[1], "text": "look here"})).await;
+    assert!(sent.get("result").is_some(), "{sent}");
+    for t in &tabs {
+        tab_when(&d, *t, |t| t["agent"]["status"] == "waiting" && t["agent"]["queued"].as_u64().unwrap_or(0) == 0)
+            .await;
+    }
+    d.stop();
+    std::fs::remove_dir(&bobs).unwrap();
+    let d = plugins::start(&folder.0, json!({}));
+    let bob = tab_when(&d, tabs[3], |t| t["agent"]["status"] == "exited").await;
+    assert_eq!(bob["agent"]["why"], "startFailed", "{bob}");
+    for (name, closed) in [("typed", false), ("sent", false), ("left", true)] {
+        let done = rooms(&d, &project, "remove", json!([id, name, {"close": true}])).await;
+        assert_eq!(done["value"]["closed"], closed, "{name}: {done}");
+    }
+}

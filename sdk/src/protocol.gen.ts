@@ -2059,7 +2059,11 @@ allows?: Array<HomeAllow>, };
 
 export type HomeAllow = "aloft room";
 
-export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, note?: string, 
+export type Detected = { installed: boolean, version?: string, signedIn?: boolean, models: Array<AgentModel>, efforts: Array<Choice>, 
+/**
+ * Named ways to run the agent that a plugin may ask for when it opens one (`code`, "Code Mode").
+ */
+modes?: Array<Choice>, note?: string, 
 /**
  * Installed but cannot be used, in the adapter's words (an update it needs): the agent shows as failed with them.
  */
@@ -2073,7 +2077,11 @@ folder: string, terminal: TerminalId,
 /**
  * From `detect`'s list; absent: the agent's own. Never on a resume.
  */
-model?: string, effort?: string, isolated: boolean, 
+model?: string, effort?: string, 
+/**
+ * One of `detect`'s `modes`, on a resume too.
+ */
+mode?: string, isolated: boolean, 
 /**
  * The skill folder core built; absent when isolated or when no plugin on here has skills.
  */
@@ -2095,7 +2103,11 @@ folder: string, terminal: TerminalId,
 /**
  * From `detect`'s list; absent: the agent's own. Never on a resume.
  */
-model?: string, effort?: string, isolated: boolean, 
+model?: string, effort?: string, 
+/**
+ * One of `detect`'s `modes`, on a resume too.
+ */
+mode?: string, isolated: boolean, 
 /**
  * The skill folder core built; absent when isolated or when no plugin on here has skills.
  */
@@ -2189,7 +2201,15 @@ export type HostAgentsOpenParams = { project?: ProjectId, agent: AgentId, model?
  * The agent's name, the plugin's word (never the person's title, which it does not replace): one line of plain
  * text, at most 64 characters.
  */
-name?: string, };
+name?: string, 
+/**
+ * The folder it starts in: a path in the project's folder, relative to it or whole. Absent: the project's folder.
+ */
+cwd?: string, 
+/**
+ * One of its adapter's named modes (`detect`'s `modes`), for the agent's whole life.
+ */
+mode?: string, };
 
 export type HostAgentsSendParams = { terminal: TerminalId, text: string, };
 
@@ -2219,7 +2239,31 @@ export type HostRoomsOpenParams = { room: RoomId, agent: AgentId,
 /**
  * The member's name, and the agent's.
  */
-name: string, coordinator?: boolean, model?: string, effort?: string, place?: TerminalPlace, };
+name: string, coordinator?: boolean, model?: string, effort?: string, place?: TerminalPlace, 
+/**
+ * The folder it starts in: a path in the project's folder, relative to it or whole. Absent: the project's folder.
+ */
+cwd?: string, 
+/**
+ * One of its adapter's named modes (`detect`'s `modes`), for the agent's whole life.
+ */
+mode?: string, };
+
+export type HostRoomsRemoveParams = { room: RoomId, 
+/**
+ * The member's name.
+ */
+name: string, 
+/**
+ * Also close its tab, unless the person ever typed there.
+ */
+close?: boolean, };
+
+export type HostRoomsRemoveResult = { 
+/**
+ * Its tab closed. Asked for and false: the person typed there, so the tab is theirs to close.
+ */
+closed: boolean, };
 
 export type HostRoomsInviteParams = { room: RoomId, 
 /**
@@ -3859,6 +3903,8 @@ export type Methods = {
   "host.rooms.list": { params: HostRoomsListParams; result: HostRoomsListResult };
   /** Start an agent as a member of a room. Also needs `agents.open`. Requires `host.rooms`. */
   "host.rooms.open": { params: HostRoomsOpenParams; result: HostTerminalsOpenResult };
+  /** Take a member the plugin opened out of its room. Requires `host.rooms`. */
+  "host.rooms.remove": { params: HostRoomsRemoveParams; result: HostRoomsRemoveResult };
   /** An invite for an agent that runs already: it joins by itself. Requires `host.rooms`. */
   "host.rooms.invite": { params: HostRoomsInviteParams; result: HostRoomsInviteResult };
   /** Send a message as the plugin. Requires `host.rooms`. */

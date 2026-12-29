@@ -229,6 +229,10 @@ pub struct AgentRow {
     pub mark: Option<String>,
     /// The name its opener gave the agent (a plugin's, at open): never the person's title.
     pub name: Option<String>,
+    /// The person typed in this tab once, or sent its agent a text. Sticky for the tab's life.
+    pub typed: bool,
+    /// The adapter's named mode it was opened with.
+    pub mode: Option<String>,
 }
 
 /// A run's session leader: its pid and that process's start time, so a pid used again is never taken for it.
@@ -682,6 +686,10 @@ pub trait Records: Send + Sync {
     fn create_agent_terminal(&self, _new: NewTerminal, _row: AgentRow) -> Result<Created, LayoutError> {
         Err(DomainError::Invalid("agents are not kept here".into()).into())
     }
+    /// Keeps that the person typed in an agent's tab; nothing for another tab, or a second time.
+    fn agent_typed(&self, _id: TerminalId) -> Result<(), DomainError> {
+        Ok(())
+    }
     /// Replaces an agent tab's row (its isolation stays once set).
     fn put_agent(&self, _id: TerminalId, _row: AgentRow) -> Result<(), DomainError> {
         Err(DomainError::Invalid("agents are not kept here".into()))
@@ -1074,7 +1082,13 @@ pub trait Rooms: Send + Sync {
         Err(DomainError::NotFound)
     }
     /// A member leaves; `tell` says why to the coordinators. The last one out ends the room.
-    fn leave_room(&self, _: TerminalId, _tell: Option<&str>, _now: i64) -> Result<Vec<Do>, DomainError> {
+    fn leave_room(
+        &self,
+        _: TerminalId,
+        _tell: Option<&str>,
+        _by: Option<TerminalId>,
+        _now: i64,
+    ) -> Result<Vec<Do>, DomainError> {
         Err(DomainError::NotFound)
     }
     /// `to`: a member's name, or none for everyone but the sender.

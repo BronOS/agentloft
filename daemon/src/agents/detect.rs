@@ -219,6 +219,16 @@ pub const DEFAULT: &str = "default";
 pub enum NotListed {
     Model(String),
     Effort(String),
+    Mode(String),
+}
+
+/// The named mode to open with, which must be in the adapter's list.
+pub fn mode(detected: Option<&Detected>, asked: Option<String>) -> Result<Option<String>, NotListed> {
+    let Some(m) = asked else { return Ok(None) };
+    match detected.is_some_and(|d| d.modes.iter().any(|x| x.id == m)) {
+        true => Ok(Some(m)),
+        false => Err(NotListed::Mode(m)),
+    }
 }
 
 /// The model and effort to start with, from the adapter's last `detect`: none (or `default`) is always allowed
@@ -277,9 +287,19 @@ mod tests {
                 AgentModel { id: "plain".into(), label: "Plain".into(), efforts: vec![] },
             ],
             efforts: vec![c("low"), c("high")],
+            modes: vec![c("code")],
             note: None,
             unusable: None,
         }
+    }
+
+    #[test]
+    fn an_unlisted_mode_is_refused() {
+        let d = detected();
+        assert_eq!(mode(Some(&d), None), Ok(None));
+        assert_eq!(mode(Some(&d), Some("code".into())), Ok(Some("code".into())));
+        assert_eq!(mode(Some(&d), Some("CLAUDE_X=1".into())), Err(NotListed::Mode("CLAUDE_X=1".into())));
+        assert_eq!(mode(None, Some("code".into())), Err(NotListed::Mode("code".into())), "none without a detect");
     }
 
     /// Only what `detect` listed reaches an adapter; none and `default` always pass, as nothing.

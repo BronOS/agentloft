@@ -607,6 +607,7 @@ documents"), and `rooms.open` also needs `agents.open`.
 const room = await ctx.rooms.create({ title: 'Webhook retries', project })
 const { command } = await ctx.rooms.invite(room, { name: 'lead', coordinator: true }) // aloft room join …
 const tab = await ctx.rooms.open(room, { agent: 'codex', name: 'reviewer' })
+await ctx.rooms.open(room, { agent: 'claude', name: 'dev', cwd: '.worktrees/dev', mode: 'code' })
 await ctx.rooms.docs(room).put('shared/plan.md', plan)
 await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
 ```
@@ -620,8 +621,12 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
 - **An agent is told by one fixed line** (`2 room messages waiting: run aloft room read`) through the send gate, and
   reads the text itself. So a message can wait: for a turn's end, a half-typed prompt, or the person. `send` answers
   what became of it for each member.
-- **The person holds the brakes.** They pause, resume, remove a member, turn its automatic delivery off and end the
-  room; there is no call for these but `end`. While a room is paused, messages are kept and nobody is told.
+- **`cwd` and `mode`** work for `agents.open` too: a folder in the project's folder, and one of the adapter's named modes
+  (`code` for Claude Code's Code Mode). Another folder or mode is refused.
+- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab unless the person ever
+  typed there: `closed` in the answer says which. One that joined by an invite is the person's to take out (ADR 0069).
+- **The person holds the brakes.** They pause, resume, remove any member, turn its automatic delivery off and end the
+  room; you have only `end` and `remove`. While a room is paused, messages are kept and nobody is told.
 - **Documents** are text, at `shared/…` (written by coordinators and your plugin) or `members/<name>/…` (written by that
   member, read by coordinators), 256 KiB each and 20 MiB a room.
 - **A room ends** with `end`, when the person ends it, when its last member leaves, or when your plugin is turned off.
@@ -757,8 +762,8 @@ export default definePlugin({
 })
 ```
 
-- **`detect`** (10 s) says whether the CLI is installed and signed in, its version, and the models and efforts to
-  offer; `unusable: '<words>'` marks it failed with your words (a flag it needs is missing). Core keeps the answer and
+- **`detect`** (10 s) says whether the CLI is installed and signed in, its version, and the models, efforts and named
+  `modes` to offer (a plugin may ask for a mode, `code` for Claude Code's Code Mode); `unusable: '<words>'` marks it failed with your words (a flag it needs is missing). Core keeps the answer and
   asks again at daemon start, on enable, on a settings save and on "Check again"; a start never waits for it. "Default"
   comes first in every list by itself, and a start may name only what your last answer listed.
 - **`launch` and `resume`** (10 s) return the command line: `argv` (program first, one of your `run` entries), and
@@ -766,7 +771,7 @@ export default definePlugin({
   terminal, `model`, `effort`, `isolated`, `skills` (a folder to give the CLI, absent when isolated or empty), `home`
   (the folder core is about to build) and `hook`, the argv of `aloft hook`: wire your CLI's hooks to run it with the
   event name appended, each with a short timeout of its own (the bundled adapters give 5 s), quoted for a shell if the
-  CLI runs hooks through one. A resume is never told a model or an effort. Core refuses, naming what it refused: a
+  CLI runs hooks through one. A resume is never told a model or an effort, but is told the `mode`. Core refuses, naming what it refused: a
   program not in `run`; more than 256 arguments or 128 KiB, or a NUL; an env name a plugin's program may not set
   (`PATH`, `LD_*`, `DYLD_*`, `AGENTLOFT_*`, your home's variable), more than 64 or 32 KiB; the off switches refused
   anywhere: `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`,

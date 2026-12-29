@@ -160,6 +160,10 @@ impl Records for SqlDomains {
         self.agent_row_of(id)
     }
 
+    fn agent_typed(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.set_agent_typed(id)
+    }
+
     fn put_agent(&self, id: TerminalId, row: AgentRow) -> Result<(), DomainError> {
         self.put_agent_row(id, row)
     }

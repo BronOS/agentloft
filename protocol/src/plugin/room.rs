@@ -1,5 +1,5 @@
-//! `host.rooms.*`: a plugin's rooms. Each call reaches the plugin's own rooms only; another's is not there. Pausing,
-//! resuming and removing a member are the person's alone.
+//! `host.rooms.*`: a plugin's rooms. Each call reaches the plugin's own rooms only; another's is not there. Pausing
+//! and resuming are the person's alone, and so is taking out a member the plugin did not open.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -61,10 +61,38 @@ pub struct HostRoomsOpenParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub place: Option<TerminalPlace>,
+    /// The folder it starts in: a path in the project's folder, relative to it or whole. Absent: the project's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cwd: Option<String>,
+    /// One of its adapter's named modes (`detect`'s `modes`), for the agent's whole life.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mode: Option<String>,
 }
 
 method!(HostRoomsOpen, "host.rooms.open", "Start an agent as a member of a room. Also needs `agents.open`.", HostRooms,
     HostRoomsOpenParams => HostTerminalsOpenResult, |p| Target::Room(p.room));
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostRoomsRemoveParams {
+    pub room: RoomId,
+    /// The member's name.
+    pub name: String,
+    /// Also close its tab, unless the person ever typed there.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub close: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct HostRoomsRemoveResult {
+    /// Its tab closed. Asked for and false: the person typed there, so the tab is theirs to close.
+    pub closed: bool,
+}
+
+method!(HostRoomsRemove, "host.rooms.remove", "Take a member the plugin opened out of its room.", HostRooms,
+    HostRoomsRemoveParams => HostRoomsRemoveResult, |p| Target::Room(p.room));
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostRoomsInviteParams {

@@ -114,18 +114,27 @@ fn what_nobody_read_survives_a_restart_and_the_room_is_paused() {
 }
 
 #[test]
+fn a_coordinator_is_not_told_of_its_own_act() {
+    let w = world();
+    let (id, [lead, tester, _]) = three(&w);
+    assert_eq!(w.d.leave_room(tester, Some("removed"), Some(lead), 5).unwrap(), vec![]);
+    assert!(w.d.unread_messages(lead).unwrap().is_empty());
+    assert_eq!(w.d.room_messages(id, None, None).unwrap().0.len(), 1, "the log has it");
+}
+
+#[test]
 fn a_member_whose_tab_went_is_told_to_the_coordinators_and_the_last_one_out_ends_the_room() {
     let w = world();
     let (id, [lead, tester, reviewer]) = three(&w);
-    let does = w.d.leave_room(tester, Some("its tab closed"), 5).unwrap();
+    let does = w.d.leave_room(tester, Some("its tab closed"), None, 5).unwrap();
     assert_eq!(does, vec![Do::Tell { terminal: lead, unread: 1 }]);
     let told = w.d.unread_messages(lead).unwrap();
     assert_eq!((told[0].from.clone(), told[0].text.as_str()), (RoomParty::System, "tester left: its tab closed"));
     assert!(w.d.unread_messages(reviewer).unwrap().is_empty());
     invalid(w.d.send_room_message(id, RoomParty::Plugin, Some("tester"), "x", 1));
-    w.d.leave_room(lead, None, 5).unwrap();
+    w.d.leave_room(lead, None, None, 5).unwrap();
     assert!(!w.d.room(id).unwrap().ended);
-    w.d.leave_room(reviewer, Some("x"), 5).unwrap();
+    w.d.leave_room(reviewer, Some("x"), None, 5).unwrap();
     let r = w.d.room(id).unwrap();
     assert!(r.ended && r.members.is_empty() && r.paused.is_none());
     // It stays readable; nothing more is written there, until it is deleted with everything in it.

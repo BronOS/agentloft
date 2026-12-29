@@ -152,12 +152,30 @@ impl Desk {
     pub fn remove(&self, room: RoomId, terminal: TerminalId) -> Result<(), DomainError> {
         let member = self.rooms.room(room).and_then(|r| r.members.into_iter().find(|m| m.terminal == terminal));
         let auto = member.ok_or(DomainError::NotFound)?.auto;
-        let does = self.rooms.leave_room(terminal, Some("the person removed it"), self.now())?;
+        let does = self.rooms.leave_room(terminal, Some("the person removed it"), None, self.now())?;
         self.act(does);
         if auto {
             self.part(terminal, REMOVED);
         }
         Ok(())
+    }
+
+    /// A plugin takes out a member it opened, for `by` when an agent asked it to: that one is not told what it did. The
+    /// member is told unless its tab closes now.
+    pub fn let_go(&self, terminal: TerminalId, by: Option<TerminalId>, closing: bool) -> Result<(), DomainError> {
+        let auto = self.rooms.seat(terminal).and_then(|s| self.rooms.room(s.room));
+        let auto = auto.is_some_and(|r| r.members.iter().any(|m| m.terminal == terminal && m.auto));
+        let does = self.rooms.leave_room(terminal, Some("the room's plugin removed it"), by, self.now())?;
+        self.act(does);
+        if auto && !closing {
+            self.part(terminal, REMOVED);
+        }
+        Ok(())
+    }
+
+    /// The tab of a member let go did not close after all.
+    pub fn tell_removed(&self, terminal: TerminalId) {
+        self.part(terminal, REMOVED);
     }
 
     fn part(&self, terminal: TerminalId, line: &'static str) {
@@ -171,7 +189,7 @@ impl Desk {
         if self.rooms.seat(terminal).is_none() {
             return;
         }
-        match self.rooms.leave_room(terminal, Some(why), self.now()) {
+        match self.rooms.leave_room(terminal, Some(why), None, self.now()) {
             Ok(does) => self.act(does),
             Err(e) => eprintln!("rooms: terminal {} was not taken out of its room: {e:?}", terminal.0),
         }

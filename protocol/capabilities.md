@@ -168,6 +168,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `host.rooms.create` | `host.rooms` | Make a room in a project. Nobody is in it yet. |
 | `host.rooms.list` | `host.rooms` | The plugin's own rooms, ended ones included. |
 | `host.rooms.open` | `host.rooms` | Start an agent as a member of a room. Also needs `agents.open`. |
+| `host.rooms.remove` | `host.rooms` | Take a member the plugin opened out of its room. |
 | `host.rooms.invite` | `host.rooms` | An invite for an agent that runs already: it joins by itself. |
 | `host.rooms.send` | `host.rooms` | Send a message as the plugin. |
 | `host.rooms.log` | `host.rooms` | A room's messages, oldest first, at most 100 a call. |

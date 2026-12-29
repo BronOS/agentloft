@@ -53,6 +53,7 @@ const DEFAULT_DETECT: Detected = {
     { id: 'qa-model-b', label: 'QA model B', efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] },
   ],
   efforts: [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }],
+  modes: [{ id: 'quiet', label: 'Quiet' }],
 }
 
 /** Waits that never end on their own still end: a test's timeout is shorter than this. */

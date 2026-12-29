@@ -227,6 +227,8 @@ impl Keys {
         self.keyed = false;
         self.texts = 0;
         self.after_enter = None;
+        // Alt with ] or P where Alt sends Esc: a key, though it also begins a reply. One cut just there counts as a key too.
+        self.keyed |= self.partial.is_empty() && matches!(data, b"\x1b]" | b"\x1bP");
         let mut entered = false;
         let mut buf = std::mem::take(&mut self.partial);
         buf.extend_from_slice(data);

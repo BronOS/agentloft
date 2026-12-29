@@ -138,7 +138,11 @@ fn type_drop(s: &State, call: &crate::router::Caller, p: TerminalTypeDropParams)
     let dropped = s.transfers.uploads.dropped(call.connection, p.upload).ok_or_else(over)?;
     let mut typed = dropped.typed.lock().expect("drop lock");
     if !*typed {
+        let terminal = p.terminal;
         *typed = type_paths(s, call, p, dropped.on, &dropped.paths)?;
+        if *typed {
+            s.keep_typed(terminal);
+        }
     }
     Ok(*typed)
 }

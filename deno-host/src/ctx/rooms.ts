@@ -14,6 +14,8 @@ import type {
   RoomMember,
   RoomMemberOptions,
   RoomOpenOptions,
+  RoomRemoved,
+  RoomRemoveOptions,
   Rooms,
   RoomSentTo,
 } from "../../../sdk/src/plugin/ctx.ts";
@@ -64,8 +66,16 @@ export function rooms(host: Host): Rooms {
         model: options.model,
         effort: options.effort,
         place: options.place,
+        cwd: options.cwd,
+        mode: options.mode,
       }, options);
       return opened(host, r);
+    },
+    async remove(room: RoomId, name: string, options?: RoomRemoveOptions): Promise<RoomRemoved> {
+      if (typeof name !== "string") throw bad("remove needs the member's name");
+      const params = { room, name, close: options?.close };
+      const { closed } = await host.call<{ closed: boolean }>("host.rooms.remove", params, options);
+      return { closed };
     },
     async invite(room: RoomId, options: RoomMemberOptions, call?: CallOptions): Promise<RoomInvite> {
       if (typeof options?.name !== "string") throw bad("invite needs the member's name: { name }");

@@ -543,7 +543,19 @@
           "readonly": true,
           "type": "string"
         },
+        "cwd": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
         "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "mode": {
           "kind": "property",
           "optional": true,
           "readonly": true,
@@ -1455,6 +1467,12 @@
           "optional": false,
           "readonly": true,
           "type": "readonly AgentModel[]"
+        },
+        "modes": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "readonly AgentChoice[]"
         },
         "note": {
           "kind": "property",
@@ -2704,6 +2722,12 @@
           "optional": false,
           "readonly": true,
           "type": "boolean"
+        },
+        "mode": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
         },
         "model": {
           "kind": "property",
@@ -4141,7 +4165,19 @@
           "readonly": true,
           "type": "string"
         },
+        "cwd": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
         "effort": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "mode": {
           "kind": "property",
           "optional": true,
           "readonly": true,
@@ -4172,6 +4208,36 @@
         "{ readonly kind: \"system\" }"
       ],
       "open": true
+    },
+    "RoomRemoveOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "CallOptions"
+      ],
+      "input": true,
+      "members": {
+        "close": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "RoomRemoved": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "closed": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
     },
     "RoomSentTo": {
       "kind": "interface",
@@ -4400,6 +4466,36 @@
                 }
               ],
               "returns": "Promise<TerminalHandle>"
+            }
+          ]
+        },
+        "remove": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "room: RoomId",
+                  "type": "RoomId",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: RoomRemoveOptions",
+                  "type": "RoomRemoveOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<RoomRemoved>"
             }
           ]
         },
