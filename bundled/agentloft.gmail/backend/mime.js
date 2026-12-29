@@ -82,7 +82,10 @@ export function tidy(text) {
     .toWellFormed()
     .replace(/\r\n?/g, '\n')
     .replace(/(?![\t\n])\p{Cc}/gu, '')
-    .replace(/[^\S\n]+\n/g, '\n')
+    // Not by a pattern: one for the blanks before a line end looks at a long run of them once for each.
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }

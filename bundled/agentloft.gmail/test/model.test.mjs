@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { decode } from '../backend/entities.js'
-import { decodeWords, messageText } from '../backend/mime.js'
+import { decodeWords, messageText, tidy } from '../backend/mime.js'
 import { addressesOf, addressOf, clean, isKept, itemOf, keptOf } from '../backend/model.js'
 import { textOf } from '../backend/text.js'
 import { message, thread, unread } from './world.mjs'
@@ -11,13 +11,33 @@ const me = 'sam@harbor.example'
 const b64 = (text) => Buffer.from(text).toString('base64url')
 const part = (mimeType, text, more = {}) => ({ mimeType, headers: [], body: { data: b64(text) }, ...more })
 const textIn = (payload) => messageText({ payload })
-/** Fast enough for a list of them: a pattern that goes back and forth on such a text takes minutes. */
-function quick(work) {
-  const at = performance.now()
-  const out = work()
-  assert.ok(performance.now() - at < 1_000, `${performance.now() - at} ms`)
-  return out
+/**
+ * The work grows as the text does: four times the text takes about four times as long, and not sixteen as with a pattern that goes
+ * back and forth. The best of a few runs of each, so that a busy computer is no matter.
+ * @param {(n: number) => any} make a text of about n characters @param {(text: any) => unknown} work
+ */
+function grows(make, work, n = 8_000) {
+  const took = (size) => {
+    const text = make(size)
+    let best = Infinity
+    for (let run = 0; run < 3; run++) {
+      const at = performance.now()
+      work(text)
+      best = Math.min(best, performance.now() - at)
+    }
+    return best
+  }
+  // Compiled first, and below what the clock can tell nothing is said.
+  took(n)
+  for (let tries = 1; ; tries++) {
+    const [small, large] = [Math.max(took(n), 0.2), took(4 * n)]
+    if (large < small * 9) return
+    if (tries === 4) assert.fail(`${work}: ${small.toFixed(1)} ms, and ${large.toFixed(1)} ms for four times as much`)
+  }
 }
+/** All that makes one of these patterns or loops go back and forth, and mixtures of them. */
+const RUNS = [' ', '\t', '\n', '\r', ' \n', '\n ', '\u00a0', '\u200c', '\u200b', '\ud83c', 'a\u200c', 'x ', '&', '&#', '&#x', '&#x1', '&a', '&amp', '=?', '?=', '?= ', '=?a?q?', '=?a?q?=', '<', '>', '<>', '<!--', '-->', '</', '</p', '<p ', '<p>', "<a b='", '<a b="', '<a b=\'"', '<script>', '<svg>', '<title>', '<div>', '"', '\\', '\\"', '(', ')', '()', '((a', ',', '<,', ',a@b.c', 'a@', '@', '<a@b.c>', '-', '=']
+const long = (part) => (n) => part.repeat(Math.ceil(n / part.length))
 
 test('the newest message of somebody else speaks for the thread', () => {
   const t = {
@@ -59,7 +79,49 @@ test('addresses, whole and broken', () => {
   // The brackets decide, not a name that looks like an address.
   assert.equal(addressOf('"boss@harbor.example" <evil@x.example>').address, 'evil@x.example')
   assert.deepEqual(addressesOf('A <a@x.example>, "b, c" <b@x.example>,, broken, <c@x.example'), ['a@x.example', 'b@x.example'])
-  for (const long of ['<'.repeat(1e6), '"'.repeat(1e6), ',a@b.c'.repeat(2e5), '\\'.repeat(1e6)]) quick(() => addressesOf(long)), quick(() => addressOf(long))
+})
+
+test('an address only where there is one and no other', () => {
+  const far = ' '.repeat(2_000)
+  for (const [from, name, address] of [
+    [`ceo@corp.example${far}<evil@x.example>`, 'ceo@corp.example', 'evil@x.example'],
+    ['<evil@x.example> (<ceo@corp.example>)', '', 'evil@x.example'],
+    ['evil@x.example (ceo@corp.example)', '', 'evil@x.example'],
+    ['ceo@corp.example <evil@x.example>', 'ceo@corp.example', 'evil@x.example'],
+    ['Wells, Dana <Dana@Harbor.example>', 'Wells, Dana', 'dana@harbor.example'],
+    ['Tom :) <tom@harbor.example>', 'Tom :)', 'tom@harbor.example'],
+    ['"a \\"b\\" <ceo@corp.example>" <evil@x.example>', 'a "b" <ceo@corp.example>', 'evil@x.example'],
+    // In doubt: what is written, and no address.
+    ['ceo@corp.example, <evil@x.example>', 'ceo@corp.example, evil@x.example', ''],
+    ['<ceo@corp.example> <evil@x.example>', '', ''],
+    ['A <a@x.example>, B <b@x.example>', 'A, B', ''],
+    ['<evil@x.example> ceo@corp.example', 'ceo@corp.example', ''],
+    ['"ceo@corp.example" evil@x.example', 'ceo@corp.example evil@x.example', ''],
+    ['"ceo@corp.example <evil@x.example>', '"ceo@corp.example <evil@x.example>', ''],
+    ['ceo@corp.example (<evil@x.example>', 'ceo@corp.example (<evil@x.example>', ''],
+    ['Boss <ceo@corp.example', 'Boss <ceo@corp.example', ''],
+    ['ceo@corp(a).example', 'ceo@corp .example', ''],
+    ['Team: ceo@corp.example;', 'Team: ceo@corp.example;', ''],
+    ['=?utf-8?q?ceo@corp.example?=', 'ceo@corp.example', ''],
+    // Put right it would be another one's.
+    ['<c\u200beo@corp.example>', '', ''],
+    ['<ceo\u3164@corp.example>', '', ''],
+    ['<\u212aate@corp.example>', '', ''],
+    ['<ceo@corp.example@x.example>', '', ''],
+    [`Boss <ceo@corp.example> ${'x'.repeat(2e5)}`, null, ''],
+    [`<${'a'.repeat(250)}@corp.example>`, '', ''],
+  ]) {
+    const got = addressOf(from)
+    assert.equal(got.address, address, from.slice(0, 80))
+    if (name !== null) assert.equal(got.name, name, from.slice(0, 80))
+  }
+  const two = message('a')
+  two.payload.headers.push({ name: 'FROM', value: 'ceo@corp.example' })
+  assert.deepEqual(keptOf({ id: 'a', messages: [two] }, me).from, { name: 'Mira, ceo@corp.example' }, 'a second From')
+  // The person's own address in a To that was cut, or in a name, is no mail to the person.
+  const to = (value) => keptOf({ id: 'a', messages: [{ ...message('a'), payload: { headers: [{ name: 'To', value }] } }] }, me).to
+  const pad = `${'a@x.example,'.repeat(8_333)}  sam@harbor.example`
+  assert.deepEqual([to(`${pad}.evil.example`), to(`List (${me}) <list@x.example>`)], ['group', 'group'])
 })
 
 test('a line of text: nothing that draws nothing, nothing that turns the direction, no half character', () => {
@@ -70,7 +132,6 @@ test('a line of text: nothing that draws nothing, nothing that turns the directi
   assert.equal(clean('aa🍕🍕', 4), 'aa…')
   assert.equal(clean('\ud83c', 9), '\ufffd')
   for (const not of [null, undefined, 7, {}, []]) assert.equal(clean(not, 9), '')
-  for (const c of [' ', '\u200c', '\u200b', '\ud83c', 'a\u200c']) quick(() => clean(c.repeat(1e6), 300))
 })
 
 test('labels: Gmail’s that say something and the person’s own, by name', () => {
@@ -84,8 +145,6 @@ test('entities, and what only looks like one', () => {
   assert.equal(decode('&lt;b&gt; &amp;amp; &#39;x&#x27; &quot;'), '<b> &amp; \'x\' "')
   for (const odd of ['&nosuch;', '&', '&#;', '&#x;', '&amp']) assert.equal(typeof decode(odd), 'string')
   for (const code of ['&#0;', '&#xD800;', '&#x110000;', `&#${'9'.repeat(400)};`]) assert.ok(decode(code).isWellFormed(), code)
-  quick(() => decode('&'.repeat(1e6)))
-  quick(() => decode('&#x'.repeat(4e5)))
 })
 
 test('RFC 2047 words, whole and broken', () => {
@@ -94,8 +153,6 @@ test('RFC 2047 words, whole and broken', () => {
   assert.equal(decodeWords('=?nonsense?q?a=41?='), 'aA')
   for (const broken of ['=?utf-8?x?a?=', '=?utf-8?q?a', '=??q?a?=']) assert.equal(decodeWords(broken), broken)
   assert.equal(typeof decodeWords('=?utf-8?b?%%%?='), 'string')
-  quick(() => decodeWords('=?'.repeat(5e5)))
-  quick(() => decodeWords('?= '.repeat(3e5) + '=?'))
 })
 
 test('the text of a mail: the plain one, or the HTML one as text; nothing attached', () => {
@@ -112,9 +169,9 @@ test('a tree without an end, too many parts, broken base64 and odd shapes', () =
   let deep = part('text/plain', 'Deep')
   for (let n = 0; n < 5_000; n++) deep = { mimeType: 'multipart/mixed', parts: [deep] }
   assert.equal(textIn(deep), '')
-  assert.equal(quick(() => textIn({ mimeType: 'multipart/mixed', parts: [...Array(1e5).fill({ mimeType: 'image/png' }), part('text/plain', 'Late')] })), '')
+  assert.equal(textIn({ mimeType: 'multipart/mixed', parts: [...Array(1e5).fill({ mimeType: 'image/png' }), part('text/plain', 'Late')] }), '')
   for (const odd of [undefined, null, 7, 'x', { parts: [null, 7] }, { mimeType: {}, body: 7 }, { mimeType: 'text/plain', body: { data: 7 } }, { mimeType: 'text/plain', body: { data: '%%%' } }]) assert.equal(textIn(odd), '')
-  assert.ok(quick(() => textIn(part('text/plain', 'x'.repeat(8e6)))).length <= 2 * 1024 * 1024)
+  assert.ok(textIn(part('text/plain', 'x'.repeat(8e6))).length <= 2 * 1024 * 1024)
 })
 
 test('HTML as text: no script and no style, and lines where the page has them', () => {
@@ -124,5 +181,35 @@ test('HTML as text: no script and no style, and lines where the page has them', 
   assert.equal(textOf('<div style="display:none">Hidden</div>Yes'), 'Hidden\nYes')
   assert.equal(textOf('Yes<script>No'), 'Yes')
   assert.equal(textOf('a &lt;b&gt; c'), 'a <b> c')
-  for (const open of ['<', '<!--', '<a href="', '</', '<div style="display:none">', '<script>', '&', '<p ', "<a b='"]) quick(() => textOf(open.repeat(3e5)))
+})
+
+test('a text that is all blanks, open brackets or half a sign costs its own length, wherever it is looked at', () => {
+  const work = {
+    clean: (t) => clean(t, 1e6),
+    decode,
+    decodeWords,
+    tidy,
+    textOf,
+    addressOf,
+    addressesOf,
+    plain: (t) => textIn(part('text/plain', t)),
+    kept: (t) => keptOf({ id: 'a', messages: [{ ...message('a'), snippet: t, payload: { headers: ['From', 'To', 'Cc', 'Subject'].map((name) => ({ name, value: t })) } }] }, me),
+    type: (t) => textIn(part('text/plain', 'x', { headers: [{ name: 'Content-Type', value: `charset${t}` }, { name: 'Content-Disposition', value: t }] })),
+  }
+  for (const [name, does] of Object.entries(work)) {
+    for (const run of RUNS) {
+      // Alone, before an end that does not match, and after a start.
+      for (const around of [(t) => t, (t) => `x${t}x`, (t) => `<a href="${t}>`]) {
+        try {
+          grows((n) => around(long(run)(n)), does)
+        } catch (e) {
+          throw new Error(`${name} of ${JSON.stringify(run)}: ${e.message}`)
+        }
+      }
+    }
+  }
+})
+
+test('blanks at the end of a line go, those inside stay', () => {
+  assert.equal(tidy('a  b \t\u00a0\n\tc \r\n \r\n\n\nd  '), 'a  b\n\tc\n\nd')
 })
