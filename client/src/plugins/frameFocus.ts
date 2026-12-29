@@ -57,12 +57,15 @@ let given: HTMLElement | null = null
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
   const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
-  taken = from ? { from, at: performance.now() } : null
+  // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
+  // the page that had the keys before is still the one they were taken from.
+  const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
+  if (from || !again) taken = from ? { from, at: performance.now() } : null
   given = frame
   // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
   // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
   if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
-  marked = null
+  marked = again && { ...again, left: false }
   if (frame.ownerDocument.activeElement === frame) return
   // WebKit refuses the other way for a page that the person has not touched yet.
   frame.focus()

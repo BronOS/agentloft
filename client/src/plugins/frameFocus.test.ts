@@ -50,6 +50,29 @@ describe('whose click it is', () => {
   })
 })
 
+it('keys given to a page a second time, once its content is drawn, leave the next click where it was made', () => {
+  const tree = document.createElement('iframe')
+  frame.parentElement!.append(tree)
+  giveFrameFocus(tree)
+  over(tree)
+  giveFrameFocus(frame)
+  giveFrameFocus(frame)
+  // A press in the tree that crossed with the first of them still gets the keys back.
+  expect(crossed(tree, performance.now())).toBe(true)
+  giveFrameFocus(frame)
+  saysHere(frame, true)
+  giveFrameFocus(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([true, false])
+  // The person clicks in the tree: the document stays on the other one.
+  saysHere(tree, true)
+  saysHere(frame, false)
+  expect(document.activeElement).toBe(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([false, true])
+  // And back by a key, as Enter on the file that is open already.
+  giveFrameFocus(frame)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([true, false])
+})
+
 it('a page still loading cannot say that the keys left it: the word of the page under the pointer is enough until it speaks', () => {
   const other = document.createElement('iframe')
   frame.parentElement!.append(other)
