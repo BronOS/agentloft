@@ -49,6 +49,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 id: b.id,
                 name: b.manifest.name.clone(),
                 version: b.manifest.version.clone(),
+                icon: b.manifest.icon,
             })
             .collect();
         Ok(agentloft_protocol::PluginBundledResult { plugins })

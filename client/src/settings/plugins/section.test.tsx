@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
 import { acts } from '../../plugins/gesture.ts'
 import { currentRoute, navigate } from '../../router.ts'
+import { ICONS } from '../../ui/icons.ts'
 import { Settings } from '../Settings.tsx'
 import { plugin } from './fixtures.ts'
 
@@ -37,8 +38,20 @@ describe('Settings › Plugins', () => {
     expect(currentRoute()).toEqual({ page: 'settings', section: 'plugin', sub: 'dev.x.notes' })
   })
 
-  it('an adapter plugin is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
-    // An adapter declares no icon: without its agent's mark it would get the generic plugin icon.
+  it('an adapter plugin that declares an icon is drawn with it, not with its agent’s mark', async () => {
+    const codex = plugin({ id: 'agentloft.codex', name: 'Codex', icon: 'term', source: { kind: 'bundled' } as never })
+    const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
+    renderInApp(<Settings section="plugins" />, { plugins: [codex], settings: {} as never, live: true, answer: (m) => (m === 'agents.list' ? { agents: [agent] } : answer(m)) })
+    await settle()
+    const link = within(screen.getByLabelText('Settings')).getByRole('link', { name: /Codex/ })
+    for (const el of [link, document.querySelector<HTMLElement>('.pl-row')!]) {
+      expect(mark(el)).toBeNull()
+      expect(el.querySelector('.picon path')!.getAttribute('d')).toBe(ICONS.term)
+    }
+  })
+
+  it('an adapter plugin without an icon is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
+    // Without its agent's mark it would get the generic plugin icon.
     const { icon: _declared, ...codex } = plugin({ id: 'agentloft.codex', name: 'Codex', source: { kind: 'bundled' } as never })
     const reply = plugin({ id: 'agentloft.reply', name: 'Latest reply', icon: 'info', source: { kind: 'bundled' } as never })
     const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }

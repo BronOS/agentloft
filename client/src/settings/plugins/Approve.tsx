@@ -15,11 +15,12 @@ import { ArmedButton, PermList } from './Permissions.tsx'
 import type { PluginApi, PluginInfo, PluginSource, Staged } from './shapes.ts'
 import './plugins.css'
 
-/** A plugin's icon: an adapter's (a plugin `plugin` whose agent the daemon lists) is its agent's mark, as Settings ›
- * Agents draws it; any other is the icon it declares, or the plugin icon. */
+/** A plugin's icon: the one it declares; without one, an adapter's (a plugin `plugin` whose agent the daemon lists) is
+ * its agent's mark, as Settings › Agents draws it, and any other's the plugin icon. */
 export function PluginIcon({ icon, plugin }: { icon?: string | undefined; plugin?: string | undefined }): ReactNode {
   const agents = useAgents()
-  const agent = plugin ? agents?.find((a) => a.plugin === plugin) : undefined
+  const declared = icon && icon in ICONS ? (icon as IconName) : null
+  const agent = plugin && !declared ? agents?.find((a) => a.plugin === plugin) : undefined
   if (agent)
     return (
       <span className="al-am pl-am" aria-hidden="true">
@@ -28,7 +29,7 @@ export function PluginIcon({ icon, plugin }: { icon?: string | undefined; plugin
     )
   return (
     <span className="picon">
-      <Icon name={icon && icon in ICONS ? (icon as IconName) : 'puzzle'} />
+      <Icon name={declared ?? 'puzzle'} />
     </span>
   )
 }

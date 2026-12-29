@@ -759,7 +759,7 @@ export type FramePressParams = { terminal: TerminalId, button: string, };
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear" | "spark" | "term" | "mail";
 
 export type Button = { 
 /**
@@ -3011,7 +3011,7 @@ export type PluginBundledParams = Record<symbol, never>;
 
 export type PluginBundledResult = { plugins: Array<BundledPlugin>, };
 
-export type BundledPlugin = { id: PluginId, name: string, version: string, };
+export type BundledPlugin = { id: PluginId, name: string, version: string, icon?: CoreIcon, };
 
 export type PluginLinkParams = { 
 /**

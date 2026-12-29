@@ -390,6 +390,9 @@ pub struct BundledPlugin {
     pub id: PluginId,
     pub name: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<CoreIcon>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
