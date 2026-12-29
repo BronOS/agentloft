@@ -16,6 +16,8 @@
     return el
   }
 
+  /** A web page's icon, and the network's in Settings. */
+  const GLOBE = 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'
   const P = {
     plus: 'M12 5v14M5 12h14',
     minus: 'M5 12h14',
@@ -37,7 +39,7 @@
     fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     room: 'M4 6h16v10H8l-4 4zM8 10h8M8 13h5',
     git: 'M6 4v12M6 16a2 2 0 100 4 2 2 0 000-4zM18 6a2 2 0 100 4 2 2 0 000-4zM18 10c0 4-6 4-12 6',
-    browser: 'M4 5h16v14H4zM4 9h16M7 7h.01M10 7h.01',
+    browser: GLOBE,
     bell: 'M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20h4',
     panelL: 'M4 5h16v14H4zM9 5v14',
     panelR: 'M4 5h16v14H4zM15 5v14',
@@ -74,7 +76,7 @@
     play: 'M7 5l12 7-12 7z',
     trash: 'M5 7h14M9 7V4h6v3M6 7l1 13h10l1-13',
     grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
-    globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+    globe: GLOBE,
     keyboard: 'M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M7 14h10',
     power: 'M12 3v8M7 6a7 7 0 1010 0',
     download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
