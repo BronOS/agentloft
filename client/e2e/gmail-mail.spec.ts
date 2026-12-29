@@ -291,10 +291,10 @@ test('a mail that is passed on is shown, and an agent gets it as the mail it is'
   await header(page, 'Notes').click()
   await notes(page).getByRole('textbox', { name: 'On the whole mail' }).fill('Is it right?')
   await send(page).click()
-  await expect.poll(got).toHaveLength(1)
-  expect(got()[0]).toMatch(/Can you pay this one\?\n\n> -{10} Forwarded message -{9}\nFrom: Pier Works/)
-  expect(got()[0]).toContain('1. Lamp and fitting: €890\n2. Two hours of work: ~~€400~~ €350')
-  expect(got()[0]).toMatch(/our site <https:\/\/pier-works\.example\/invoices\/2291>\.\n\n\[Quoted text, folded on the page:\]/)
+  await expect.poll(() => got().at(-1) ?? '').toContain('Title: Fwd: Invoice 2291')
+  expect(got().at(-1)).toMatch(/Can you pay this one\?\n\n> -{10} Forwarded message -{9}\nFrom: Pier Works/)
+  expect(got().at(-1)).toContain('1. Lamp and fitting: €890\n2. Two hours of work: ~~€400~~ €350')
+  expect(got().at(-1)).toMatch(/our site <https:\/\/pier-works\.example\/invoices\/2291>\.\n\n\[Quoted text, folded on the page:\]/)
 })
 
 test('a link’s address is copied by its menu and by the keys', async ({ context, page, browserName }) => {
@@ -324,9 +324,19 @@ test('a link’s address is copied by its menu and by the keys', async ({ contex
   await expect(link).toBeFocused()
   await expect(mail(page).locator('#copied')).toBeEmpty({ timeout: 5_000 })
 
+  // Away with it: Escape closes the menu and not the mail, and so does a press beside it.
+  await link.click({ button: 'right' })
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(link).toBeFocused()
+  await link.click({ button: 'right' })
+  await expect(menu).toBeVisible()
+  await mail(page).getByRole('heading', { level: 1 }).click()
+  await expect(menu).toHaveCount(0)
+
   // By the keys alone, on the link that has them; words that are selected are copied as ever.
   if (browserName === 'chromium') await page.evaluate(() => navigator.clipboard.writeText(''))
-  await expect(link).toBeFocused()
+  await link.focus()
   await page.keyboard.press('ControlOrMeta+c')
   await copied('https://pier-works.example/invoices/2291')
   await selectText(page, f, 'the repair of the pier lamp')

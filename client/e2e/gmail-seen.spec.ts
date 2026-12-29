@@ -28,7 +28,7 @@ const NONE = { left: 0, busy: false, failed: 0, later: false, rest: 0 }
 const HEAD = { state: 'ready', notice: null, title: 'A mail', left: 0, messages: [{ id: 'm', who: 'Mira', address: 'mira@harbor.example', mine: false, time: null, web: NONE, own: NONE }] }
 /** What the page calls of the view module, and no more. */
 const VIEW = `export const takeTextNotes = () => {}
-export const view = { ready: Promise.resolve(), params: { thread: 't', account: 'a' }, post: async () => {}, onMessage() {}, onReconnect() {}, openUrl: async () => {}, copy: async () => {},
+export const view = { ready: Promise.resolve(), params: { thread: 't', account: 'a' }, post: async () => {}, onMessage() {}, onReconnect() {}, onEscape() {}, openUrl: async () => {}, copy: async () => {},
   request: async (m) => (m.do === 'hello' ? ${JSON.stringify(HEAD)} : (await fetch('/body')).json()) }`
 /** What the page is given to draw. */
 let drawn = ''

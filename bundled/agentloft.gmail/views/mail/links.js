@@ -40,10 +40,13 @@ async function copy(href) {
   quiet = setTimeout(() => ($('copied').textContent = ''), 2_500)
 }
 
-/** At the pointer, or under the link when the keys asked for it. */
+/**
+ * At the pointer, or under the link when the keys asked for it. The popover is `manual`: on a Mac the menu is asked for while the
+ * button is down, and letting go of it would close an `auto` one again.
+ */
 function open(at, href, { clientX, clientY }) {
   menu?.hidePopover()
-  const box = Object.assign(document.createElement('div'), { className: 'al-menu', popover: 'auto' })
+  const box = Object.assign(document.createElement('div'), { className: 'al-menu', popover: 'manual' })
   box.setAttribute('role', 'menu')
   box.setAttribute('aria-label', 'Link')
   const items = [['Open', () => go(href)], ['Copy address', () => copy(href)]].map(([label, run]) => {
@@ -83,6 +86,17 @@ function open(at, href, { clientX, clientY }) {
   items[0].focus({ preventScroll: true })
 }
 
+const shut = (e) => menu && !(e.target instanceof Node && menu.contains(e.target)) && menu.hidePopover()
+addEventListener('pointerdown', shut, true)
+// Else it closes the mail.
+view.onEscape(() => {
+  if (!menu) return false
+  menu.hidePopover()
+  return true
+})
+addEventListener('scroll', shut, true)
+addEventListener('blur', (e) => e.target === window && shut(e))
+
 const links = new WeakMap()
 
 /** Makes a link of an element that says it is one. */
@@ -93,10 +107,16 @@ export function link(at, href) {
   for (const type of ['pointerleave', 'blur']) at.addEventListener(type, () => hush(at))
   // The end of a selection for a note is no press.
   at.addEventListener('click', () => selected() || go(href))
+  // Safari selects the word under a right-click before it asks for the menu: what counts is what was selected before.
+  let before
+  at.addEventListener('pointerdown', (e) => (before = e.button === 2 || e.ctrlKey ? selected() : undefined))
   at.addEventListener('contextmenu', (e) => {
+    const own = before ?? selected()
+    before = undefined
     // On words that are selected it is the browser's own, for them.
-    if (selected()) return
+    if (own) return
     e.preventDefault()
+    document.getSelection()?.removeAllRanges()
     open(at, href, e)
   })
   at.addEventListener('keydown', (e) => {
