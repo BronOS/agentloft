@@ -71,7 +71,8 @@ test('the tabs are the head of the centre’s card, and all three zones start un
       expect(b.left >= l.left && b.right <= l.right && b.top >= l.top && b.bottom <= l.bottom, what).toBe(true)
     }
     for (const side of ['left', 'right'] as const) {
-      expect((await edges(strip(page, side))).top, what).toBe(title.bottom)
+      // Its first icon, 2 px under the title row; the strip itself begins higher, for the badge over that icon's corner.
+      expect((await edges(strip(page, side).locator('.psb').first())).top, what).toBe(title.bottom + 2)
       if (!on[side]) continue
       expect((await edges(panel(page, side))).top, what).toBe(title.bottom)
       // Its head and the tabs' are one line.

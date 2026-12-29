@@ -208,6 +208,8 @@ pub struct Front {
     own_saves: Arc<tokio::sync::Semaphore>,
     /// The `/u/` pieces of uploads taken in at once, held whole as well.
     pieces: Arc<tokio::sync::Semaphore>,
+    /// The plugins' pictures read at once.
+    pictures: tokio::sync::Semaphore,
 }
 
 impl Front {
@@ -228,6 +230,7 @@ impl Front {
             saves: Arc::new(tokio::sync::Semaphore::new(transfer::SAVES_AT_ONCE)),
             own_saves: Arc::new(tokio::sync::Semaphore::new(transfer::SAVES_AT_ONCE)),
             pieces: Arc::new(tokio::sync::Semaphore::new(transfer::PIECES_AT_ONCE)),
+            pictures: tokio::sync::Semaphore::new(transfer::PICTURES_AT_ONCE),
         }
     }
 

@@ -1,7 +1,7 @@
 // The plugin pages of Settings: Plugins (installed, Discover) and each plugin's own page, over the session; and the
 // nav's "Plugin settings" list. The screens themselves take a `PluginApi` and plain data (see shapes.ts).
 
-import type { HostStatus, PlacementId, PluginInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { HostStatus, PlacementId, PluginInfo, ProjectId, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useApp } from '../../context.ts'
 import { navigate } from '../../router.ts'
@@ -10,7 +10,8 @@ import { Discover, DiscoverDetail } from './Discover.tsx'
 import type { FlowEnv } from './flows.tsx'
 import { Installed } from './Installed.tsx'
 import { PluginIcon } from './Approve.tsx'
-import { PluginPage } from './PluginPage.tsx'
+import { PluginPage, type PanelPlace } from './PluginPage.tsx'
+import type { Model } from '../../session/model.ts'
 import { SettingsView } from '../../plugins/ViewHost.tsx'
 
 /** Each plugin's backends, as `plugin.status` read them and `plugin.host` changes them since. */
@@ -84,9 +85,20 @@ export function PluginSettings({ id, from }: { id: string; from: ProjectInfo | n
       env={env}
       stopped={failed(hosts.get(p.id))}
       plugins={model.plugins ?? []}
+      {...(from ? { panelAt: (v: string) => panelPlace(model, p.id, v, from.id) } : {})}
       {...(view === undefined ? {} : { settingsView: <SettingsView key={view} placement={view} /> })}
     />
   )
+}
+
+/** Where a plugin's panel is in a project; null: nowhere. */
+export function panelPlace(m: Model, plugin: string, view: string, project: ProjectId): PanelPlace | null {
+  const mine = Object.values(m.views).filter((v) => v.plugin === plugin && v.view === view && v.project === project && v.place !== 'settings')
+  const l = m.layouts[project]?.layout
+  const side = (['left', 'bottom', 'right'] as const).find((s) => l?.[s].some((d) => 'placement' in d && mine.some((v) => v.placement === d.placement)))
+  if (side) return side
+  if (!mine.length) return null
+  return mine.some((v) => v.place === 'tab') ? 'tab' : 'window'
 }
 
 /** A plugin's settings view on its page. An app plugin has one, in the model. A project plugin's is the picked

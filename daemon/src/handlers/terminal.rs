@@ -283,7 +283,7 @@ pub fn register(r: &mut Router<State>) {
         let attached = live.attach(caller, viewport, state.snapshot_slot(caller.connection))?;
         // A terminal started without a screen takes its first owner's: the resize follows the snapshot, in order.
         if matches!(caller.identity, Identity::Owner { .. }) && state.take_sizeless(p.terminal) {
-            live.fit(caller.connection)?;
+            live.fit(caller.connection, false)?;
         }
         Ok(attached)
     });
@@ -310,7 +310,7 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<TerminalFit>(|state: &State, caller, p| {
         let live = live(state, p.terminal)?;
-        let (cols, rows) = live.fit(caller.connection)?;
+        let (cols, rows) = live.fit(caller.connection, p.if_unowned)?;
         state.colours_follow_owner(&live, caller.connection);
         Ok(TerminalFitResult { cols, rows })
     });
@@ -761,12 +761,21 @@ mod tests {
         assert_eq!(size_event(&size).unwrap(), json!({"terminal": 1, "cols": 115, "rows": 36, "owner": 2}));
         assert_eq!(log.resizes(), [(70, 20), (75, 22), (115, 36)]);
 
+        // A window that heard nobody had it, a moment ago: it takes it from nobody.
+        let unowned = json!({"terminal": 1, "ifUnowned": true});
+        let there = json!({"cols": 115, "rows": 36});
+        assert_eq!(a.call(&r, &state, "terminal.fit", unowned.clone()).unwrap(), there);
+        assert_eq!((live.owner(), live.terminal.size()), (Some(b.id()), (115, 36)));
+        assert_eq!(b.call(&r, &state, "terminal.fit", unowned.clone()).unwrap(), there, "its own");
+
         // The owner disconnects: the size stays, nobody owns it.
         state.disconnected(b.id());
         let size = a.until(|g| size_event(g).is_some_and(|d| d["owner"].is_null())).await;
         assert_eq!(size_event(&size).unwrap(), json!({"terminal": 1, "cols": 115, "rows": 36, "owner": null}));
         assert_eq!(live.terminal.size(), (115, 36));
         assert_eq!(live.owner(), None);
+        assert_eq!(a.call(&r, &state, "terminal.fit", unowned).unwrap(), json!({"cols": 75, "rows": 22}));
+        assert_eq!(live.owner(), Some(a.id()));
     }
 
     #[tokio::test]

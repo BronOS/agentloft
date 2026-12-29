@@ -636,6 +636,8 @@ test('a close answered late leaves the keys where the person has gone meanwhile'
   const keys = page.getByRole('main').getByRole('textbox', { name: 'Terminal input' })
   await page.getByRole('main').locator('.xterm').click()
   await expect(keys).toBeFocused()
+  // A click's keys are given once more a frame later; focus set before that would be taken back.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
   const splitter = page.getByRole('separator', { name: 'Resize the right panel' })
   for (const goesOn of [true, false]) {
     const buttons = strip(page, 'right').getByRole('button')

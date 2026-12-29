@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{PlacementId, PluginId, PluginScope, StageId, ViewHost};
+use super::{Pictures, PlacementId, PluginId, PluginScope, StageId, ViewHost};
 use crate::capability::Target;
 use crate::methods::{CoreIcon, Empty, ProjectId};
 
@@ -194,6 +194,13 @@ pub struct DataInfo {
     pub sign_ins: u32,
 }
 
+/// One of a plugin's panels: a view of it with the host `zone` (ADR 0072).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PanelInfo {
+    pub view: String,
+    pub title: String,
+}
+
 /// An installed plugin, for the owner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -207,6 +214,10 @@ pub struct PluginInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub icon: Option<CoreIcon>,
+    /// Its preview images; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pictures: Option<Pictures>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
@@ -239,6 +250,10 @@ pub struct PluginInfo {
     pub tag_moved: Option<TagMoved>,
     pub guest_aware: bool,
     pub hosts: Vec<ViewHost>,
+    /// Its panels, as its manifest lists them; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub panels: Option<Vec<PanelInfo>>,
     pub permissions: Vec<Permission>,
     /// The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
     /// with it only where no other plugin and no choice of the person's names it.
@@ -390,6 +405,13 @@ pub struct BundledPlugin {
     pub id: PluginId,
     pub name: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<CoreIcon>,
+    /// Its preview images; absent when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pictures: Option<Pictures>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -517,6 +539,29 @@ pub struct PluginEnableParams {
 method!(PluginEnable, "plugin.enable", "Turn a plugin on or off in a project, or in every current project.", PluginManage, PluginEnableParams => Empty, |p| {
     Target::Plugin(p.plugin.clone())
 });
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PluginPanelOpenParams {
+    pub plugin: PluginId,
+    /// A project it is on in.
+    pub project: ProjectId,
+    /// The panel's view.
+    pub view: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PluginPanelOpenResult {
+    pub placement: PlacementId,
+}
+
+method!(
+    PluginPanelOpen,
+    "plugin.panel.open",
+    "Put a plugin's panel back in a project; where it is, when it is there.",
+    PluginManage,
+    PluginPanelOpenParams => PluginPanelOpenResult,
+    |p| Target::Plugin(p.plugin.clone())
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PluginVisibilityParams {

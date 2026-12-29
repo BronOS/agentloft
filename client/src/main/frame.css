@@ -64,6 +64,8 @@
 /* ── The strips ── */
 .pstrip { flex: none; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; width: var(--strip); min-height: 0; padding: 2px 0 8px; overflow: hidden auto; scrollbar-width: none; }
 .pstrip::-webkit-scrollbar { display: none; }
+/* It scrolls, so it cuts what stands out of it: room above the first icon for its badge, with every icon where it was. */
+.pstrip:is(.left, .right) { margin-top: -3px; padding-top: 5px; }
 .pstrip.left { grid-column: 1; grid-row: 2 / -1; }
 .pstrip.right { grid-column: 5; grid-row: 2; }
 .pstrip.bottom { grid-column: 3 / -1; grid-row: 4; flex-direction: row; width: auto; min-width: 0; height: var(--strip-b); padding: 0 var(--gap); overflow: auto hidden; }
@@ -78,7 +80,8 @@
 .pstrip.bottom .psb[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
 @media (hover: hover) { .psb:not([aria-pressed='true']):hover { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); } }
 .psb[aria-expanded='true'] { color: var(--al-fg); background: color-mix(in srgb, var(--al-fg) 7%, transparent); }
-.psb .al-badge { position: absolute; top: -1px; right: 0; height: 15px; min-width: 15px; padding: 0 4px; font-size: 10px; pointer-events: none; }
+/* Always in the accent's colour (the quiet one is the pressed button's own), with a line of the bar's around it. */
+.psb .al-badge { position: absolute; z-index: 1; top: -5px; right: -4px; height: 16px; min-width: 16px; padding: 0 4px; font-size: 10px; box-shadow: 0 0 0 2px var(--al-bg-bar); pointer-events: none; }
 .psb .al-st { position: absolute; bottom: 3px; right: 4px; pointer-events: none; }
 /* The bottom holds terminals, which would all look the same: a name each, a ✕, and + for one more. */
 .pstrip.bottom .psb { width: auto; padding: 0 10px; font-weight: 500; }
@@ -86,6 +89,7 @@
 .pstrip.bottom .psb.add { width: 34px; padding: 0; }
 .psb .nm { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
 .pstrip.bottom :is(.al-badge, .al-st) { position: static; }
+.pstrip.bottom .al-badge { box-shadow: none; }
 .psb .cx { display: grid; place-content: center; width: 24px; height: 24px; margin-right: -8px; border-radius: var(--al-radius-s); opacity: 0; }
 .pstrip.bottom .psb .cx svg.al-i { width: 11px; height: 11px; }
 .psb:is(:hover, :focus-visible, [aria-pressed='true']) .cx { opacity: 1; }
@@ -194,13 +198,15 @@ body.resizing.v { cursor: row-resize; }
 .strips { grid-area: 3 / 1; min-width: 0; height: 48px; display: flex; align-items: center; justify-content: safe center; overflow: auto hidden; padding: 0 4px; scrollbar-width: none; }
 .strips::-webkit-scrollbar { display: none; }
 .strips:empty { display: none; }
-.strips > .pstrip { flex-direction: row; width: auto; height: 44px; padding: 0 5px; overflow: visible; }
+.strips > .pstrip.pstrip { flex-direction: row; width: auto; height: 44px; margin: 0; padding: 0 5px; overflow: visible; }
+.strips > .pstrip .al-badge { top: -2px; }
 .strips > .pstrip ~ .pstrip { border-left: 1px solid var(--al-border); }
 /* The row is scrolled by a finger on an icon; with one, an icon is moved from its thing's menu. */
 .strips > .pstrip .psb.psb { width: 40px; height: 40px; padding: 0; touch-action: pan-x; }
 .strips > .pstrip .psb.psb svg.al-i { width: 19px; height: 19px; }
 .strips > .pstrip .psb.psb[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
 .strips > .pstrip.bottom :is(.al-badge, .al-st) { position: absolute; }
+.strips > .pstrip.bottom .al-badge { box-shadow: 0 0 0 2px var(--al-bg-bar); }
 .window[data-phone] > .panel.over { grid-area: 2 / 1 / 3 / 2; inset: var(--head) 6px 0; width: auto; height: auto; margin: 0; }
 .window[data-phone] > .panel.over > .psec { min-width: 0; box-shadow: none; }
 .window[data-phone] > .pzone { position: absolute; margin: 0; }

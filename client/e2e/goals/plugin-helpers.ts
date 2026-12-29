@@ -39,13 +39,16 @@ export function copyPlugin(daemon: Daemon, name: string, as = name): string {
   return dir
 }
 
-/** Links a plugin folder as the trusted device and approves what it asks, turning it on in `projects`. */
+/** Links a plugin folder as the trusted device and approves what it asks, turning it on in `projects`. The panels it shows
+ * there by itself (ADR 0072) are closed again: a spec opens the views it is about, and finds no other in the panels. */
 export async function linkAndApprove(daemon: Daemon, dir: string, projects: ProjectId[] = []): Promise<PluginInfo> {
   const trusted = await daemon.trusted()
   const staged: Staged = await trusted.call('plugin.link', { path: dir })
   const first = projects[0]
   const { plugin } = await trusted.call('plugin.approve', { stage: staged.stage, ...(first ? { enableIn: first } : {}) })
   for (const project of projects.slice(1)) await trusted.call('plugin.enable', { plugin: plugin.id, project, on: true })
+  for (const v of await viewsOf(trusted))
+    if (v.plugin === plugin.id && v.project && projects.includes(v.project)) await trusted.call('view.close', { project: v.project, placement: v.placement })
   return plugin
 }
 

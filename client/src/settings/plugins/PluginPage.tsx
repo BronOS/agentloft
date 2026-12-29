@@ -2,19 +2,21 @@
 // settings view under them), what it was approved for, and its log. Uninstall in the head.
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
-import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
+import type { ProjectId, Zone } from '@agentloft/sdk/protocol.gen.ts'
 import { Fragment, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
+import { goToView } from '../../plugins/wanted.ts'
 import { navigate } from '../../router.ts'
 import { Icon, Notice } from '../../ui/kit.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { Group, Head, Row, Switch } from '../parts.tsx'
-import { PluginIcon, SourceLine } from './Approve.tsx'
+import { SourceLine } from './Approve.tsx'
 import { Fields } from './Fields.tsx'
 import { useFlows, type FlowEnv } from './flows.tsx'
 import { PluginNotices } from './Installed.tsx'
 import { Log } from './Log.tsx'
 import { PermList } from './Permissions.tsx'
+import { PluginCard, Screenshot } from './Pictures.tsx'
 import type { PluginInfo } from './shapes.ts'
 import './plugins.css'
 import { ItsAgent } from '../../agents/ItsAgent.tsx'
@@ -91,6 +93,7 @@ export function PluginPage({
   settingsView,
   confirm = systemConfirm,
   plugins = [],
+  panelAt,
 }: {
   p: PluginInfo
   env: FlowEnv
@@ -100,6 +103,8 @@ export function PluginPage({
   confirm?: VisibilityConfirm
   /** The installed plugins, to name the ones that hold this one back from guests. */
   plugins?: readonly PluginInfo[]
+  /** Where a panel of it is in this project's window now; null: closed. */
+  panelAt?: (view: string) => PanelPlace | null
 }): ReactNode {
   const { open, node } = useFlows(env)
   const here = env.project
@@ -122,11 +127,12 @@ export function PluginPage({
   return (
     <>
       <Head
+        card={<PluginCard id={p.id} icon={p.icon} picture={p.pictures?.card} api={env.api} />}
         title={p.name}
         sub={`${p.author ? `${p.author}, ` : ''}version ${p.version}, ${p.scope === 'app' ? 'the same in every project' : 'can differ per project'}`}
+        about={p.description}
         right={
           <>
-            <PluginIcon icon={p.icon} plugin={p.id} />
             {p.source.kind === 'bundled' ? (
               <span className="al-chip" title="It comes with agentloft: turn it off instead">
                 Bundled: cannot be removed
@@ -162,6 +168,7 @@ export function PluginPage({
         ) : null}
       </div>
       <Setup p={p} env={env} />
+      {p.pictures?.screenshot ? <Screenshot id={p.id} name={p.name} picture={p.pictures.screenshot} api={env.api} /> : null}
       <ItsAgent plugin={p.id} />
       {here ? (
         <Group title="Where it runs">
@@ -194,6 +201,26 @@ export function PluginPage({
               <Switch id="plugin-guests" checked={p.guests.includes(here.id)} onChange={(e) => void showGuests(e.target.checked)} />
             </Row>
           ) : null}
+        </Group>
+      ) : null}
+      {here && on && p.state !== 'revoked' && p.panels?.length ? (
+        <Group title="Panels">
+          {p.panels.map((x) => (
+            <Row key={x.view} label={x.title} help={panelAt ? panelWords(panelAt(x.view), here.name) : undefined}>
+              <button
+                type="button"
+                aria-label={`Show ${x.title}`}
+                onClick={() =>
+                  env.api.openPanel(p.id, here.id, x.view).then(
+                    (placement) => goToView(here.id, placement),
+                    (e: unknown) => toast(`${x.title} is not shown: ${why(e)}`, { error: true }),
+                  )
+                }
+              >
+                Show
+              </button>
+            </Row>
+          ))}
         </Group>
       ) : null}
       <Fields plugin={p.id} pluginName={p.name} project={here} api={env.api} />
@@ -244,6 +271,18 @@ export function PluginPage({
     </>
   )
 }
+
+/** Where a panel is: on one of the strips, a tab, or somewhere else in the window. */
+export type PanelPlace = Zone | 'tab' | 'window'
+
+const panelWords = (at: PanelPlace | null, project: string): string =>
+  at === null
+    ? `Closed in ${project}. Show brings it back.`
+    : at === 'tab'
+      ? `A tab in ${project}.`
+      : at === 'window'
+        ? `Open in ${project}.`
+        : `Its button is ${at === 'bottom' ? 'at the bottom' : `on the ${at}`} of ${project}’s window.`
 
 /** Where a plugin that comes with agentloft is on, and whether a project added later gets it. */
 function everyWords(fresh: boolean, on: number, of: number): string {

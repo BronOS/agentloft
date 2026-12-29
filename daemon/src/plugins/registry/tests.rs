@@ -812,6 +812,24 @@ fn a_bundled_plugin_reads_as_bundled_and_is_never_uninstalled() {
     assert!(p.row(&id("agentloft.claude")).is_some_and(|r| r.state == RowState::Ok));
 }
 
+/// An update of agentloft that only draws a bundled plugin's icon asks the person nothing.
+#[test]
+fn a_new_icon_needs_no_approval() {
+    let w = World::new();
+    let root = tempfile::tempdir().unwrap();
+    let mut m = adapter("agentloft.claude", "claude");
+    bundled_folder(root.path(), "agentloft.claude", &m);
+    let p = w.reopen_with_roots(&[root.path()]);
+    p.install(p.bundled_install(&id("agentloft.claude")).unwrap()).unwrap();
+    m["icon"] = json!("spark");
+    bundled_folder(root.path(), "agentloft.claude", &m);
+    let p = w.reopen_with_roots(&[root.path()]);
+    assert_eq!(p.reload_linked(&id("agentloft.claude")).unwrap(), Reloaded::Current);
+    let row = p.row(&id("agentloft.claude")).unwrap();
+    assert_eq!(row.state, RowState::Ok);
+    assert_eq!(row.manifest.unwrap().0.icon, Some(agentloft_protocol::CoreIcon::Spark));
+}
+
 /// A developer may link a bundled folder: it is read as a bundled one at each start too, not refused for its id.
 #[test]
 fn a_bundled_folder_that_is_also_linked_starts() {

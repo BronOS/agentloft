@@ -188,12 +188,19 @@ async fn a_drop_belongs_to_its_window_and_its_terminal() {
 impl Rig {
     /// A pane that shows `edit`'s view.
     fn view(&self) -> PlacementId {
+        use crate::plugins::ports::PluginRecords as _;
+        use crate::plugins::record::test_record;
         use crate::plugins::views::Spot;
         use crate::ports::{NewPlacement, Opened, Placements as _};
+        use agentloft_protocol::PluginScope;
         let row = "INSERT OR IGNORE INTO plugins (id, version, source_json, first_source, manifest_json, manifest_hash,
                        grants_json, state)
                    VALUES ('edit', '1.0.0', '{}', '{}', '{}', 'h', '{}', 'ok')";
         self.d.plugin_store().write(|tx| tx.execute(row, [])).unwrap();
+        if self.d.plugin(&PluginId("edit".into())).is_none() {
+            let on = [self.p.0.as_str()];
+            self.d.set_plugin(Arc::new(test_record("edit", PluginScope::App, &on, Default::default())));
+        }
         let new = NewPlacement {
             project: self.p.clone(),
             plugin: PluginId("edit".into()),

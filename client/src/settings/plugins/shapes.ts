@@ -7,6 +7,8 @@ import type {
   HostStatus,
   JsonValue,
   Permission,
+  PictureKind,
+  PlacementId,
   PluginIndexListResult,
   PluginInfo,
   PluginListResult,
@@ -29,12 +31,16 @@ export interface PluginApi {
   list(): Promise<PluginListResult>
   /** The plugins that come with agentloft and are not approved yet. */
   bundled(): Promise<BundledPlugin[]>
+  /** The address of one of a plugin's pictures, good for one request within a minute. */
+  picture(plugin: PluginId, kind: PictureKind): Promise<string>
   link(path: string): Promise<Staged>
   stage(source: StageSource): Promise<Staged>
   approve(p: { stage: string; enableIn?: ProjectId; downgrade?: true; oldData?: 'keep' | 'delete'; approval?: string }): Promise<{ plugin: PluginInfo }>
   discard(stage: string): Promise<void>
   /** `project` null: an app-wide plugin, on or off everywhere. */
   enable(plugin: PluginId, project: ProjectId | null, on: boolean): Promise<void>
+  /** Puts one of its panels back in a project it is on in, or finds it there. */
+  openPanel(plugin: PluginId, project: ProjectId, view: string): Promise<PlacementId>
   uninstall(plugin: PluginId, deleteData: boolean): Promise<void>
   restart(plugin: PluginId, project?: ProjectId): Promise<void>
   status(plugin: PluginId): Promise<HostStatus[]>

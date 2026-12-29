@@ -23,7 +23,7 @@ export type Zone = "left" | "right" | "bottom";
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear" | "spark" | "term" | "mail";
 
 export type RoomPause = "person" | "limit" | "restart";
 
@@ -626,13 +626,14 @@ export type HostRoomsRemoveParams = { room: RoomId,
  */
 name: string, 
 /**
- * Also close its tab, unless the person ever typed there.
+ * Also close its tab. It stays when the person ever typed there or sent its agent a text, when an agent asked and it
+ * is not a tab that agent reaches (one in a panel, for example), and when the close failed.
  */
 close?: boolean, };
 
 export type HostRoomsRemoveResult = { 
 /**
- * Its tab closed. Asked for and false: the person typed there, so the tab is theirs to close.
+ * Its tab closed. Asked for and false: the tab stays, for one of the reasons at `close`, and is the person's to close.
  */
 closed: boolean, };
 

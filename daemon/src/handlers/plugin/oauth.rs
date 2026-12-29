@@ -60,7 +60,7 @@ pub fn register(r: &mut Router<State>) {
                 let page = Effect::Open { url: url.to_string() };
                 let sent = match &handed {
                     Some((client, act)) => effects.send_handed(*client, page, &plugin, act),
-                    None => effects.send(ConnectionId(client), page, &plugin),
+                    None => effects.send(ConnectionId(client), page, &plugin).map(|_| ()),
                 };
                 sent.map_err(|e| {
                     *said.lock() = Some(e);

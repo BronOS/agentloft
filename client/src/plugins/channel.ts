@@ -82,6 +82,8 @@ export type ToPage =
   | { t: 'notes'; notes: NoteMark<Passage | TextPassage>[] | null }
   /** The person wants to see this note's text. */
   | { t: 'toNote'; id: number }
+  /** The terminal whose tab this window shows; null: none of the page's project. Only to a page that may know it. */
+  | { t: 'shownTab'; terminal: number | null }
 
 /** An effect a page asks the client for. It runs at once only right after the person's own click. `sendToAgent` only
  * opens core's popover: the person picks the agent and presses Send there, so it needs no click in the page. */

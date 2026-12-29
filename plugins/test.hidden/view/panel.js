@@ -58,6 +58,10 @@ view.onReconnect(() => {
   send({ t: 'hello' })
 })
 
+// Every terminal it hears of, in order: `null` is no terminal's tab, "not told" is no word at all.
+const shownTabs = []
+view.onShownTab((terminal) => show('shown-tab', shownTabs.push(String(terminal)) && shownTabs.join(' ')))
+
 let pending = null
 view.onMessage((msg) => {
   log(msg)
@@ -96,13 +100,15 @@ view.onMessage((msg) => {
 
 // ── The click handed on to the provider of test-echo: its page comes to the front, or nothing comes of it ──
 let handed = 0
-async function handOn(method) {
+async function handOn(method, args = {}) {
   const n = ++handed
-  const r = await view.request({ t: 'service', method, hand: true }).catch((e) => ({ error: { reason: e?.code } }))
+  const r = await view.request({ t: 'service', method, args, hand: true }).catch((e) => ({ error: { reason: e?.code } }))
   show('handed', `${n} ${r.ok ? (r.result.how ?? 'nothing') : `refused ${r.error.reason ?? r.error.code}`}`)
 }
 $('front').addEventListener('click', () => handOn('front'))
 $('idle').addEventListener('click', () => handOn('echo'))
+for (const b of document.querySelectorAll('[data-front]')) b.addEventListener('click', () => handOn('front', { item: b.dataset.front }))
+for (const b of document.querySelectorAll('[data-mail]')) b.addEventListener('click', () => send({ t: 'item', key: b.dataset.mail }))
 
 // ── Bytes ──
 async function sha256(bytes) {

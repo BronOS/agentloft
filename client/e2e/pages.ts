@@ -65,7 +65,7 @@ export async function joinAsGuest(context: BrowserContext, link: string) {
 }
 
 type Wire = { type?: string; id?: number; method?: string; topic?: string; result?: unknown; data?: unknown }
-type Size = { terminal?: number; cols: number; rows: number }
+type Size = { terminal?: number; cols: number; rows: number; owner: number | null }
 
 /** Watches the page's socket, passing everything through to the daemon: the requests it sends, by method, and the
  * size its shown terminal was last given (by an attach or a size event). */

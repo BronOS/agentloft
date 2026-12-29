@@ -35,11 +35,13 @@ export function sessionApi(session: Connected): PluginApi {
   return {
     list: () => c('plugin.list', {}),
     bundled: async () => (await c('plugin.bundled', {})).plugins,
+    picture: async (plugin, kind) => `/d/${(await c('plugin.picture', { plugin, kind })).token}`,
     link: (path) => c('plugin.link', { path }),
     stage: (source) => c('plugin.stage', { source }),
     approve: (p) => c('plugin.approve', p),
     discard: async (stage) => void (await c('plugin.discard', { stage })),
     enable: async (plugin, project, on) => void (await c('plugin.enable', { plugin, project, on })),
+    openPanel: async (plugin, project, view) => (await c('plugin.panel.open', { plugin, project, view })).placement,
     uninstall: async (plugin, deleteData) => void (await c('plugin.uninstall', { plugin, deleteData })),
     restart: async (plugin, project) => void (await c('plugin.restart', { plugin, ...inProject(project) })),
     status: async (plugin) => (await c('plugin.status', { plugin })).hosts,

@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use agentloft_protocol::{Layout, OverlayData, PlacementId, PluginId, ProjectId, SendTo, ViewHost};
+use agentloft_protocol::{Layout, LayoutRefusal, OverlayData, PlacementId, PluginId, ProjectId, SendTo, ViewHost};
 use rusqlite::{Connection, params};
 
 use super::{Mem, SqlDomains, layouts};
@@ -218,6 +218,11 @@ impl Placements for SqlDomains {
         let (id, after) = {
             let m = self.read();
             m.project(&project).ok_or(DomainError::NotFound)?;
+            // Here, where a plugin switched off meanwhile is known: its record says so before its views close, and they
+            // close under the same mutex.
+            if !m.plugins.get(&plugin).is_some_and(|r| r.on.contains(&project)) {
+                return Err(LayoutError::Refused(LayoutRefusal::Gone));
+            }
             if let Some(k) = &key {
                 let same = |r: &&PlacementRecord| {
                     r.project.as_ref() == Some(&project)
@@ -293,13 +298,13 @@ impl Placements for SqlDomains {
         Ok(record)
     }
 
-    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord> {
+    fn close_plugin(&self, plugin: &PluginId, keep: &dyn Fn(&PlacementRecord) -> bool) -> Vec<PlacementRecord> {
         let _emit = self.emitting();
         let by_project: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = {
             let m = self.read();
             let mut out: BTreeMap<ProjectId, (Vec<PlacementRecord>, Layout)> = BTreeMap::new();
-            for r in m.views.values().filter(|r| &r.plugin == plugin && r.kept()) {
-                let Some(p) = r.project.clone().filter(|p| !keep.contains(p)) else { continue };
+            for r in m.views.values().filter(|r| &r.plugin == plugin && r.kept() && !keep(r)) {
+                let Some(p) = r.project.clone() else { continue };
                 let entry = out
                     .entry(p.clone())
                     .or_insert_with(|| (Vec::new(), m.layouts.get(&p).map(|k| k.layout.clone()).unwrap_or_default()));
@@ -313,7 +318,7 @@ impl Placements for SqlDomains {
             let ids: Vec<PlacementId> = m
                 .views
                 .values()
-                .filter(|r| &r.plugin == plugin && !r.kept() && r.project.as_ref().is_some_and(|p| !keep.contains(p)))
+                .filter(|r| &r.plugin == plugin && !r.kept() && r.project.is_some() && !keep(r))
                 .map(|r| r.id)
                 .collect();
             ids.iter().filter_map(|id| m.views.remove(id)).collect()

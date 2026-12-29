@@ -171,7 +171,7 @@ export function PanelStrip({ side, onDrag, move }: { side: Zone; onDrag(key: str
             ) : null}
             {t.status ? <Status st={t.status.st} label={t.status.label} /> : null}
             {t.count || panels.news.has(t.key) ? (
-              <span className={`al-badge${panels.news.has(t.key) ? '' : ' al-quiet'}`} aria-hidden="true">
+              <span className="al-badge" aria-hidden="true">
                 {t.count ?? 'new'}
               </span>
             ) : null}

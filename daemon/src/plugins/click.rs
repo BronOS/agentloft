@@ -7,10 +7,12 @@
 //! click of its own kind, as old as the press, good for one act there of the two that [`Use::Handed`] names. It cannot be
 //! handed on again, and it is good for nothing that a click in the plugin's own page is. A press that opened a link is not
 //! handed on, and where nothing comes of one that was, the window is told ([`Click::on_nothing`]).
+//!
+//! It brings one view of the plugin's to the front ([`Click::shows`]), beside the file or the link it may be good for.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use agentloft_protocol::{ErrorCode, ProjectId, WireError, reason};
+use agentloft_protocol::{ErrorCode, PlacementId, ProjectId, WireError, reason};
 
 use super::effects::GESTURE_MS;
 use crate::ports::Time;
@@ -40,6 +42,8 @@ struct Inner {
     used: Option<Use>,
     /// A link of the plugin's opened at once for it.
     linked: bool,
+    /// The plugin's view that came to the front for it.
+    shown: Option<PlacementId>,
     /// The act before this one in the same window.
     before: Option<Arc<Click>>,
     /// For a click handed on: the one it was made from, until the call that carries it is at the provider.
@@ -64,7 +68,7 @@ pub fn no_click() -> WireError {
 
 impl Inner {
     fn new(at: Time) -> Inner {
-        Inner { at, used: None, linked: false, before: None, origin: None, nothing: None }
+        Inner { at, used: None, linked: false, shown: None, before: None, origin: None, nothing: None }
     }
 
     /// The second half of a double click: the act before opened this very file a moment ago. That is still the one file, and
@@ -139,6 +143,19 @@ impl Click {
         self.lock().linked = false;
     }
 
+    /// A view of the plugin's is about to come to the front for it. `None`: another one did already, so this one has to ask.
+    /// `Some(true)`: the first; again for the same one is still the one view.
+    pub fn shows(&self, view: PlacementId) -> Option<bool> {
+        let mut inner = self.lock();
+        let first = inner.shown.is_none();
+        (*inner.shown.get_or_insert(view) == view).then_some(first)
+    }
+
+    /// The first view did not come to the front.
+    pub fn showed_none(&self) {
+        self.lock().shown = None;
+    }
+
     /// Whether the person's act went to another plugin: then nothing more comes of it here, a link neither.
     pub fn is_handed_on(&self) -> bool {
         self.lock().used == Some(Use::HandOn)
@@ -149,9 +166,12 @@ impl Click {
         self.lock().origin = None;
     }
 
-    /// The person is still at it: another message of the same act, or of one the window cannot tell from it.
+    /// The person is still at it: another message of the same act, or of one the window cannot tell from it. That may be a
+    /// click on another item, after the first one's view came and was hidden: it may bring a view of its own.
     pub fn again(&self, at: Time) {
-        self.lock().at = at;
+        let mut inner = self.lock();
+        inner.at = at;
+        inner.shown = None;
     }
 
     /// What it is at all for: a click handed on, only what one allows; any other, never that.
@@ -288,6 +308,18 @@ mod tests {
         let click = Arc::new(Click::new(Time(100)));
         click.opens_a_link();
         assert!(Arc::new(Click::after(click, Time(200))).hand_on(Time(200)).is_some(), "the next press is another");
+    }
+
+    #[test]
+    fn it_brings_one_view_to_the_front() {
+        let (a, b) = (PlacementId(1), PlacementId(2));
+        let click = Click::new(Time(0));
+        assert_eq!((click.shows(a), click.shows(a), click.shows(b)), (Some(true), Some(false), None));
+        assert!(click.is_good(Time(0), &file("a")), "a file as well, as before");
+        click.showed_none();
+        assert_eq!(click.shows(b), Some(true), "the first one did not come");
+        click.again(Time(100));
+        assert_eq!((click.shows(a), click.shows(b)), (Some(true), None), "the person acted again");
     }
 
     #[test]

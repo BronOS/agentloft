@@ -1183,7 +1183,7 @@ impl crate::plugins::ports::Effects for Browser {
         connection: ConnectionId,
         effect: agentloft_protocol::Effect,
         _: &PluginId,
-    ) -> Result<(), WireError> {
+    ) -> Result<bool, WireError> {
         let agentloft_protocol::Effect::Open { url } = effect else { panic!("only pages here") };
         self.0.lock().unwrap().push((connection, url.clone()));
         let page = reqwest::Url::parse(&url).unwrap();
@@ -1197,7 +1197,7 @@ impl crate::plugins::ports::Effects for Browser {
             let mut out = Vec::new();
             let _ = s.read_to_end(&mut out).await;
         });
-        Ok(())
+        Ok(true)
     }
     fn send_handed(
         &self,
@@ -1210,7 +1210,7 @@ impl crate::plugins::ports::Effects for Browser {
         if !act.take(crate::ports::SystemClock.now(), Use::Handed) {
             return Err(crate::plugins::click::no_click());
         }
-        self.send(connection, effect, by)
+        self.send(connection, effect, by).map(|_| ())
     }
 }
 

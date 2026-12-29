@@ -157,6 +157,7 @@ pub struct ViewAttachParams {
 /// This connection's instance of a placement: the URL its frame loads (under a ticket) and the nonce its `al-ready`
 /// must carry.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct ViewAttachResult {
     pub instance: InstanceId,
     pub url: String,
@@ -166,6 +167,11 @@ pub struct ViewAttachResult {
     #[ts(optional)]
     pub params: Option<serde_json::Value>,
     pub from: CallFrom,
+    /// The page may know which tab its window shows (ADR 0073): the version it is of has the right `terminals.read`. Never
+    /// for a guest's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub shown_tab: bool,
 }
 
 method!(

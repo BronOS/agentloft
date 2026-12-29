@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" class="al">
+<meta charset="utf-8"><title>The number on a panel's icon</title>
+<link rel="stylesheet" href="../system/al.css">
+<style>
+/* Approved on 2026-12-29: B (Oleg); built so. */
+/* Hearth's colours, both schemes side by side (system/themes.js). */
+[data-theme=light] { --al-bg:#faf8f6;--al-bg-bar:#f2eeea;--al-bg-menu:#ffffff;--al-surface-1:#ffffff;--al-surface-2:#ffffff;--al-surface-3:#f3efeb;--al-fg:#2a2523;--al-fg-muted:#5e5650;--al-fg-subtle:#6f665f;--al-border:#e4ded8;--al-border-strong:#d2c9c1;--al-accent:#b5562f;--al-accent-hover:#a14b28;--al-accent-fg:#ffffff;--al-accent-soft:rgb(196 99 63 / 0.11);--al-focus:#b5562f;--al-shadow:rgb(60 40 30 / 0.14) }
+[data-theme=dark] { --al-bg:#1a1817;--al-bg-bar:#211f1d;--al-bg-menu:#2a2725;--al-surface-1:#211f1d;--al-surface-2:#2a2725;--al-surface-3:#33302d;--al-fg:#ece6e1;--al-fg-muted:#aaa29c;--al-fg-subtle:#a0978f;--al-border:#2e2a27;--al-border-strong:#3e3935;--al-accent:#d97757;--al-accent-hover:#e5896b;--al-accent-fg:#1c1411;--al-accent-soft:rgb(217 119 87 / 0.16);--al-focus:#e08a6c;--al-shadow:rgb(0 0 0 / 0.5) }
+body { margin: 0; display: grid; grid-template-columns: 1fr 1fr; min-height: 100vh; font: 14px/1.45 var(--al-font-ui, system-ui) }
+section { background: var(--al-bg-bar); color: var(--al-fg); padding: 28px 32px }
+h2 { font-size: 15px; margin: 0 0 18px } 
+.row { display: grid; grid-template-columns: 60px 60px 60px 1fr; gap: 10px; align-items: center; margin-bottom: 26px }
+.row p { margin: 0; color: var(--al-fg-muted) } .row b { color: var(--al-fg); display: block }
+.b { position: relative; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; color: var(--al-fg-muted) }
+.b.on { color: var(--al-fg); background: var(--al-surface-3); box-shadow: inset 0 0 0 1px var(--al-border-strong) }
+.b.on::after { content: ''; position: absolute; inset: 7px 0 7px auto; width: 3px; border-radius: 2px; background: var(--al-accent) }
+.b svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round }
+.n { position: absolute; z-index: 1; top: -1px; right: 0; height: 15px; min-width: 15px; box-sizing: border-box; padding: 0 4px; border-radius: 9px; display: grid; place-items: center; font: 700 10px/1 var(--al-font-ui, system-ui); font-variant-numeric: tabular-nums; color: var(--al-fg-muted); background: var(--al-surface-3) }
+.v1 .n, .v2 .n, .v3 .n { top: -5px; right: -5px; height: 16px; min-width: 16px; box-shadow: 0 0 0 2px var(--al-bg-bar) }
+.v1 .n { color: var(--al-bg-bar); background: var(--al-fg-muted) }
+.v2 .n { color: var(--al-accent-fg); background: var(--al-accent) }
+.v3 .n { color: var(--al-fg); background: var(--al-surface-1, var(--al-bg)); box-shadow: inset 0 0 0 1px var(--al-border-strong), 0 0 0 2px var(--al-bg-bar) }
+</style>
+<body><script>
+const svg = '<svg viewBox="0 0 18 18"><path d="M7 5h8M7 9h8M7 13h8M3 5h.01M3 9h.01M3 13h.01"/></svg>'
+const rows = [['v0', 'Now', 'The badge has the colour of the button under it, so only the number shows.'],
+ ['v1', 'A. Filled, grey', 'A clear badge that stays calm. Orange is left for “something new”.'],
+ ['v2', 'B. Filled, orange', 'Stands out most, and is always orange while anything is unread.'],
+ ['v3', 'C. Border only', 'The lightest of the three.']]
+document.body.innerHTML = ['light', 'dark'].map((t) => `<section data-theme="${t}" class="al"><h2>${t === 'light' ? 'Light' : 'Dark'}</h2>` + rows.map(([c, h, p]) =>
+ `<div class="row ${c}"><span class="b on">${svg}<i class="n" style="font-style:normal">119</i></span><span class="b">${svg}<i class="n" style="font-style:normal">119</i></span><span class="b">${svg}<i class="n" style="font-style:normal">3</i></span><p><b>${h}</b>${p}</p></div>`).join('') + '</section>').join('')
+</script></body></html>

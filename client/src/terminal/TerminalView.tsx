@@ -72,7 +72,7 @@ export function typeBeforeView(terminal: number, data: string): void {
 export const dropTypedBefore = (terminal: number): void => void typedBefore.delete(terminal)
 
 /** Terminals this page opened and has not shown yet: opening a tab is the gesture that sizes it, so its first attach
- * here takes the size (as `terminal.fit`), once the pane has a real size to give. */
+ * here takes the size (as `terminal.fit`), whoever has it, once the pane has a real size to give. */
 export const openedHere = new Set<number>()
 
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn'])
@@ -184,6 +184,9 @@ function xtermLook(look: Look, font: string, size: number, cursorBlink: boolean)
   return { theme: terminalTheme(palette(look)), font, size, cursorBlink }
 }
 
+/** The person is in this window: what it comes to show is what they asked for. A window in the background is not theirs now. */
+const personHere = (): boolean => document.visibilityState === 'visible' && document.hasFocus()
+
 /** The pane is drawn: not inside something hidden (a closed panel, a `hidden` slot). */
 function onScreen(pane: HTMLElement): boolean {
   return typeof pane.checkVisibility !== 'function' || pane.checkVisibility()
@@ -283,11 +286,26 @@ export function TerminalView({
      * typed at may be gone when it comes back (a stopped daemon restores a shell as a new one, run 1 again). */
     let live = session.client !== null
     const send = (terminal: number, data: string, paste?: boolean) => input.send(terminal, data, paste)
+    /** The size the shown terminal has, and whose it is; null until its attach answers. */
+    let sized: Size | null = null
+    /** The person came to this tab, or gave it another place in the window, and its size was not looked at for that yet. An
+     * attach that is only a new connection's is nobody's act. */
+    let acted = false
+    /** Takes the shown terminal's size for this window, where that is the person's act: for a tab opened here, and for a
+     * size that nobody owns, when the window they are in shows the tab or gives it another place (ADR 0071). The daemon
+     * changes nothing of a terminal that has this size already. */
     const takeSize = () => {
-      const terminal = attached?.terminal ?? null
-      if (terminal === null || !openedHere.has(terminal) || !measured()) return
+      if (!owner || !sized || !attached || !sameRun(attached, visible.target)) return
+      const { terminal } = attached
+      const opened = openedHere.has(terminal)
+      const m = opened || acted ? measured() : undefined
+      if (!m) return
+      acted = false
+      if (!opened && (sized.owner !== null || !personHere())) return
       openedHere.delete(terminal)
-      session.call('terminal.fit', { terminal }).catch(() => {})
+      visible.viewport(m.cols, m.rows)
+      // Somebody may have taken it since this window heard that nobody has it.
+      session.call('terminal.fit', opened ? { terminal } : { terminal, ifUnowned: true }).catch(() => {})
     }
     const visible = new VisibleTerminal({
       sink: {
@@ -295,12 +313,14 @@ export function TerminalView({
         output: (bytes) => xterm?.output(bytes),
         size: (cols, rows, o) => {
           xterm?.resize(cols, rows)
-          setSize({ cols, rows, owner: o })
+          sized = { cols, rows, owner: o }
+          setSize(sized)
         },
         exit: () => {},
         trouble: setTrouble,
         clear: () => {
           xterm?.clear()
+          sized = null
           setSize(null)
           setTrouble(null)
         },
@@ -313,7 +333,7 @@ export function TerminalView({
       },
       onAttached: (target) => {
         attached = target
-        if (owner) takeSize()
+        takeSize()
         // Keys typed while this run was being attached, in order. Keys held for another tab (typed after a switch
         // away from this one) stay held for it.
         if (held && sameRun(held.target, target)) {
@@ -390,6 +410,7 @@ export function TerminalView({
       // Keys held for a tab that never attached are dropped when the person leaves it: they never run there later.
       if (held && !sameRun(held.target, target)) held = null
       if (target) mount()
+      if (target && target.terminal !== visible.target?.terminal) acted = true
       visible.show(target)
       // Keys typed for this terminal before a view of it was made: first, ahead of anything typed into this view.
       for (const [t, take] of takers) if (take === typedHere && t !== target?.terminal) takers.delete(t)
@@ -466,6 +487,8 @@ export function TerminalView({
     visible.setClient(session.client)
     setDrawn(onScreen(pane))
     let timer: ReturnType<typeof setTimeout> | undefined
+    /** The room the window gives this view, as last measured. */
+    let place = ''
     const ro = new ResizeObserver(() => {
       // Hidden (display: none somewhere above) measures as nothing; the view goes until it is drawn again.
       setDrawn(onScreen(pane))
@@ -474,7 +497,13 @@ export function TerminalView({
         const m = measured()
         if (!m) return
         visible.viewport(m.cols, m.rows)
-        if (owner) takeSize()
+        // Not for a notice that comes or goes above it, nor for what a lost connection shows: nobody moved anything.
+        const now = `${hostEl.closest('.cb')?.clientWidth} ${hostEl.closest('.cb')?.clientHeight}`
+        if (live && now !== place) {
+          if (place !== '') acted = true
+          place = now
+        }
+        takeSize()
       }, 100)
     })
     ro.observe(pane)

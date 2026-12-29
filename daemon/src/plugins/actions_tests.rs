@@ -43,8 +43,8 @@ impl Effects for Gestures {
         _: ConnectionId,
         _: agentloft_protocol::Effect,
         _: &PluginId,
-    ) -> Result<(), agentloft_protocol::WireError> {
-        Ok(())
+    ) -> Result<bool, agentloft_protocol::WireError> {
+        Ok(true)
     }
     fn gesture(&self, connection: ConnectionId, _: &PluginId, act: Option<&Arc<Click>>) {
         self.0.lock().unwrap().push(connection.0);

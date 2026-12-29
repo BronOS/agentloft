@@ -291,6 +291,23 @@ ctx.views.onMessage('inbox', async () => {
   `denied` at a `refresh` means that an administrator at the provider stopped it: the sign-in is kept, and may work again.
   `timeout` at the sign-in means that the person did not finish it in 5 min.
 
+### A panel shows up by itself
+
+A view with the host `zone` is a panel: `{ "id": "board", "title": "Board", "page": "view/board.html", "hosts": ["zone"], "zone":
+"left" }` (`zone` is the side it starts on; without it, the right). When the person switches the plugin on in a project, agentloft
+places each such view there: a button on the panel's strip, marked "new", which covers nothing and starts no backend. **Do not
+open it yourself** the first time. The person may close it, and it stays closed over a restart and an update; the plugin's page in
+Settings has Show, which brings it back.
+
+- The placement's key is the view's id. To get its handle, or to bring it forward at the person's click, open it with that key:
+  `ctx.views.open({ view: 'board', host: 'zone', key: 'board', focus: 'none' })` answers the panel that is there, or opens it when it
+  was closed. Another key, or none, opens a second panel beside it.
+- It has no `params`, and the title of the manifest until `setTitle`. Its page must work with neither.
+- After an update the panel stays where the person has it, and its page loads again from the new code. Its title and badge start
+  afresh.
+- A view that needs something to show (a document, a thread) is not a panel to have by itself: give it the hosts `tab` or
+  `overlay`.
+
 ### Buttons and menu entries for a view
 
 An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` with `"view": "<view id>"` is a button in
@@ -337,6 +354,15 @@ const state = await view.request({ q: 'state' })
 - **Keys**: the page gets the keys it declared in the manifest (`onKey`); the app's own shortcuts are forwarded to the
   window, so they work with focus in the frame. **Escape** goes to the page first: return `true` from `onEscape` when
   the page used it (closed its own popup), else the window closes the overlay.
+- **The tab on show**: `view.onShownTab((terminal) => …)` tells which terminal's tab this window shows, for a mark in a list
+  of agents: once with the current one, then on every change. The number is the terminal's id, as `ctx.terminals` and
+  `ctx.agents` have it; `null` means that no terminal of your view's project is on show. Side by side in a split it is the
+  one the person chose last, also while they are in a panel or in your page. A terminal in a panel or an overlay is never
+  it. It is about this window alone: another one may show another tab. Your manifest needs the right `terminals.read`.
+  Without it, in a guest's window and in a window older than this, the handler is never called: draw no mark until it is.
+  An older agentloft has no such method, so ask first: `if (typeof view.onShownTab === 'function')`. For the look a room's
+  members have, link `al.css` and put `aria-current="true"` on the `.al-row`, or on the button in it that is the
+  `.al-row-main`.
 - **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. Copy only
   through `view.copy`: `document.execCommand('copy')` in a page is not supported and may be blocked later. A link in a
   nested frame opens the same way if that document loads `/sdk/1/frame-links.js`: only the page's own frames, and
@@ -646,8 +672,10 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
   what became of it for each member.
 - **`cwd` and `mode`** work for `agents.open` too: a folder in the project's folder, and one of the adapter's named modes
   (`code` for Claude Code's Code Mode). Another folder or mode is refused.
-- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab unless the person ever
-  typed there: `closed` in the answer says which. One that joined by an invite is the person's to take out (ADR 0069).
+- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab. The tab stays when the
+  person ever typed there or sent its agent a text, when an agent asked and it is not a tab that agent reaches (one in a
+  panel, for example), and when the close failed: `closed` in the answer says which. One that joined by an invite is the
+  person's to take out (ADR 0069).
 - **The person holds the brakes.** They pause, resume, remove any member, turn its automatic delivery off and end the
   room; you have only `end` and `remove`. While a room is paused, messages are kept and nobody is told.
 - **Documents** are text, at `shared/…` (written by coordinators and your plugin) or `members/<name>/…` (written by that
@@ -865,6 +893,25 @@ test`; drive the rest through a daemon with the stand-in on its PATH.
   the adapter's home (ADR 0045); any other `aloft` command of a Codex agent (a plugin's command, a send) works only
   outside the sandbox: with approvals `on-request` Codex asks to run it there, the person approves, and the daemon knows
   the agent by the process that called (ADR 0034).
+
+## Pictures
+
+Two pictures at the plugin's root, beside `plugin.json`, show a person what it is before they read a word. The manifest does not
+name them, so a plugin with pictures installs in an older agentloft too.
+
+| File | Where it shows | Size | At most |
+|---|---|---|---|
+| `card.png` | Settings › Plugins, small (96 by 60) in the list and larger at the head of the plugin's page | 1280 by 800; from 320 by 200 to 2560 by 1600 | 512 KiB |
+| `screenshot.png` | the plugin's page, as wide as the page | 1600 by 1000; from 480 by 300 to 3840 by 2400, or upright | 2 MiB |
+
+- **The card is drawn, not a picture of the screen:** one thing on a ground of the plugin's own colour, 16:10, still clear at 96 by
+  60. Leave out words and other people's logos. It has no text for a screen reader: the name stands beside it. Without a card
+  agentloft makes one from the manifest's icon.
+- **The screenshot is the running plugin with made-up data:** no real names, folders or mails. It should be readable at half its size.
+- PNG only, not animated, as real files in the plugin's folder: a link, another format under this name, or a picture past the limits
+  counts as none. The plugin works all the same, and its log says why.
+- A linked plugin's changed picture shows when the page is loaded again. An installed one's comes with its next version.
+- Discover makes the cards of plugins that are not installed from their icons.
 
 ## Versions
 

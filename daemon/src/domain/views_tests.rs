@@ -84,6 +84,7 @@ fn a_key_opens_once() {
     assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![first, other, unkeyed, again]);
     // The same key in another project is another placement.
     let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab"]);
     assert!(matches!(d.open_placement(new(&q, Some("k"), Spot::Tab)).unwrap(), Opened::New(id) if id != first));
 }
 
@@ -224,7 +225,7 @@ fn a_placement_resolves_while_its_plugin_is_installed() {
 }
 
 #[test]
-fn closing_a_plugins_placements_keeps_the_projects_named() {
+fn closing_a_plugins_placements_keeps_those_named() {
     let root = tempfile::tempdir().unwrap();
     let d = SqlDomains::memory(clock()).unwrap();
     let p = d.add(folder(&root, "a")).unwrap().id;
@@ -232,11 +233,11 @@ fn closing_a_plugins_placements_keeps_the_projects_named() {
     install(&d, &[&p, &q], &["tab"]);
     let in_p = opened(d.open_placement(new(&p, None, Spot::Tab)));
     let in_q = opened(d.open_placement(new(&q, None, Spot::Tab)));
-    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::from([p.clone()]));
+    let closed = d.close_plugin(&PluginId("a".into()), &|r| r.project.as_ref() == Some(&p));
     assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_q]);
     assert!(layout::placements(&d.layout(&q).unwrap().1).is_empty());
     assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![in_p]);
-    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::new());
+    let closed = d.close_plugin(&PluginId("a".into()), &|_| false);
     assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_p]);
     assert!(d.placements_of(&PluginId("a".into())).is_empty());
     assert!(matches!(d.close_placement(in_p), Err(DomainError::NotFound)));
@@ -274,6 +275,25 @@ fn a_view_opens_only_in_a_live_project_and_a_listed_host() {
     assert!(d.placements_of(&PluginId("a".into())).is_empty(), "a refusal writes nothing");
     let gone = ProjectId("p_gone".into());
     assert!(matches!(d.open_placement(new(&gone, None, Spot::Tab)), Err(LayoutError::Domain(DomainError::NotFound))));
+}
+
+/// Whoever asked looked at the plugin a moment ago: it may be off in the project by now, and its views there closed.
+#[test]
+fn no_view_opens_where_its_plugin_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    let d = SqlDomains::memory(clock()).unwrap();
+    let p = d.add(folder(&root, "a")).unwrap().id;
+    let q = d.add(folder(&root, "b")).unwrap().id;
+    install(&d, &[&p, &q], &["tab"]);
+    let first = opened(d.open_placement(new(&p, Some("k"), Spot::Tab)));
+    install(&d, &[&q], &["tab"]);
+    let refused =
+        |key| matches!(d.open_placement(new(&p, key, Spot::Tab)), Err(LayoutError::Refused(LayoutRefusal::Gone)));
+    assert!(refused(None) && refused(Some("k")), "nor is the one still there, which is about to close");
+    assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![first], "a refusal changes nothing");
+    opened(d.open_placement(new(&q, None, Spot::Tab)));
+    d.remove_plugin(&PluginId("a".into()));
+    assert!(matches!(d.open_placement(new(&q, None, Spot::Tab)), Err(LayoutError::Refused(LayoutRefusal::Gone))));
 }
 
 /// qa (goal 13): a view split beside a terminal, then moved back to the tab row, is a tab again.

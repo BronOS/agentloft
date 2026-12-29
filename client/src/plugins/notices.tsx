@@ -76,11 +76,11 @@ export class PluginNotices {
 }
 
 /** Where a reveal or a focus goes: shows a terminal or a view of this window (`focus`: with the keys, as a plugin's
- * own view always is), and names it for
- * the ask; null when it is not this window's to show. */
+ * own view always is; `click`: at once for the person's click, when the daemon also brings an overlay up from under
+ * others), and names it for the ask; null when it is not this window's to show. */
 export interface Reveal {
   name(target: RevealTarget): string | null
-  show(target: RevealTarget, focus: boolean): void
+  show(target: RevealTarget, focus: boolean, click: boolean): void
 }
 
 /** What this window does with a file for a plugin's page. It asks the daemon about it as the person, and says why when it
@@ -118,13 +118,13 @@ export async function runEffect(
     if (e.click && bridge) acts.came()
     return
   }
+  // The act was another page's, and is used up: the one that comes to the front does not get it too, and the person's next
+  // press is a new act. So it is where this window has nothing to show: the daemon counts it as used all the same.
+  if (e.handed) acts.came()
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
   const what = reveal.name(target)
   if (what === null) return
-  // The act was another page's, and is used up: the one that comes to the front does not get it too, and the person's next
-  // press is a new act.
-  if (e.handed) acts.came()
-  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target)
+  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target, e.click)
 }
 
 const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', downloadFile: 'download', showFileTypes: 'gear' } as const

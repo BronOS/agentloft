@@ -79,7 +79,8 @@ pub struct HostRoomsRemoveParams {
     pub room: RoomId,
     /// The member's name.
     pub name: String,
-    /// Also close its tab, unless the person ever typed there.
+    /// Also close its tab. It stays when the person ever typed there or sent its agent a text, when an agent asked and it
+    /// is not a tab that agent reaches (one in a panel, for example), and when the close failed.
     #[serde(default)]
     #[ts(optional, as = "Option<bool>")]
     pub close: bool,
@@ -87,7 +88,7 @@ pub struct HostRoomsRemoveParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct HostRoomsRemoveResult {
-    /// Its tab closed. Asked for and false: the person typed there, so the tab is theirs to close.
+    /// Its tab closed. Asked for and false: the tab stays, for one of the reasons at `close`, and is the person's to close.
     pub closed: bool,
 }
 

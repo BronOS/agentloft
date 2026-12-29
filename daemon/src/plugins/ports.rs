@@ -430,7 +430,8 @@ pub trait Blobs: Send + Sync {
 
 /// What core does in a client for a plugin: the one limiter of links and the clipboard.
 pub trait Effects: Send + Sync {
-    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<(), WireError>;
+    /// Whether it acts at once there (a recent gesture); without one the window asks the person first.
+    fn send(&self, connection: ConnectionId, effect: Effect, by: &PluginId) -> Result<bool, WireError>;
     /// [`Effects::send`] for a page: its one-click notice shows in `placement`'s frame.
     fn send_in(
         &self,
@@ -439,7 +440,7 @@ pub trait Effects: Send + Sync {
         by: &PluginId,
         _placement: Option<PlacementId>,
     ) -> Result<(), WireError> {
-        self.send(connection, effect, by)
+        self.send(connection, effect, by).map(|_| ())
     }
     /// A person's gesture in this connection, now, in one plugin's page or on its button (an action press, a page
     /// message stamped with one): it lets that plugin's effects act at once, not another's (S17). `act`: the one it is of,
@@ -455,7 +456,7 @@ pub trait Effects: Send + Sync {
         act: Option<&Click>,
     ) -> Result<(), WireError> {
         let _ = act;
-        self.send(connection, effect, by)
+        self.send(connection, effect, by).map(|_| ())
     }
     /// The one act of a click that another plugin handed on (`act`, which it uses up): the plugin's sign-in page, or its own
     /// view to the front, at once. Refused (`noClick`) for anything else, and where the click is no good any more.
@@ -525,14 +526,20 @@ pub trait Views: Send + Sync {
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
     /// A plugin was updated: every placement of it closes (`closed { how: "plugin" }`), settings pages too, in every
-    /// project it is still on in, so the new code's views start afresh.
+    /// project it is still on in, so the new code's views start afresh. Its panels alone stay where the person has them
+    /// (ADR 0072), with a new page and nothing of what the old code said of them; one they closed stays closed.
     fn updated(&self, _plugin: &PluginId) {}
     /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
     /// still there.
     fn project_removed(&self, _project: &ProjectId) {}
-    /// Puts each of the plugin's views that has a panel in it, last on its strip, in a project the plugin just came on in.
-    /// One that is there already stays where it is.
+    /// Puts each of the plugin's panels (its views with the host `zone`) last on its strip, in a project the plugin just came
+    /// on in (ADR 0072). One that is there already stays where it is; one that cannot be placed is left out.
     fn place_panels(&self, _plugin: &PluginId, _project: &ProjectId) {}
+    /// One panel of a plugin that is on in the project, for the person who asks for it: where it is, else placed as
+    /// [`Views::place_panels`] does.
+    fn panel(&self, _plugin: &PluginId, _project: &ProjectId, _view: &str) -> Result<PlacementId, WireError> {
+        Err(not_built())
+    }
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).

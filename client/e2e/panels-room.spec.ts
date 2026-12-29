@@ -345,6 +345,19 @@ test('a page that comes by itself marks its icon and never opens over the agent'
   await webPage('report', 'panel')
   await expect(inStrip(page, 'right', 'report.html, new')).toBeVisible()
   await expect(panel(page, 'right')).toHaveCount(0)
+  // Its badge is filled with the accent's colour, and no edge of the strip cuts it.
+  const badge = strip(page, 'right').locator('.al-badge')
+  expect(await badge.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await badge.evaluate((e) => {
+    const accent = e.appendChild(document.createElement('i'))
+    accent.style.background = 'var(--al-accent)'
+    const colour = getComputedStyle(accent).backgroundColor
+    accent.remove()
+    return colour
+  }))
+  expect(await badge.evaluate((e) => {
+    const [b, s] = [e, e.closest('.pstrip')!].map((x) => x.getBoundingClientRect())
+    return b!.top >= s!.top && b!.right <= s!.right
+  })).toBe(true)
   await typed(page, 'centre.keys', 'on')
   await inStrip(page, 'right', 'report.html').click()
   await expect(over(page, 'right')).toBeVisible()

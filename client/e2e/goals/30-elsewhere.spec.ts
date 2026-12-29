@@ -10,7 +10,7 @@ import { writeFileSync } from 'node:fs'
 import type { Daemon } from '../fixture.ts'
 import { forwardProxy, httpsProxy, NAME, signInElsewhere, type Proxy } from './elsewhere.ts'
 import { expect, fileText, test, typeLine } from './helpers.ts'
-import { catTo, freshProject, open } from './layout-helpers.ts'
+import { catTo, freshProject, inStrip, open } from './layout-helpers.ts'
 import { installTestPlugins, openView, pluginDaemon, showProject, signInTrusted, untilReady } from './plugin-helpers.ts'
 
 let daemon: Daemon
@@ -62,6 +62,7 @@ for (const [how, url] of [['plain HTTP', plain], ['HTTPS from a proxy', secure]]
     await expect.poll(() => fileText(`${daemon.home}/keys`)).toContain(`from ${how}`)
 
     const placement = await openView(owner, project, 'zone', `far-${url().length}`)
+    await inStrip(page, 'right', 'Probe panel, new').click()
     await untilReady(page, placement)
     await owner.call('view.close', { project, placement })
 

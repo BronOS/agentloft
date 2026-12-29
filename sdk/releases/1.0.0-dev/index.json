@@ -20,8 +20,8 @@
     }
   },
   "files": {
-    "al.css": "14949df46714722003dae592236c219243eb1a63f90af5d0d54d613e60ccd965",
-    "api.json": "d3d325997d64ecb74da6e2de9a71c95c5e5d57f8530985c9b499af7822e85c0b",
+    "al.css": "382da5d68e15788834fd2ec7bb9d1cbc36910485f7d6217d8f45057cedcb5fe3",
+    "api.json": "12ea5d233f8bd13556a746616b42613a0d450e51aba62f3735e9f65aaea481cb",
     "editor.d.ts": "a60241d95b7cf9f88607a6fe32c0fb74ab90d834ab6d2525e1db564a7e0d1c45",
     "editor.js": "f1ff55fe7dd1596cbd68a4f753917145b186ba17c6ecb640c8fd0c9a7e58d158",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
@@ -58,10 +58,10 @@
     "editor/types/view.d.ts": "18d28a481715f94f6f0fc544f659c8befd3badce8704c91c977dd6745876a40f",
     "editor/yaml-5OBVB6C3.js": "9f1e24f94f0d14664e1b68cd23add2dc02d9f7491a24b0e4d016af72cfb0ab80",
     "frame-links.js": "e574240f2958bd373686a7909662b39b276d340eeda218814292b97a71bf902b",
-    "manifest.schema.json": "de3e39e79aa553b84ecfc125c3367950c2d28eded316b26b6b33fa65db39dc2f",
-    "plugin.d.ts": "88459ea31fcb0a434a000656f30fe7e186fea30f7058fd23d7e5a765ee0f77cc",
+    "manifest.schema.json": "2b6d32d6985d33a53fd4e510e54c76f19b77514318d22189c9df6102ed0032e2",
+    "plugin.d.ts": "fcb3b5258eb223de8042e5e244dd4b24014d211cd3c4b661d26baff6c0fcca04",
     "since.json": "5b29e50fc8939c4efaa8e802a4d1f23dbd97ba8ae56f061794131c97d2d74cc2",
-    "view.d.ts": "0eb6b9ff7bdcb134e31710e5b37bde5598906d12f895bf0c2d6afa8fdc7f74ad",
-    "view.js": "76f953a80777b18f595984bf8dd7f56c7a54fede0588e24ff50621fa5d045ae2"
+    "view.d.ts": "56b93f13e86905186b99ec1a56736af623582b32de74f309816dac5583c80f18",
+    "view.js": "7f03efe9ea300ee89c9567c9539e0ba827ce6c839da36ba641be589aabb87e08"
   }
 }

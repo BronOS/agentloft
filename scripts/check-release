@@ -37,6 +37,7 @@ page="$(cat <&3)"
 
 # Their backends start only in an open project, which nothing here can open.
 for p in "$at"/plugins/*/; do
+  [ -s "$p/card.png" ] || fail "no card.png in $p"
   said="$("$at/aloft" plugin link "${p%/}" --yes 2>&1)" || fail "aloft plugin link $p: $said"
 done
 plugins="$("$at/aloft" plugin list 2>&1)" || fail "aloft plugin list: $plugins"

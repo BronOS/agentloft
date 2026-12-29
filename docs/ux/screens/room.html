@@ -88,7 +88,7 @@ document.getElementById('review').replaceWith(reviewStrip({ page: 'Room', note: 
 
 const TITLE = 'Webhook retries'
 const PLACES = { panel: ['Right panel', 'panelR'], tab: ['Tab', 'window'], overlay: ['Overlay', 'stack'] }
-let at = PLACES[params.get('at')] ? params.get('at') : 'panel', view = 'log', doc = null, st
+let at = PLACES[params.get('at')] ? params.get('at') : 'panel', view = 'log', doc = null, shown = 'lead', st
 
 const lead = (o) => ({ name: 'lead', kind: 'claude', st: 'busy', coord: true, ...o })
 const reviewer = (o) => ({ name: 'reviewer', kind: 'codex', st: 'waiting', ...o })
@@ -141,7 +141,7 @@ function member(m) {
   ], 'end')
   wireMenu(more, menu)
   return h('li', { class: 'al-row' }, status(m.st), agentMark(m.kind),
-    h('button', { class: 'al-row-main rgo', title: 'Go to its tab', onclick: () => toast(`Showing ${m.name}’s tab`) }, h('span', { class: 'al-row-title' }, m.name, m.coord ? h('small', {}, 'coordinator') : null), wait ? h('span', { class: 'al-row-meta' }, wait) : null),
+    h('button', { class: 'al-row-main rgo', title: 'Go to its tab', 'aria-current': at !== 'tab' && m.name === shown ? 'true' : null, onclick: () => { shown = m.name; draw(); toast(`Showing ${m.name}’s tab`) } }, h('span', { class: 'al-row-title' }, m.name, m.coord ? h('small', {}, 'coordinator') : null), wait ? h('span', { class: 'al-row-meta' }, wait) : null),
     h('div', { class: 'al-row-actions' }, m.n && !st.paused && /told|turned/.test(m.why) ? h('button', { class: 'al-small', onclick: () => deliver(m) }, 'Deliver now') : null, more, menu))
 }
 const deliver = (m) => { m.n = 0; m.why = ''; draw(); toast(`${m.name} is told now`) }
@@ -194,7 +194,7 @@ function draw() {
   const inTab = at === 'tab' && id !== 'settings'
   const tab = (sel, kids) => h('button', { class: 'wt', role: 'tab', 'aria-selected': String(!!sel) }, kids)
   document.getElementById('tabs').replaceChildren(h('span', { class: 'pj' }, 'harbor-api'),
-    ...(st.members.length ? st.members : [lead({ st: 'waiting', out: true }), reviewer({ out: true })]).map((m, i) => tab(!i && !inTab && id !== 'settings', [status(m.st), h('span', {}, m.coord ? 'webhook retries' : m.name),
+    ...(st.members.length ? st.members : [lead({ st: 'waiting', out: true }), reviewer({ out: true })]).map((m) => tab(m.name === shown && !inTab && id !== 'settings', [status(m.st), h('span', {}, m.coord ? 'webhook retries' : m.name),
       m.out ? null : h('span', { class: 'rm', role: 'img', 'aria-label': `in the room ${TITLE}${m.n ? `, ${m.n} unread` : ''}`, title: `In the room “${TITLE}” as ${m.name}` }, icon('room'), m.n ? h('span', { class: 'al-badge al-quiet' }, String(m.n)) : null)])),
     ...(inTab ? [tab(true, [icon('room'), h('span', {}, TITLE)])] : []), ...(id === 'settings' ? [tab(true, [icon('gear'), h('span', {}, 'Settings')])] : []))
   if (id === 'settings') { area.dataset.at = 'tab'; area.replaceChildren(settings()); return }

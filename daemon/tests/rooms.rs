@@ -304,8 +304,16 @@ async fn a_plugin_lets_go_of_the_members_it_opened() {
     assert_eq!(rooms(&d, &project, "remove", json!([id, "bob", {"close": true}])).await["value"]["closed"], true);
     let gone = |r: &Value, name: &str| member(r, name).is_null();
     room_when(&d, &id, |r| gone(r, "bob") && member(r, "lead")["unread"] == 1).await;
-    let left = owner.call("state.sync", json!({})).await["result"]["tabs"].clone();
-    assert!(left.as_array().unwrap().iter().all(|t| t["terminal"] != tabs[0]), "{left}");
+    // Its removal is kept by now; the tab leaves the list once its program has ended.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = owner.call("state.sync", json!({})).await["result"]["tabs"].clone();
+        if left.as_array().unwrap().iter().all(|t| t["terminal"] != tabs[0]) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{left}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     // The person typed in eve's: out of the room, its tab stays. Kim's was not to be closed.
     type_line(&d, tabs[1], "hello").await;

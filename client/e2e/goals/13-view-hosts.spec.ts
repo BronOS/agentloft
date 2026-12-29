@@ -9,7 +9,7 @@ import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Locator, Page } from '@playwright/test'
 import type { Daemon } from '../fixture.ts'
 import { expect, test } from './helpers.ts'
-import { freshProject, menu, overlay, rightPanel } from './layout-helpers.ts'
+import { freshProject, inStrip, menu, overlay, rightPanel } from './layout-helpers.ts'
 import {
   installTestPlugins,
   openView,
@@ -69,6 +69,8 @@ async function count(page: Page, placement: number, times: number) {
 
 test('the right zone: the panel shows there, its header names the plugin', async ({ page }) => {
   const placement = await openView(owner, project, 'zone', 'z')
+  // It came by itself, so it covers nothing until its button is pressed (ADR 0072).
+  await inStrip(page, 'right', 'Probe panel, new').click()
   const right = rightPanel(page)
   await expect(right).toBeVisible()
   const v = await untilReady(page, placement)

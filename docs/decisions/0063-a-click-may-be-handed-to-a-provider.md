@@ -28,6 +28,9 @@ A service call may carry the click behind it (`{ hand: true }`).
   service it only uses, `to` can only be the project's pick.
 - A sign-in outlives the call that began it: the provider answers at once, and the daemon keeps its backend running while
   the sign-in waits. From a window on another computer it stays refused, now with a reason (`elsewhere`).
+- In the plugin's own page a click is good for one thing too: it brings one view of the plugin's to the front at once, however
+  often that one is asked for. Another view asks first (the notice), also from the same handler. The person's next message is a
+  new click for this, since the window cannot always tell two quick presses apart.
 
 ## Alternatives
 - The provider's call counts as the owner's: then every plugin that is called may open files and links for a click in

@@ -1,15 +1,18 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
+import { acts } from '../../plugins/gesture.ts'
 import { currentRoute, navigate } from '../../router.ts'
+import { ICONS } from '../../ui/icons.ts'
 import { Settings } from '../Settings.tsx'
 import { plugin } from './fixtures.ts'
+import { panelPlace } from './Section.tsx'
 
 const settle = () => act(async () => {})
 /** A plugin's settings view's place, on its page. */
 const drawn = () => document.querySelector('.al-set-card.sv .vplace')
-/** The agent's mark drawn as a plugin's icon in `el`, or null. */
-const mark = (el: HTMLElement) => el.querySelector('.pl-am')?.textContent ?? null
+/** The agent's mark drawn as a plugin's icon in the nav, or on its card in the list, or null. */
+const mark = (el: HTMLElement) => el.querySelector('.pl-am, .card-pic b')?.textContent ?? null
 /** The daemon's answers a plugin's page reads on its own. */
 const answer = (m: string) =>
   m === 'plugin.settings.get' ? { fields: [] } : m === 'plugin.log' ? { lines: [] } : m === 'plugin.status' ? { hosts: [] } : undefined
@@ -36,8 +39,21 @@ describe('Settings › Plugins', () => {
     expect(currentRoute()).toEqual({ page: 'settings', section: 'plugin', sub: 'dev.x.notes' })
   })
 
-  it('an adapter plugin is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
-    // An adapter declares no icon: without its agent's mark it would get the generic plugin icon.
+  it('an adapter plugin that declares an icon is drawn with it, not with its agent’s mark', async () => {
+    const codex = plugin({ id: 'agentloft.codex', name: 'Codex', icon: 'term', source: { kind: 'bundled' } as never })
+    const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
+    renderInApp(<Settings section="plugins" />, { plugins: [codex], settings: {} as never, live: true, answer: (m) => (m === 'agents.list' ? { agents: [agent] } : answer(m)) })
+    await settle()
+    const link = within(screen.getByLabelText('Settings')).getByRole('link', { name: /Codex/ })
+    expect(mark(link)).toBeNull()
+    expect(link.querySelector('.picon path')!.getAttribute('d')).toBe(ICONS.term)
+    const row = document.querySelector<HTMLElement>('.pl-row')!
+    expect(mark(row)).toBeNull()
+    expect(row.querySelector('.card-pic path')!.getAttribute('d')).toBe(ICONS.term)
+  })
+
+  it('an adapter plugin without an icon is drawn with its agent’s mark, in the nav and the Plugins list; another keeps its own icon', async () => {
+    // Without its agent's mark it would get the generic plugin icon.
     const { icon: _declared, ...codex } = plugin({ id: 'agentloft.codex', name: 'Codex', source: { kind: 'bundled' } as never })
     const reply = plugin({ id: 'agentloft.reply', name: 'Latest reply', icon: 'info', source: { kind: 'bundled' } as never })
     const agent = { id: 'codex', plugin: 'agentloft.codex', label: 'Codex', mark: 'X', state: 'ready', refuses: [], isolated: true, replies: true, models: [], efforts: [] }
@@ -50,7 +66,7 @@ describe('Settings › Plugins', () => {
     const rows = [...document.querySelectorAll<HTMLElement>('.pl-row')]
     const row = (name: string) => rows.find((r) => r.textContent?.includes(name))!
     expect(mark(row('Codex'))).toBe('X')
-    expect(row('Codex').querySelector('.picon')).toBeNull()
+    expect(row('Codex').querySelector('svg.al-i path')?.getAttribute('d')).not.toBe(ICONS.puzzle)
     expect(mark(row('Latest reply'))).toBeNull()
   })
 
@@ -162,6 +178,20 @@ describe('Settings › Plugins', () => {
       open.mockRestore()
     })
 
+    it('a click handed on for a view that no settings page can show is used up here', async () => {
+      const came = vi.spyOn(acts, 'came').mockImplementation(() => {})
+      const { emit } = renderInApp(<Settings section="plugin" sub="reviewer" />, { live: true, plugins: [plugin({ scope: 'app', settingsView: 9 })], views: [{ ...rules, hosts: [...rules.hosts] }], answer: (m) => (m === 'view.attach' ? attach : answer(m)) })
+      await settle()
+      const front = (handed: boolean) => emit('client.effect', { plugin: 'reviewer', effect: { kind: 'reveal', target: { placement: 3 } }, click: handed, handed })
+      front(true)
+      expect(came).toHaveBeenCalledTimes(1)
+      // One that would ask first asks nothing here.
+      front(false)
+      expect(came).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText(/Reviewer wants to/)).toBeNull()
+      came.mockRestore()
+    })
+
     it('a project plugin with no project picked has none', async () => {
       const { calls } = renderInApp(<Settings section="plugin" sub="reviewer" />, { plugins: [plugin({ scope: 'project' })], projects: [], answer })
       await settle()
@@ -169,4 +199,16 @@ describe('Settings › Plugins', () => {
       expect(drawn()).toBeNull()
     })
   })
+})
+
+/** A view in the model, by its placement. */
+const v = (placement: number, view: string, place: string, project = 'p1') => [placement, { placement, plugin: 'reviewer', view, place, project }]
+
+it('where a plugin’s panel is in a project: on a strip, a tab, over the window, or closed', () => {
+  const model = {
+    views: Object.fromEntries([v(1, 'a', 'zone'), v(2, 'b', 'tab'), v(3, 'c', 'overlay'), v(4, 'd', 'zone', 'p2'), v(5, 'e', 'settings')]),
+    layouts: { p1: { layout: { main: [{ kind: 'view', placement: 2 }], left: [{ terminal: 9 }], right: [], bottom: [{ placement: 1 }], overlays: [{ placement: 3 }] } } },
+  } as never
+  expect(['a', 'b', 'c', 'd', 'e'].map((view) => panelPlace(model, 'reviewer', view, 'p1'))).toEqual(['bottom', 'tab', 'window', null, null])
+  expect(panelPlace(model, 'dev.x.other', 'a', 'p1')).toBeNull()
 })

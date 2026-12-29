@@ -29,6 +29,9 @@ pub enum CoreIcon {
     Eye,
     List,
     Gear,
+    Spark,
+    Term,
+    Mail,
 }
 
 /// One button in a frame's header. Its label is drawn as text, cleaned of control, bidi and zero-width characters.

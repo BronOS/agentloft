@@ -397,7 +397,11 @@ export type TerminalTypeDropResult = {
  */
 typed: boolean, };
 
-export type TerminalFitParams = { terminal: TerminalId, };
+export type TerminalFitParams = { terminal: TerminalId, 
+/**
+ * Only while nobody has the size; else nothing changes, and the answer is the size it has.
+ */
+ifUnowned?: boolean, };
 
 export type TerminalFitResult = { cols: number, rows: number, };
 
@@ -759,7 +763,7 @@ export type FramePressParams = { terminal: TerminalId, button: string, };
 
 export type AgentsListResult = { agents: Array<AgentInfo>, };
 
-export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear";
+export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear" | "spark" | "term" | "mail";
 
 export type Button = { 
 /**
@@ -2256,13 +2260,14 @@ export type HostRoomsRemoveParams = { room: RoomId,
  */
 name: string, 
 /**
- * Also close its tab, unless the person ever typed there.
+ * Also close its tab. It stays when the person ever typed there or sent its agent a text, when an agent asked and it
+ * is not a tab that agent reaches (one in a panel, for example), and when the close failed.
  */
 close?: boolean, };
 
 export type HostRoomsRemoveResult = { 
 /**
- * Its tab closed. Asked for and false: the person typed there, so the tab is theirs to close.
+ * Its tab closed. Asked for and false: the tab stays, for one of the reasons at `close`, and is the person's to close.
  */
 closed: boolean, };
 
@@ -2657,7 +2662,12 @@ export type ViewAttachResult = { instance: InstanceId, url: string, nonce: strin
 /**
  * The opener's params: an owner's instance only.
  */
-params?: JsonValue, from: From, };
+params?: JsonValue, from: From, 
+/**
+ * The page may know which tab its window shows (ADR 0073): the version it is of has the right `terminals.read`. Never
+ * for a guest's.
+ */
+shownTab?: boolean, };
 
 export type ViewInstanceParams = { placement: PlacementId, instance: InstanceId, };
 
@@ -2973,7 +2983,21 @@ secrets: number,
  */
 signIns: number, };
 
-export type PluginInfo = { id: PluginId, name: string, version: string, author?: string, icon?: CoreIcon, description?: string, scope: PluginScope, source: PluginSource, 
+export type PictureKind = "card" | "screenshot";
+
+export type Picture = { width: number, height: number, 
+/**
+ * Changes with the picture's bytes.
+ */
+revision: string, };
+
+export type Pictures = { card?: Picture, screenshot?: Picture, };
+
+export type PluginInfo = { id: PluginId, name: string, version: string, author?: string, icon?: CoreIcon, 
+/**
+ * Its preview images; absent when it has none.
+ */
+pictures?: Pictures, description?: string, scope: PluginScope, source: PluginSource, 
 /**
  * RFC 3339.
  */
@@ -2994,7 +3018,11 @@ newProjects?: boolean,
 /**
  * Those of `guests` where the closure still hides it, each with what holds it back; absent when none.
  */
-guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, permissions: Array<Permission>, 
+guestsHeldBy?: Array<GuestsHeldBy>, state: PluginState, revokedReason?: string, update?: UpdateInfo, tagMoved?: TagMoved, guestAware: boolean, hosts: Array<ViewHost>, 
+/**
+ * Its panels, as its manifest lists them; absent when it has none.
+ */
+panels?: Array<PanelInfo>, permissions: Array<Permission>, 
 /**
  * The kinds of file an update brought, as its manifest writes them; absent when none. A file of such a kind opens
  * with it only where no other plugin and no choice of the person's names it.
@@ -3008,6 +3036,8 @@ settingsView?: PlacementId, setup?: Array<SetupInfo>,
  * The plugin answers "it works" (`plugin.check`): its manifest's `setup.check`. Absent when it does not.
  */
 setupCheck?: boolean, data?: DataInfo, };
+
+export type PanelInfo = { view: string, title: string, };
 
 export type HostState = "absent" | "starting" | "ready" | "stopping" | "failed";
 
@@ -3048,7 +3078,23 @@ export type PluginBundledParams = Record<symbol, never>;
 
 export type PluginBundledResult = { plugins: Array<BundledPlugin>, };
 
-export type BundledPlugin = { id: PluginId, name: string, version: string, };
+export type BundledPlugin = { id: PluginId, name: string, version: string, icon?: CoreIcon, 
+/**
+ * Its preview images; absent when it has none.
+ */
+pictures?: Pictures, };
+
+export type PluginPictureParams = { 
+/**
+ * An installed plugin, or one that comes with agentloft and waits for its approval.
+ */
+plugin: PluginId, kind: PictureKind, };
+
+export type PluginPictureResult = { 
+/**
+ * For one `GET /d/<token>`, within 60 s, while this connection lives. Never shown, never kept.
+ */
+token: string, };
 
 export type PluginLinkParams = { 
 /**
@@ -3094,6 +3140,18 @@ export type PluginEnableParams = { plugin: PluginId,
  * the start (ADR 0059), and turning one of those off with `null` keeps it off there too.
  */
 project: ProjectId | null, on: boolean, };
+
+export type PluginPanelOpenParams = { plugin: PluginId, 
+/**
+ * A project it is on in.
+ */
+project: ProjectId, 
+/**
+ * The panel's view.
+ */
+view: string, };
+
+export type PluginPanelOpenResult = { placement: PlacementId, };
 
 export type PluginVisibilityParams = { plugin: PluginId, project: ProjectId, 
 /**
@@ -3836,6 +3894,8 @@ export type Methods = {
   "plugin.list": { params: PluginListParams; result: PluginListResult };
   /** The plugins that come with agentloft and are not approved yet. Requires `plugin.read`. */
   "plugin.bundled": { params: PluginBundledParams; result: PluginBundledResult };
+  /** A token for the bytes of one of a plugin's pictures, checked again as they are sent. Requires `plugin.read`. */
+  "plugin.picture": { params: PluginPictureParams; result: PluginPictureResult };
   /** Stage a plugin from a folder on this machine (the trusted device and the local shell only). Requires `plugin.link`. */
   "plugin.link": { params: PluginLinkParams; result: Staged };
   /** Fetch and check a plugin from git or the index, ready for approval; installs nothing. Requires `plugin.install`. */
@@ -3848,6 +3908,8 @@ export type Methods = {
   "plugin.discard": { params: PluginStagedParams; result: Empty };
   /** Turn a plugin on or off in a project, or in every current project. Requires `plugin.manage`. */
   "plugin.enable": { params: PluginEnableParams; result: Empty };
+  /** Put a plugin's panel back in a project; where it is, when it is there. Requires `plugin.manage`. */
+  "plugin.panel.open": { params: PluginPanelOpenParams; result: PluginPanelOpenResult };
   /** Let a project's guests see a guest-aware plugin, or stop them. Requires `plugin.manage`. */
   "plugin.visibility": { params: PluginVisibilityParams; result: Empty };
   /** Pick which plugin provides a service in a project. Requires `plugin.manage`. */

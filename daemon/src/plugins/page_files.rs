@@ -91,6 +91,33 @@ fn hex128(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The package folder at `package`, opened for looking up its files through the fence. `linked`: by the plugin's recorded
+/// source, whatever its path leads to by now.
+pub(crate) fn package_root(
+    package: &Path,
+    linked: bool,
+    never: Option<&DataFolder>,
+) -> Option<crate::plugins::fence::Root> {
+    let real = package.canonicalize().ok()?;
+    let package = crate::plugins::fence::Root::open(&real, false, Vec::new()).ok()?;
+    // An installed package is a copy agentloft keeps in its own data folder, under its packages, and a bundled one comes
+    // with the daemon, which may be installed there too; any other package folder (a linked one) holds no part of the
+    // data folder, nor sits in it (n3).
+    let Some(data) = never else { return Some(package) };
+    let installed = !linked
+        && data.spellings.iter().any(|spelled| {
+            let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
+            real.starts_with(packages.canonicalize().unwrap_or(packages))
+        });
+    if installed || crate::plugins::install::is_bundled(&real, &data.bundled) {
+        return Some(package);
+    }
+    // No data folder held (it did not open at the start, or it is gone): nothing to compare against, so nothing served
+    // (fails closed, as the fence port).
+    data.held.check().ok()?;
+    package.never_held(data.spellings.clone(), data.held.clone()).ok()
+}
+
 /// The file `rest` (`<plugin>@<version>/<path>`) names in `record`'s package at `package`, opened: the plugin and
 /// version in force, a plain path inside a folder some view's page is in, whose real path (links followed) stays inside
 /// that folder and inside the package (ADR 0028), and is a file. Opened beneath the package through the fence, so a
@@ -101,33 +128,12 @@ pub fn page_file(
     rest: &str,
     never: Option<&DataFolder>,
 ) -> Option<(std::fs::File, String)> {
-    use crate::plugins::fence::{RelPath, Root};
+    use crate::plugins::fence::RelPath;
     let (at, path) = rest.split_once('/')?;
     if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
         return None;
     }
-    let real = package.canonicalize().ok()?;
-    let package = Root::open(&real, false, Vec::new()).ok()?;
-    // An installed package is a copy agentloft keeps in its own data folder, under its packages, and a bundled one comes
-    // with the daemon, which may be installed there too; any other package folder (a linked one) holds no part of the
-    // data folder, nor sits in it (n3).
-    let package = match never {
-        None => package,
-        Some(data) => {
-            let installed = data.spellings.iter().any(|spelled| {
-                let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
-                real.starts_with(packages.canonicalize().unwrap_or(packages))
-            });
-            if installed || crate::plugins::install::is_bundled(&real, &data.bundled) {
-                package
-            } else {
-                // No data folder held (it did not open at the start, or it is gone): nothing to compare against, so
-                // nothing served (fails closed, as the fence port).
-                data.held.check().ok()?;
-                package.never_held(data.spellings.clone(), data.held.clone()).ok()?
-            }
-        }
-    };
+    let package = package_root(package, record.linked, never)?;
     let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);

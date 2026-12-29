@@ -4,8 +4,9 @@
 //! - A viewer that falls behind (its subscription lagged, or its outbox refused a frame) is resynced: its frames are
 //!   dropped until its outbox drains, then it gets a fresh snapshot. Nothing waits for a slow viewer: not the pty
 //!   reader, not the other viewers.
-//! - The size owner is the connection that last typed or pressed "fit"; a reported viewport never takes it. When the
-//!   owner detaches or disconnects, the size stays and nobody owns it until the next gesture.
+//! - The size owner is the connection that last typed or asked for "fit"; a reported viewport never takes it. When the
+//!   owner detaches or disconnects, the size stays and nobody owns it until the next gesture. Whether a terminal that is
+//!   shown is one is for the client to say, which alone knows where the person is: it asks for "fit" then (ADR 0071).
 //! - Size changes reach every viewer as `terminal.size` in order with its output frames: a resize is an item in the
 //!   terminal's subscription stream, so the forwarding task sends the event between the right chunks.
 
@@ -863,7 +864,7 @@ impl Live {
         }
         // The size first, so the program's echo is drawn at the typist's size; a write the program refuses has still
         // been a person's gesture.
-        self.take_size(connection)?;
+        self.take_size(connection, false)?;
         if let Some(colours) = colours
             && self.terminal.colours() != colours
         {
@@ -971,20 +972,24 @@ impl Live {
         self.terminal.write_parts(writes, wait).map_err(|_| crate::agents::Busy)
     }
 
-    /// "Fit to this screen": this connection takes the size. Answers the terminal's size after.
-    pub fn fit(&self, connection: ConnectionId) -> Result<(u16, u16), HandlerError> {
+    /// "Fit to this screen": this connection takes the size; `if_unowned`: only while nobody else has it. Answers the
+    /// terminal's size after.
+    pub fn fit(&self, connection: ConnectionId, if_unowned: bool) -> Result<(u16, u16), HandlerError> {
         open_to(&self.lock(), connection)?;
-        self.take_size(connection)?;
+        self.take_size(connection, if_unowned)?;
         Ok(self.terminal.size())
     }
 
     /// Makes `connection` the size owner and the terminal its viewport. A resize reaches the viewers through the
-    /// subscription (in order with the chunks); an owner change alone is sent at once.
-    fn take_size(&self, connection: ConnectionId) -> Result<(), HandlerError> {
+    /// subscription (in order with the chunks); an owner change alone is sent at once. `if_unowned`: not from another.
+    fn take_size(&self, connection: ConnectionId, if_unowned: bool) -> Result<(), HandlerError> {
         let announce = {
             let mut inner = self.lock();
             let viewport = inner.viewers.get(&connection).map(|v| v.viewport).ok_or_else(not_attached)?;
             let new_owner = inner.owner != Some(connection);
+            if if_unowned && new_owner && inner.owner.is_some() {
+                return Ok(());
+            }
             inner.owner = Some(connection);
             let resized = self.resize_locked(&mut inner, viewport);
             new_owner && !resized

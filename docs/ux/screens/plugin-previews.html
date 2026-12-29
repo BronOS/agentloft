@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" class="al">
+<meta charset="utf-8"><title>Plugins' preview images</title>
+<link rel="stylesheet" href="../system/al.css">
+<style>
+/* Approved on 2026-12-29: B, with cards and screenshots both (Oleg). Hearth's colours, both schemes (system/themes.js). */
+body[data-theme=light] { --al-bg:#faf8f6;--al-bg-bar:#f2eeea;--al-surface-1:#ffffff;--al-surface-3:#f3efeb;--al-fg:#2a2523;--al-fg-muted:#5e5650;--al-fg-subtle:#6f665f;--al-border:#e4ded8;--al-border-strong:#d2c9c1;--al-accent:#b5562f;--al-accent-fg:#fff;--al-shadow:rgb(60 40 30 / .14); color-scheme: light }
+body[data-theme=dark] { --al-bg:#1a1817;--al-bg-bar:#211f1d;--al-surface-1:#211f1d;--al-surface-3:#33302d;--al-fg:#ece6e1;--al-fg-muted:#aaa29c;--al-fg-subtle:#a0978f;--al-border:#2e2a27;--al-border-strong:#3e3935;--al-accent:#d97757;--al-accent-fg:#1c1411;--al-shadow:rgb(0 0 0 / .5); color-scheme: dark }
+body { margin: 0; min-height: 100vh; background: var(--al-bg); color: var(--al-fg); font: 14px/1.45 var(--al-font-ui, system-ui) }
+.bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; padding: 10px 24px; background: var(--al-bg-bar); border-bottom: 1px solid var(--al-border) }
+.seg { display: inline-flex; border: 1px solid var(--al-border-strong); border-radius: 8px; overflow: hidden }
+.seg button { all: unset; padding: 5px 12px; cursor: pointer; color: var(--al-fg-muted) }
+.seg button[aria-pressed=true] { background: var(--al-accent); color: var(--al-accent-fg); font-weight: 600 }
+.seg button:focus-visible { outline: 2px solid var(--al-accent); outline-offset: -2px }
+main { max-width: 860px; margin: 0 auto; padding: 24px 24px 80px }
+h2 { font-size: 17px; margin: 36px 0 4px } h2 + p { margin: 0 0 14px; color: var(--al-fg-muted) }
+.card { display: block; aspect-ratio: 16/10; border-radius: 8px; overflow: hidden; flex: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08) }
+.card svg { display: block; width: 100%; height: 100% }
+.list { border: 1px solid var(--al-border); border-radius: 12px; background: var(--al-surface-1) }
+.item { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 14px }
+.item + .item { border-top: 1px solid var(--al-border) }
+.item small, .meta { color: var(--al-fg-subtle); font-size: 12px } .item small { display: block }
+.sw { width: 30px; height: 18px; border-radius: 9px; background: var(--al-accent); position: relative } .sw::after { content: ''; position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--al-accent-fg) }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px }
+.disc { border: 1px solid var(--al-border); border-radius: 12px; overflow: hidden; background: var(--al-surface-1) } .disc .card { border-radius: 0 }
+.disc div { padding: 12px 14px 14px } .disc p { margin: 6px 0 0; color: var(--al-fg-muted); font-size: 12px }
+.page { border: 1px solid var(--al-border); border-radius: 12px; padding: 20px; background: var(--al-bg) }
+.head { display: grid; grid-template-columns: 128px 1fr auto; gap: 16px; align-items: center; margin-bottom: 16px } .head h1 { margin: 0; font-size: 22px } .head p { margin: 4px 0 0; color: var(--al-fg-muted) }
+.shot { display: block; width: 100%; border: 1px solid var(--al-border-strong); border-radius: 10px }
+.two { display: grid; gap: 22px }
+</style>
+<body data-theme="light" data-style="b"><script>
+const L = (d, w = 1.7) => `<g transform="translate(80 50) scale(2.5) translate(-12 -12)"><path d="${d}" fill="none" stroke="#fff" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/></g>`
+const r = (x, y, w, h, o = 1, rx = 2) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="#fff" opacity="${o}"/>`
+const spark = 'M12 3v5M12 16v5M3 12h5M16 12h5M5.6 5.6l3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6'
+const P = [
+ ['Claude Code', 'Starts Claude Code in a tab: its status, its sessions resumed, and its latest reply.', '#d0693f', '#b04a2a', spark,
+  r(28,20,104,60,.16,6) + `<g transform="translate(36 30) scale(.8)"><path d="${spark}" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></g>` + r(62,34,54,5) + r(62,45,38,5,.6) + r(38,62,4,10) + r(46,64,30,5,.6)],
+ ['Codex', 'Starts Codex in a tab, in a private home with your settings.', '#4a525e', '#262b33', 'M4 5h16v14H4zM7 10l3 2-3 2M12 15h4',
+  r(28,20,104,60,.14,6) + '<path d="M40 36l12 9-12 9" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>' + r(60,51,26,5) + r(40,66,70,4,.5)],
+ ['Editor', 'Opens a text file to read and change, and a picture to look at.', '#a9783f', '#80572c', 'M4 20l4-1 11-11-3-3L5 16zM14 6l3 3',
+  r(28,24,44,5,.6) + r(28,36,70,5,.6) + r(22,45,116,13,.22,3) + r(28,49,58,5) + r(90,46,3,11) + r(36,63,52,5,.6) + r(36,75,32,5,.6)],
+ ['Files', 'The project’s files as a tree: open, filter, make, rename, upload, download.', '#6d9f35', '#4a7a22', 'M4 6a2 2 0 012-2h4l2 2h6a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2z',
+  '<path d="M28 22h9l3 3h13v12H28z" fill="#fff"/>' + r(60,27,44,5) + '<path d="M34 40v36M34 48h10M34 62h10M34 76h10" stroke="#fff" stroke-width="2" opacity=".55" fill="none"/>' + [43,57,71].map((y, i) => r(48,y,8,10,.9,1) + r(62,y+3,[50,36,58][i],5,.65)).join('')],
+ ['Latest reply', 'A button on an agent’s terminal that shows its latest reply, to read, copy and answer.', '#8a5cc4', '#663c9c', 'M5 5h14v10H10l-4 4v-4H5z',
+  '<path d="M26 18h84a6 6 0 016 6v38a6 6 0 01-6 6H52L38 80V68H26a6 6 0 01-6-6V24a6 6 0 016-6z" fill="#fff" opacity=".2"/>' + r(32,30,68,5) + r(32,42,50,5,.65) + r(32,54,60,5,.65) + '<circle cx="124" cy="62" r="12" fill="#fff"/><path d="M119 62h10M124 57v10" stroke="#663c9c" stroke-width="2.6" stroke-linecap="round"/>'],
+ ['Gmail', 'Gives your unread mail to Inbox and shows a mail when you open it.', '#d4544c', '#ab302e', 'M4 6h16v12H4zM4 7l8 6 8-6',
+  r(46,14,68,44,.92,3) + '<path d="M56 26h48M56 36h34" stroke="#ab302e" stroke-width="4" stroke-linecap="round" opacity=".55"/><path d="M34 40l46 26 46-26v40a4 4 0 01-4 4H38a4 4 0 01-4-4z" fill="#fff"/><path d="M36 42l44 25 44-25" fill="none" stroke="#ab302e" stroke-width="2.4" opacity=".7"/>'],
+ ['Inbox', 'Shows what your sources have, in one list.', '#4078d8', '#2453a8', 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  [[18,1],[42,.55],[66,.4]].map(([y, o]) => r(22,y,116,18,o === 1 ? .28 : .12,4) + `<circle cx="33" cy="${y+9}" r="4" fill="#fff" opacity="${o}"/>` + r(44,y+6.5,o === 1 ? 62 : 50,5,o)).join('')],
+ ['Team', 'Lets one of your agents run a team of agents in a room, on a live dashboard.', '#c04d8b', '#93316a', 'M9 11a3 3 0 100-6 3 3 0 000 6zM3 19c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 010 6M21 19c0-2.5-1.5-4.2-4-4.8',
+  '<path d="M80 34v16M80 50H40v12M80 50h40v12M80 50v12" stroke="#fff" stroke-width="2.6" fill="none" opacity=".6"/>' + r(60,16,40,18,1,5) + r(24,62,32,18,.7,5) + r(64,62,32,18,.7,5) + r(104,62,32,18,.7,5)],
+ ['Vault', 'Keeps your passwords, tokens and keys, sealed on this computer.', '#38836a', '#205844', 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3M12 14.5v2',
+  r(26,24,108,52,.2,7) + [40,52,64,76].map((x) => `<circle cx="${x}" cy="50" r="4" fill="#fff"/>`).join('') + '<circle cx="110" cy="45" r="8" fill="#fff"/><path d="M107 50h6l3 14h-12z" fill="#fff"/>'],
+]
+let n = 0
+const card = (p, style) => { const id = 'g' + n++; return `<span class="card"><svg viewBox="0 0 160 100" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${p[2]}"/><stop offset="1" stop-color="${p[3]}"/></linearGradient></defs><rect width="160" height="100" fill="url(#${id})"/>${style === 'a' ? L(p[4]) : p[5]}</svg></span>` }
+const seg = (name, items) => `<span class="seg" role="group">${items.map(([v, t]) => `<button data-${name}="${v}" aria-pressed="${document.body.dataset[name] === v}">${t}</button>`).join('')}</span>`
+function draw() {
+  const s = document.body.dataset.style, by = (x) => P.find((p) => p[0] === x)
+  document.body.innerHTML = `<div class="bar"><b>Plugins’ preview images</b>${seg('style', [['a', 'A. One big sign'], ['b', 'B. Small picture']])}${seg('theme', [['light', 'Light'], ['dark', 'Dark']])}</div><main>
+  <h2 style="margin-top:0">Installed plugins</h2><p>The card stands where the small icon is now.</p>
+  <div class="list">${P.map((p) => `<div class="item">${card(p, s)}<div><b>${p[0]}</b><small>${p[1]}</small></div><span class="sw"></span></div>`).join('')}</div>
+  <h2>Discover</h2><p>Larger, as people see plugins before they install them.</p>
+  <div class="grid">${['Inbox', 'Gmail', 'Team', 'Vault'].map(by).map((p) => `<div class="disc">${card(p, s)}<div><b>${p[0]}</b> <span class="meta">BronOS, version 1.0.0</span><p>${p[1]}</p></div></div>`).join('')}</div>
+  <h2>A plugin’s own page</h2><p>With a screenshot, and one that has nothing to show.</p>
+  <div class="two"><div class="page"><div class="head">${card(by('Inbox'), s)}<div><h1>Inbox</h1><p>${by('Inbox')[1]}</p></div><span class="sw"></span></div><img class="shot" src="plugin-previews-inbox.jpg" alt="Inbox with made-up items"></div>
+  <div class="page"><div class="head" style="margin:0">${card(by('Codex'), s)}<div><h1>Codex</h1><p>${by('Codex')[1]}</p></div><span class="sw"></span></div></div></div></main>`
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('.seg button'); if (!b) return; Object.assign(document.body.dataset, b.dataset); draw() })
+draw()
+</script></body></html>

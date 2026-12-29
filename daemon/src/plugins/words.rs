@@ -123,7 +123,9 @@ fn line(key: String, tone: Tone, icon: &'static str, text: Vec<Part>, more: Opti
 /// `terminals.open` is drawn with `run` instead (see [`lines`]).
 fn right(r: ProtocolRight) -> (&'static str, Vec<Part>) {
     match r {
-        ProtocolRight::TerminalsRead => ("term", vec![t("See your terminals' names and bring one to the front")]),
+        ProtocolRight::TerminalsRead => {
+            ("term", vec![t("See your terminals' names and which one is in front, and bring one to the front")])
+        }
         ProtocolRight::FilesOutside => {
             ("file", vec![t("Read files outside the project that you open from it, read-only")])
         }
@@ -711,7 +713,7 @@ mod tests {
                 "Read Read a folder you choose in its settings",
                 "Other Sign in to `github.com` for you",
                 "Other Show notifications",
-                "Other See your terminals' names and bring one to the front",
+                "Other See your terminals' names and which one is in front, and bring one to the front",
                 "Other Open links in your browser when you click",
                 "Other Read files outside the project that you open from it, read-only",
                 "Other Offer files for you to download",
@@ -735,7 +737,11 @@ mod tests {
         };
         let words = render(&lines(&caps));
         assert!(words[0].contains("`.git/`") && words[1].contains("`.husky/`"), "{words:?}");
-        assert!(words.iter().any(|w| w == "Other See your terminals' names and bring one to the front"));
+        assert!(
+            words
+                .iter()
+                .any(|w| w == "Other See your terminals' names and which one is in front, and bring one to the front")
+        );
         assert!(!words.iter().any(|w| w.contains("what your terminals show")), "names only, never content");
         assert!(words.iter().any(|w| w == "Other Sign in to `accounts.google.com` for you"));
     }

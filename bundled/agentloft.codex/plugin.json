@@ -8,6 +8,7 @@
   "main": "backend/main.ts",
   "description": "Starts Codex in a tab, in a private home with your settings: its status, its sessions resumed, and its latest reply.",
   "author": "agentloft",
+  "icon": "term",
   "capabilities": {
     "run": [
       "codex"

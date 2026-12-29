@@ -137,6 +137,14 @@ fn page_files_never_reach_the_data_folder() {
         page_file(&c, &elsewhere, "c@1.0.0/views/v/index.html", Some(&DataFolder::open(&data, Vec::new()))).is_none(),
         "another plugin's data"
     );
+    // A linked plugin's folder that became a link to there is no installed package.
+    let mut linked = record("c", true);
+    linked.linked = true;
+    let away = w.root.path().join("away");
+    std::os::unix::fs::symlink(&installed, &away).unwrap();
+    let never = DataFolder::open(&data, Vec::new());
+    assert!(page_file(&linked, &away, "c@1.0.0/views/v/index.html", Some(&never)).is_none(), "linked");
+    assert!(super::package_root(&away, true, Some(&never)).is_none(), "nor for its pictures");
     // One of agentloft's own, in the folder of an installed daemon's version (ADR 0051): served from the bundled root only.
     let root = data.join("versions/1/plugins");
     let own = package(&root, "c");

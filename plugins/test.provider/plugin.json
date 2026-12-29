@@ -10,7 +10,7 @@
   "guests": { "aware": true },
   "capabilities": { "net": ["provider.test"], "oauth": ["provider.test"] },
   "contributes": {
-    "views": [{ "id": "front", "page": "view/index.html", "title": "Provider page", "hosts": ["tab"] }],
+    "views": [{ "id": "front", "page": "view/index.html", "title": "Provider page", "hosts": ["tab", "overlay"] }],
     "commands": [
       { "name": "provider-probe", "summary": "Ask the test provider plugin", "usage": "provider-probe <verb> [args...]", "stdin": false }
     ],

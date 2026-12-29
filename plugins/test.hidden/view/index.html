@@ -20,6 +20,7 @@
         <dt>Greeting</dt><dd><output aria-label="Greeting" id="greeting">…</output></dd>
         <dt>Reconnects</dt><dd><output aria-label="Reconnects" id="reconnects">0</output></dd>
         <dt>Last post</dt><dd><output aria-label="Last post" id="sent">none</output></dd>
+        <dt>Shown tab</dt><dd><output aria-label="Shown tab" id="shown-tab">not told</output></dd>
         <dt>Key</dt><dd><output aria-label="Key" id="key">none</output></dd>
         <dt>Theme</dt><dd><output aria-label="Theme" id="theme">…</output></dd>
       </dl>
@@ -40,11 +41,15 @@
         <button type="button" id="open">Open link</button>
         <button type="button" id="copy">Copy text</button>
         <button type="button" id="late">Late link</button>
+        <button type="button" data-mail="Mail A">Open mail A</button>
+        <button type="button" data-mail="Mail B">Open mail B</button>
         <output aria-label="Effect" id="effect">none</output>
       </section>
 
       <section aria-label="Another plugin">
         <button type="button" id="front">Provider to the front</button>
+        <button type="button" data-front="Order A">Provider’s order A</button>
+        <button type="button" data-front="Order B">Provider’s order B</button>
         <button type="button" id="idle">Provider that does nothing with it</button>
         <output aria-label="Handed on" id="handed">none</output>
       </section>

@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.4.0 since 2026-12-28; what he finds
+Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.5.0 since 2026-12-29; what he finds
 there comes first.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
@@ -54,8 +54,9 @@ downloads on 2026-12-27, in Safari and in the desktop app: all work; on 2026-12-
 a path in a Claude tab (⌘-click) and a drop on it work too. It is in `main` since 2026-12-28, as 0.3.0; its report is `docs/spikes/step-3.7-files.md`, with what is not verified. Notes on a file in an overlay, sent to an
 agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the person's login shell (ADR 0062) are in
 0.4.0; the owner tried both on 2026-12-28. What the plugins of Step 4 need is in 0.5.0 (ADRs 0063 to 0069): plugins that call each
-other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. Open items
-are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
+other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. For the next release (ADRs 0070 to 0074): files a plugin keeps itself, a plugin's panels
+shown when it comes on, the mark on the room member whose tab is shown, pictures of plugins, and a tab taking a size nobody owns. Open
+items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
 
@@ -121,6 +122,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `testkit/inbox-feed/`: the contract `inbox-feed` (`docs/plugins/inbox-feed.md`) for the tests of both sides: good and bad
   examples, and a small reader that follows a source's list. `plugin/` is the least that opens an item as Inbox
   does (the specs of Gmail's repository use it).
+- `scripts/plugin-cards/`: the bundled plugins' cards as SVG (ADR 0074); a plugin's `card.png` and `screenshot.png` lie at its root.
 - `scripts/check-agent-clis`: the by-hand check of the facts the bundled adapters rest on, against the real CLIs
   (Commands).
 - `aloft/`: the command-line client over the local socket; `aloft open` prints a one-time sign-in link and opens it,
@@ -209,6 +211,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
   on this system, or on another in a container. `.github/workflows/release.yml` does both for the three platforms, by
   hand or for a `v*` tag, which also makes a draft release; publishing it is by hand. The tag, `daemon/Cargo.toml` and
   `desktop/package.json` have the same version.
+- Pictures of the bundled plugins, after their look changed: `scripts/render-plugin-cards`, and
+  `pnpm -C client exec playwright test -c e2e/screenshots` (build the client and the daemon first).
 - `scripts/build-app` (after `build-release`): the desktop app, packed with that release inside (ADR 0052), into
   `target/app/`; `--dir` only unpacked. `scripts/check-app <app>` opens it on throwaway data. The release job makes the
   Mac's `.dmg`; `scripts/render-cask` prints the Homebrew cask.
@@ -294,6 +298,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
   its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
   `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
+- A plugin's panels are placed where it comes on and never again by a restart or an update: what the person closed or moved stays so
+  (ADR 0072; `daemon/tests/plugins_panels.rs`, `client/e2e/plugin-panels.spec.ts`).
 - A press in a plugin's page is the person's by mouse, finger and key, also where its frame is in a process of its own, and a page that
   takes the keys by itself gets none typed in a terminal (`client/e2e/frame-press.spec.ts`; the Playwright project `isolated`, full
   Chromium, since the headless shell cannot show it).

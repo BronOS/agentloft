@@ -56,6 +56,8 @@ const state = {
   stack: EMPTY as Stack,
   /** Overlays this window's person opened or raised here: shown with the keys when the daemon's stack says so. */
   mine: new Set<number>(),
+  /** The views of those that the daemon had on top since: once the stack is drawn as it is by now, nobody waits for them. */
+  raised: new Set<number>(),
   /** Views closed here (✕), so the overlay's end reads as this window's. A terminal's close is `closesSent`. */
   closing: new Set<number>(),
   /** How each overlay's program ended, as each change arrives (closed: ended for it, not by itself). A render can see
@@ -123,6 +125,25 @@ export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: read
  * it was out of sight. */
 export function showTopFile(file: number): void {
   if (!state.stack.shown && state.stack.top !== null && fileOfId(state.stack.top) === file) showStack()
+}
+
+/** A view that comes to the front here is an overlay: the top one is shown, with the keys. `raised`: for the person's click,
+ * so the daemon brings it up from under the others, and it is shown as soon as it is on top, whichever comes first. */
+export function showView(placement: number, raised: boolean): void {
+  const id = -placement
+  if (state.stack.top === id) showStack()
+  else if (raised) {
+    state.mine.add(id)
+    // One before this click is not the one it waits for; one that is there and not drawn yet is.
+    state.raised.delete(id)
+    raisedNow(state.model())
+  }
+}
+
+/** Notes a view that is on top now of those this window waits for: another one may go over it before React draws that. */
+function raisedNow(m: Pick<Model, 'layouts'> | null): void {
+  const top = state.project === null ? undefined : m?.layouts[state.project]?.layout.overlays.at(-1)
+  if (top && 'placement' in top && state.mine.has(overlayId(top))) state.raised.add(overlayId(top))
 }
 
 /** `raiseFile` for the terminal of the person's command for a file, also when they opened it from this window. */
@@ -391,6 +412,7 @@ export function Overlays(): ReactNode {
         if (!m) return
         noteExits(m)
         dockedNow(m)
+        raisedNow(m)
       }),
     [session],
   )
@@ -419,18 +441,28 @@ export function Overlays(): ReactNode {
     if (was.project !== id) {
       state.project = id
       state.mine.clear()
+      state.raised.clear()
       const last = layout.overlays.at(-1)
       set(last ? { shown: false, top: overlayId(last), keys: false } : EMPTY)
       return
     }
     const ids = layout.overlays.map(overlayId)
+    // One click brings a view up once: a plugin that raises it later does so by itself. So it is for one that another went
+    // over before this window drew it; a layout still to be drawn may be the one with it on top.
+    const waited = () => {
+      if (state.model()?.layouts[id ?? '']?.layout.overlays !== layout.overlays) return
+      for (const t of state.raised) state.mine.delete(t)
+      state.raised.clear()
+    }
     const same = was.overlays.length === ids.length && was.overlays.every((o, i) => overlayId(o) === ids[i])
-    if (same) return
+    if (same) return waited()
     for (const o of was.overlays) if ('terminal' in o && !ids.includes(o.terminal)) dropTypedBefore(o.terminal)
     const s = state.stack
     const ended = s.top !== null && !ids.includes(s.top) ? endedOf(s.top, was.tabs, tabs) : null
     const next = onLayout(s, was.overlays, layout.overlays, { connection: state.connection(), opened: state.mine }, ended)
     for (const t of state.mine) if (!ids.includes(t)) state.mine.delete(t)
+    if (next.top !== null && placementOf(next.top) !== null) state.mine.delete(next.top)
+    waited()
     set(next)
     if (next.top !== null && next.shown) {
       if (next.keys) giveKeys(next.top)

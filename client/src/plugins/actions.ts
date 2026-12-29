@@ -35,6 +35,9 @@ export const CORE_ICON: Record<CoreIcon, IconName> = {
   eye: 'eye',
   list: 'list',
   gear: 'gear',
+  spark: 'spark',
+  term: 'term',
+  mail: 'mail',
 }
 
 /** Two targets are one when they name the same thing (an overlay's data compared as JSON). */

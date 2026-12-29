@@ -37,13 +37,14 @@ import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
 import { download, reveal as revealFile, saveCopy } from '../files/system.ts'
+import { takeWanted } from '../plugins/wanted.ts'
 import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
 import { acts } from '../plugins/gesture.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark, showTopFile } from './Overlays.tsx'
+import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showTopFile, showView } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -278,12 +279,26 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     }
     return () => void (held.show = null)
   })
+  /** As `waitingPage`, for a plugin's view asked for in Settings. */
+  const waitingView = useRef<number | null>(null)
+  const viewPlaced = (l: Layout) => {
+    const p = now.current.project
+    if (!p || guest) return
+    const at = (waitingView.current = takeWanted(p.id) ?? waitingView.current)
+    if (at === null) return
+    if (topOfView(l, at)) now.current.pick(p.id, { view: at })
+    else if ([...l.left, ...l.right, ...l.bottom].some((d) => 'placement' in d && d.placement === at)) panelStore.current?.show(`v${at}`)
+    else if (l.overlays.some((o) => 'placement' in o && o.placement === at)) showView(at, true)
+    else return
+    waitingView.current = null
+  }
   // Every drawing: cheap, and a no-op once the terminal or the page is placed.
   useEffect(() => {
     placedNow(layout)
     pagePlaced(layout)
     roomPlaced(layout)
     filePlaced(layout)
+    viewPlaced(layout)
   })
 
   // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, and so
@@ -444,13 +459,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const routePage = tab ? undefined : route.web
   const routeRoom = tab ? undefined : route.room
   const routeFile = tab ? undefined : route.file
-  useEffect(() => {
-    if (tab) viewed.view.show(tab.terminal)
-    else if (routePage !== undefined) viewed.view.showPage(routePage)
-    else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
-    else if (routeFile !== undefined) viewed.view.showFile(routeFile)
-    else if (routeView !== undefined) viewed.view.showView(routeView)
-  }, [viewed, tab, routeView, routePage, routeRoom, routeFile])
 
   // The file on show left the tab row (closed here or elsewhere, moved out of it): the next tab takes its place, as a
   // terminal's does, with the keys only when this window's person closed it.
@@ -471,6 +479,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     else navigate({ page: 'main', project: projectId, room: next.room })
   })
 
+  // After those that go on from a tab that closed: the address names another one by then, and the next drawing shows that. The
+  // tab drawn in between is nobody's pick, and what marks the tab on show would hear of it.
+  const address = currentRoute()
+  useEffect(() => {
+    if (currentRoute() !== address) return
+    if (tab) viewed.view.show(tab.terminal)
+    else if (routePage !== undefined) viewed.view.showPage(routePage)
+    else if (routeRoom !== undefined) viewed.view.showRoom(routeRoom)
+    else if (routeFile !== undefined) viewed.view.showFile(routeFile)
+    else if (routeView !== undefined) viewed.view.showView(routeView)
+  }, [viewed, address, tab, routeView, routePage, routeRoom, routeFile])
 
   const handlers = useRef<CommandHandlers>(NONE)
   const byKey = useRef<(entry: string) => void>(() => {})
@@ -498,12 +517,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const kept = useSyncExternalStore(store?.subscribe ?? never, () => store?.state ?? null)
   const lists = useMemo(() => listsOf(layout, byId), [layout, byId])
   const rev = (projectId && model.layouts[projectId]?.rev) || 0
+  const used = rev > 0 || layout.main.length > 0
   const panels = useMemo(() => (store && kept ? store.at(lists, rev) : NO_PANEL_STATE), [store, kept, lists, rev])
   // Before the effects that show things in the panels, which ask for what this layout holds.
   useLayoutEffect(() => {
     panelStore.current = store
-    store?.settle(lists, rev)
-  }, [store, lists, rev])
+    store?.settle(lists, rev, used)
+  }, [store, lists, rev, used])
   // The window's size, before each drawing: a panel makes room, or has it again, in the same frame (ADR 0054).
   const box = useRef<HTMLDivElement>(null)
   const { on, width, height } = leastOf(useOwn())
@@ -605,7 +625,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         const v = m.views[t.placement]
         return v?.project === p.id ? viewName(v, t.placement) : null
       },
-      show: (t, keys) => {
+      show: (t, keys, clicked) => {
         const { project: p, byId: ts, pick: choose, layout: l, actions: a } = pluginWin.current
         if (!p) return
         if ('terminal' in t) {
@@ -615,11 +635,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         const at = t.placement
         if (topOfView(l, at)) choose(p.id, { view: at })
         else if ([...l.left, ...l.right, ...l.bottom].some((d) => 'placement' in d && d.placement === at)) a.showDocked(`v${at}`)
-        else {
-          const top = l.overlays.at(-1)
-          if (!top || !('placement' in top) || top.placement !== at) return
-          showFromMark()
-        }
+        else showView(at, clicked)
         if (keys) focusPage(at)
       },
     }

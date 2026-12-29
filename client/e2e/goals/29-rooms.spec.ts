@@ -301,6 +301,78 @@ test('a click on a member goes to its tab: in a group, by the keyboard, and from
   await selected(tester)
 })
 
+/** The members whose row is marked as on show, by a window's own word and to a screen reader. */
+const onShow = (page: Page): Locator => room(page).getByRole('list', { name: 'Members' }).locator('[aria-current="true"]')
+
+test('the member whose tab the window shows is marked: by a click, a key and a tab that closes, in a split, and per window', async ({ page, context }) => {
+  // The person's own tab is on show: nobody's row.
+  await expect(row(page, 'lead')).toBeVisible()
+  await expect(onShow(page)).toHaveCount(0)
+  await topTab(page, 'tester').click()
+  await expect(onShow(page)).toHaveText(/^tester/)
+  // More than its colour: a line at its start, and its name in bold.
+  const look = (name: string) =>
+    row(page, name).evaluate((el) => {
+      const line = getComputedStyle(el, '::before')
+      return [line.content !== 'none' && line.borderLeftWidth, getComputedStyle(el.querySelector('.al-row-title')!).fontWeight]
+    })
+  expect(await look('tester')).toEqual(['3px', '700'])
+  expect(await look('lead')).toEqual([false, '500'])
+  const found = await new AxeBuilder({ page }).include('.room').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+  expect(found.violations.map((v) => v.id)).toEqual([])
+  // The keys in the panel leave it as it is.
+  await log(page).focus()
+  await expect(onShow(page)).toHaveText(/^tester/)
+  // By a key of the tab row.
+  await topTab(page, 'tester').focus()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Enter')
+  await expect(topTab(page, 'lead')).toHaveAttribute('aria-selected', 'true')
+  await expect(onShow(page)).toHaveText(/^lead/)
+  // Another window, on another tab.
+  const other = await context.newPage()
+  await showProject(other, daemon, project)
+  await topTab(other, 'tester').click()
+  await expect(onShow(other)).toHaveText(/^tester/)
+  await expect(onShow(page)).toHaveText(/^lead/)
+  await other.close()
+  // A split of two members: the one with the keys, and the last one while they are in the panel.
+  await owner.call('layout.move', { project, item: { kind: 'terminal', terminal: tester }, to: { kind: 'beside', pane: lead, side: 'right' } })
+  const at = (t: TerminalId) => page.getByRole('main').locator(`[data-terminal="${t}"] .xterm`)
+  await expect(at(tester)).toBeVisible()
+  await expect(onShow(page)).toHaveText(/^lead/)
+  await at(tester).click()
+  await expect(onShow(page)).toHaveText(/^tester/)
+  await log(page).focus()
+  await expect(onShow(page)).toHaveText(/^tester/)
+  await at(lead).click()
+  await expect(onShow(page)).toHaveText(/^lead/)
+  // Its tab closes: the one left is on show, and then the person's own.
+  await owner.call('terminal.close', { terminal: lead })
+  await expect(onShow(page)).toHaveText(/^tester/)
+  await topTab(page, 'keys').click()
+  await expect(onShow(page)).toHaveCount(0)
+})
+
+test('the mark beside a member that needs the person and one that works', async ({ page }) => {
+  const third = await member('writer')
+  await untilStatus(owner, third, 'waiting')
+  await owner.call('settings.set', { key: 'roomMemberPlace', value: 'tab' })
+  await topTab(page, 'writer').click()
+  await expect(onShow(page)).toHaveText(/^writer/)
+  await typeLine(owner, lead, 'ask')
+  await untilStatus(owner, lead, 'needsYou')
+  await typeLine(owner, tester, 'sleep 20000')
+  await untilStatus(owner, tester, 'busy')
+  // Neither state is a mark of the tab on show, whatever it is.
+  await expect(onShow(page)).toHaveCount(1)
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    await shot(page, `on-show-${scheme}`)
+    if (SHOTS) await room(page).screenshot({ path: `${SHOTS}/on-show-${scheme}-room.png` })
+  }
+})
+
 test('a hidden room goes on, says where it went, and is one click away in the empty panel', async ({ page }) => {
   const panel = rightPanel(page)
   await closeIn(page, 'right', 'Retries')

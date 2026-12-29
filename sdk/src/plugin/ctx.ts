@@ -1264,11 +1264,17 @@ export interface RoomOpenOptions extends RoomMemberOptions, CallOptions {
 }
 
 export interface RoomRemoveOptions extends CallOptions {
-  /** Also close its tab, unless the person ever typed there. */
+  /**
+   * Also close its tab. It stays when the person ever typed there or sent its agent a text, when an agent asked and it
+   * is not a tab that agent reaches (one in a panel, for example), and when the close failed.
+   */
   readonly close?: boolean
 }
 
-/** What `remove` did. `closed` is false when it was not asked for, or the person typed in the tab: it is theirs. */
+/**
+ * What `remove` did. `closed` is false when it was not asked for, or the tab stays for one of the reasons at `close`: it
+ * is the person's to close.
+ */
 export interface RoomRemoved {
   readonly closed: boolean
 }

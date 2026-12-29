@@ -180,7 +180,12 @@ shell's chrome, such as the top-bar strip), a **tab** (a pane among terminals; s
 pane), a **file** (the body of a file's pane, ADR 0056) or an **overlay** (the stack over the window; a toolbar of
 actions; in a view overlay the page gets Esc first and, unhandled, Esc closes it, while a terminal overlay keeps Esc for
 its program: ADR 0025). A view may also be a page of its plugin's settings. A view knows its host only through a `host`
-field and its size, and can be moved between the hosts its manifest lists without a reload.
+field and its size, and can be moved between the hosts its manifest lists without a reload. Of the rest of its window it may
+know one thing: which terminal's tab is on show, with the right `terminals.read` (ADR 0073).
+
+**A plugin's panels show up when it comes on in a project** (ADR 0072): the daemon places each of its views with a zone there,
+quietly, as a button marked "new". Not again after a restart or an update: what the person closed or moved stays so, and the
+plugin's page in Settings has Show for each.
 
 **Instances:** every client view gets its own instance of a view. The backend sees each connection with
 `from: { principal, client }`; shared state lives in the backend.
@@ -249,7 +254,8 @@ the skeleton spike). The daemon:
 - answers the program's terminal queries itself (cursor position, device attributes); clients never reply, and their
   replies are dropped;
 - does flow control, pausing pty reads while every viewer is behind;
-- keeps one size owner: the last person to type, or "Fit to this screen". Only a person's gesture takes it.
+- keeps one size owner: the last person to type, or "Fit to this screen". Only a person's gesture takes it. While nobody owns
+  it, showing the terminal in the window the person is in is such a gesture, and so is giving it another place there (ADR 0071).
 
 A terminal runs an argv (no shell) or the login shell. Where it sits (tab, pane, bottom Terminal panel) is layout,
 not a kind.
@@ -483,7 +489,8 @@ daemon's, and typed for an agent only while it waits for input. Files dropped on
 the pointer: uploaded from another computer and from a browser, copied by the daemon in the desktop app on its own
 computer, which alone may ask for that (built; the real drag from Finder is not tried yet). There the app offers Reveal
 instead of download and upload; elsewhere and in browsers it offers both (a window of the app saves a download through
-the system's dialog). Guests have no transfers. The rules are section 8 of `docs/design/020-files/design.md`, from the
+the system's dialog). Guests have no transfers. A plugin's pictures,
+its card and its screenshot, are checked PNG files that come the same way (ADR 0074). The rules are section 8 of `docs/design/020-files/design.md`, from the
 rows of `docs/v1-invariants.md` section 6.
 
 **Versions:** the daemon serves the web client and the Deno host library, so both always match it. `aloft` and a

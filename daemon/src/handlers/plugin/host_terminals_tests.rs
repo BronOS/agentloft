@@ -17,9 +17,9 @@ use crate::router::ConnectionId;
 struct Sent(Mutex<Vec<(u32, Effect)>>);
 
 impl crate::plugins::ports::Effects for Sent {
-    fn send(&self, connection: ConnectionId, effect: Effect, _: &PluginId) -> Result<(), WireError> {
+    fn send(&self, connection: ConnectionId, effect: Effect, _: &PluginId) -> Result<bool, WireError> {
         self.0.lock().unwrap().push((connection.0, effect));
-        Ok(())
+        Ok(true)
     }
 }
 
