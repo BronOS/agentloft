@@ -39,6 +39,7 @@ fn from(principal: FromPrincipal, client: u32) -> CallFrom {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     }
 }
 

@@ -116,6 +116,7 @@ fn attacher(
             chain: Vec::new(),
             guest: None,
             handed: None,
+            agent: None,
         },
         guest,
         look,

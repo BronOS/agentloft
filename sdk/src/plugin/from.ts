@@ -71,4 +71,10 @@ export interface From {
    * `views.reveal` of your own view. The principal is still the plugin that called.
    */
   readonly handed?: ClientId
+  /**
+   * Set when an agent's command started this call further up a service chain (the principal is then the plugin that
+   * called you): the agent's terminal. The daemon says so, not the plugin. It grants you nothing. Without it, no agent's
+   * command is known behind the call: also when the plugin called from work it left behind after its handler returned.
+   */
+  readonly agent?: TerminalId
 }

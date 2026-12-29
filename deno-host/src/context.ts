@@ -20,6 +20,8 @@ export type From = {
   chain?: string[];
   /** Set when a guest's act started the chain this call is part of (another plugin's service call for a guest). */
   guest?: "read" | "write";
+  /** The terminal of the agent whose command started that chain. */
+  agent?: number;
 };
 
 /** Whether a guest's act caused the call: a guest asked, or the chain it is part of started with one. */

@@ -1413,6 +1413,7 @@ mod tests {
             chain: vec![],
             guest: None,
             handed: None,
+            agent: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));
@@ -1470,6 +1471,7 @@ mod tests {
             chain: vec![],
             guest: None,
             handed: None,
+            agent: None,
         };
         hosts.pend(key.clone(), CallId(5), from(FromPrincipal::Guest { access: GuestAccess::Read }));
         hosts.pend(key, CallId(6), from(FromPrincipal::Owner));

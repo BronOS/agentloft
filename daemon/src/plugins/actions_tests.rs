@@ -183,6 +183,7 @@ fn owner_from(client: u32, project: &ProjectId) -> CallFrom {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     }
 }
 

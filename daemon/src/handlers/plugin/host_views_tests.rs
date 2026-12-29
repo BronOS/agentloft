@@ -100,6 +100,7 @@ fn instance(n: u32, shown: bool) -> ViewInstanceInfo {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     };
     ViewInstanceInfo { placement: PlacementId(1), instance: InstanceId(n), view: "v".into(), from, shown }
 }
@@ -200,6 +201,7 @@ async fn an_open_without_a_gesture_does_not_focus() {
         chain: Vec::new(),
         guest: None,
         handed: None,
+        agent: None,
     };
     r.hosts.inner.pend(r.key(), CallId(5), from(FromPrincipal::Owner, 3));
     r.hosts.inner.pend(r.key(), CallId(6), from(FromPrincipal::Guest { access: GuestAccess::Write }, 4));
@@ -264,6 +266,7 @@ async fn a_handed_click_brings_its_own_view_to_the_front_once() {
             chain: Vec::new(),
             guest: None,
             handed: Some(3),
+            agent: None,
         };
         let there = Arc::new(Click::new(Time(1_000_000))).hand_on(Time(1_000_000)).unwrap();
         there.arrived();

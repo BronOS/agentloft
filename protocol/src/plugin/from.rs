@@ -58,6 +58,11 @@ pub struct CallFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub handed: Option<u32>,
+    /// Set on a call that an agent's command started further up a service chain (the principal is then the plugin that
+    /// called): the agent's terminal. It says who began it, and grants nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent: Option<TerminalId>,
 }
 
 impl CallFrom {
@@ -73,5 +78,36 @@ impl CallFrom {
             FromPrincipal::Guest { access } => Some(access),
             _ => self.guest,
         }
+    }
+
+    /// The terminal of the agent whose command began this, here or further up a service chain.
+    pub fn agent_behind(&self) -> Option<TerminalId> {
+        match self.principal {
+            FromPrincipal::Agent { terminal } => Some(terminal),
+            _ => self.agent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_agent_behind_a_call_goes_down_the_whole_chain() {
+        let from = |principal, agent| CallFrom {
+            principal,
+            client: None,
+            project: None,
+            chain: vec![],
+            guest: None,
+            handed: None,
+            agent,
+        };
+        let plugin = || FromPrincipal::Plugin { plugin: PluginId("dev.example.a".into()) };
+        assert_eq!(from(FromPrincipal::Agent { terminal: TerminalId(7) }, None).agent_behind(), Some(TerminalId(7)));
+        assert_eq!(from(plugin(), Some(TerminalId(7))).agent_behind(), Some(TerminalId(7)));
+        assert_eq!(from(plugin(), None).agent_behind(), None);
+        assert_eq!(from(FromPrincipal::Owner, None).agent_behind(), None);
     }
 }

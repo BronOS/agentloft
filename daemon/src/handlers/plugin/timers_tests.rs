@@ -204,6 +204,7 @@ async fn a_guest_cause_keeps_no_timer() {
         chain: vec![],
         guest,
         handed: None,
+        agent: None,
     };
     let params = json!({"name": "t", "seconds": 60});
     let guest = r.pending(from(FromPrincipal::Guest { access: GuestAccess::Write }, None)).await;

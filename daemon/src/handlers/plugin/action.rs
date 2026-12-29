@@ -24,6 +24,7 @@ pub fn register(r: &mut Router<State>) {
                 chain: Vec::new(),
                 guest: None,
                 handed: None,
+                agent: None,
             };
             let deadline =
                 std::time::Instant::now() + call.deadline.saturating_duration_since(tokio::time::Instant::now());

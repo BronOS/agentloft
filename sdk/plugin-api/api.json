@@ -2431,6 +2431,12 @@
       "extends": [],
       "input": false,
       "members": {
+        "agent": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "TerminalId"
+        },
         "chain": {
           "kind": "property",
           "optional": true,
@@ -4764,6 +4770,12 @@
       "extends": [],
       "input": false,
       "members": {
+        "name": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        },
         "plugin": {
           "kind": "property",
           "optional": false,

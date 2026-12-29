@@ -382,6 +382,7 @@ async fn a_guest_cause_cannot_write_or_sign_in() {
         chain: vec![],
         guest: None,
         handed: None,
+        agent: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), guest);
     let read = r.call_for("host.files.read", json!({"root": project(), "path": "a.md"}), Some(41)).await;
@@ -452,6 +453,7 @@ fn window(also: &[ProtocolRight]) -> Window {
         chain: vec![],
         guest: None,
         handed: None,
+        agent: None,
     };
     r.hosts.inner.pend(r.key(), CallId(41), owner);
     Window { r, bin, outbox, clock }
@@ -690,6 +692,7 @@ fn handed_from(client: u32) -> CallFrom {
         chain: vec![PluginId("dev.example.inbox".into())],
         guest: None,
         handed: Some(client),
+        agent: None,
     }
 }
 
@@ -1269,6 +1272,7 @@ async fn a_sign_in_through_the_router_keeps_the_refresh_token_in_the_secret_stor
         chain: vec![],
         guest: None,
         handed: None,
+        agent: None,
     };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();
@@ -1369,6 +1373,7 @@ async fn a_saved_host_is_in_the_sign_in_reach() {
         chain: vec![],
         guest: None,
         handed: None,
+        agent: None,
     };
 
     r.hosts.inner.pend(r.key(), CallId(5), owner.clone());
@@ -1395,6 +1400,7 @@ async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
         chain: vec![],
         guest: None,
         handed: None,
+        agent: None,
     };
     r.hosts.inner.pend(r.key(), CallId(5), owner);
     let token = r.call_for("host.oauth.authorize", json!({"provider": provider}), Some(5)).await.unwrap();

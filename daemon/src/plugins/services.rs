@@ -147,6 +147,7 @@ mod tests {
             chain: (0..7).map(|i| PluginId(format!("dev.example.p{i}"))).collect(),
             guest: None,
             handed: None,
+            agent: None,
         };
         assert_eq!(chain(Some(&cause), &me).unwrap().len(), 8);
         cause.chain.push(PluginId("dev.example.p7".into()));

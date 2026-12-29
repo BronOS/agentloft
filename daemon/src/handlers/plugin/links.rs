@@ -94,6 +94,7 @@ mod tests {
             chain: Vec::new(),
             guest: None,
             handed: None,
+            agent: None,
         }
     }
 
