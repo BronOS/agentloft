@@ -269,17 +269,20 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - Create: `agentloft-inbox/views/inbox/`, `agentloft-inbox/e2e/inbox.spec.ts` (goal 34)
 - Modify: `agentloft-inbox/{plugin.json,backend/main.ts}`
 
-- [ ] the panel as in the mock-up, by source and newest first, and its second list, Snoozed and Read; it opens itself once in a project when Inbox is switched on,
+- [x] the panel as in the mock-up, by source and newest first, and its second list, Snoozed and Read; it opens itself once in a project when Inbox is switched on,
       and stays closed when the person closed it
-- [ ] a click opens the item through the source, with the click handed on; the row's buttons are Mark read and snooze;
+- [x] a click opens the item through the source, with the click handed on; the row's buttons are Mark read and snooze;
       keys as in the mock-up
-- [ ] each state: nothing on yet, first run, a source signed out with **Sign in**, an error, an empty list; from another
+- [x] each state: nothing on yet, first run, a source signed out with **Sign in**, an error, an empty list; from another
       computer the button is a line that says where to sign in
-- [ ] the badge counts unread items of the sources; it will count only the group Now once Secretary sorts
-- [ ] settings: where items open (overlay or tab), the agent a new tab of Send gets (Claude)
-- [ ] goal 34, with Google's stand-in, in both engines: sign in from Inbox, see mails, open one, note, Send to a stand-in
+- [x] the badge counts unread items of the sources; it will count only the group Now once Secretary sorts
+- [x] settings: where items open (overlay or tab), the agent a new tab of Send gets (Claude)
+- [x] goal 34, with Google's stand-in, in both engines: sign in from Inbox, see mails, open one, note, Send to a stand-in
       agent, Mark read, Undo, snooze, search, the sign-in runs out and is renewed
-- [ ] suites green
+- [x] suites green
+- [x] ➕ "Show Inbox" in the command palette, for a panel that was closed. Other than in the mock-up: no gear and no "Set up Gmail" button, for a
+      plugin cannot open a settings page (the words name it); core's list icon, for it has no envelope; settings are core's own fields; "Close an
+      item once you mark it read" is left out, for the contract cannot say it to a source
 
 ### Task 10: Verify acceptance criteria [model: sonnet]
 
