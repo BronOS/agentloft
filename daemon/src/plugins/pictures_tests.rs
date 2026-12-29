@@ -45,6 +45,10 @@ fn a_whole_png_within_the_limits_is_a_picture_and_nothing_else_is() {
     let mut long = good.clone();
     long[8..12].copy_from_slice(&[0xff; 4]);
     assert_eq!(check(&long, Card), Err(Why::NotPng));
+    // Whole, with nothing in its picture.
+    let head = [&1280u32.to_be_bytes()[..], &800u32.to_be_bytes(), &[8, 0, 0, 0, 0]].concat();
+    let ends = [chunk(b"IHDR", &head), chunk(b"IDAT", b""), chunk(b"IEND", b"")].concat();
+    assert_eq!(check(&[&good[..8], &ends].concat(), Card), Err(Why::NotPng));
     let moving = png_with(1280, 800, &[chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0])]);
     assert_eq!(check(&moving, Card), Err(Why::Animated));
 }
@@ -106,9 +110,9 @@ impl World {
     }
 
     fn card(&self) -> Option<Picture> {
-        let told = self.pictures.of(&PluginId("dev.a.b".into()), &self.package()).and_then(|p| p.card);
+        let told = self.pictures.of(&PluginId("dev.a.b".into()), &self.package(), true).and_then(|p| p.card);
         // What may be fetched is what was told of.
-        let bytes = self.pictures.file(self.package(), Card).bytes();
+        let bytes = self.pictures.file(self.package(), true, Card).bytes();
         assert_eq!(told.is_some(), bytes.is_some());
         told
     }
@@ -131,7 +135,7 @@ fn a_picture_is_told_of_with_its_size_and_a_changed_one_anew() {
     let second = w.card().unwrap();
     assert!(second.width == 1280 && second.revision != first.revision);
     assert_eq!(w.lines(), Vec::<String>::new());
-    let all = w.pictures.of(&PluginId("dev.a.b".into()), &w.package()).unwrap();
+    let all = w.pictures.of(&PluginId("dev.a.b".into()), &w.package(), true).unwrap();
     assert_eq!(all.screenshot, None);
 }
 

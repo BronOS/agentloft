@@ -50,7 +50,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 name: b.manifest.name.clone(),
                 version: b.manifest.version.clone(),
                 icon: b.manifest.icon,
-                pictures: m.pictures.of(&b.id, &b.path),
+                pictures: m.pictures.of(&b.id, &b.path, false),
             })
             .collect();
         Ok(agentloft_protocol::PluginBundledResult { plugins })
@@ -1045,7 +1045,9 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         version: row.version.clone(),
         author: manifest.author.clone(),
         icon: manifest.icon,
-        pictures: m.package_dir(&row.id).and_then(|dir| m.pictures.of(&row.id, &dir)),
+        pictures: m
+            .package_dir(&row.id)
+            .and_then(|dir| m.pictures.of(&row.id, &dir, matches!(row.source, PluginSource::Linked { .. }))),
         description: manifest.description.clone(),
         scope: manifest.scope,
         source: row.source.clone(),

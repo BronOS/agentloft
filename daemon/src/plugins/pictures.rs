@@ -103,7 +103,7 @@ fn png(bytes: &[u8]) -> Result<(u32, u32), Why> {
             (b"IHDR", None) if length == 13 => size = Some((number(&data[..4]), number(&data[4..8]))),
             (b"IHDR", _) | (_, None) => return Err(Why::NotPng),
             (b"acTL" | b"fcTL" | b"fdAT", _) => return Err(Why::Animated),
-            (b"IDAT", _) => drawn = true,
+            (b"IDAT", _) => drawn |= length > 0,
             (b"IEND", Some(size)) if drawn && length == 0 && after.is_empty() => return Ok(size),
             (b"IEND", _) => return Err(Why::NotPng),
             _ => {}
@@ -129,6 +129,8 @@ pub fn check(bytes: &[u8], kind: PictureKind) -> Result<(u32, u32), Why> {
 #[derive(Clone)]
 pub struct PictureFile {
     package: PathBuf,
+    /// A linked plugin's: the package is the person's own folder.
+    linked: bool,
     kind: PictureKind,
     never: Option<Arc<DataFolder>>,
 }
@@ -136,7 +138,7 @@ pub struct PictureFile {
 impl PictureFile {
     /// The file as it is now. `None`: there is none.
     fn open(&self) -> Option<Result<(File, Mark), Why>> {
-        let root = package_root(&self.package, self.never.as_deref())?;
+        let root = package_root(&self.package, self.linked, self.never.as_deref())?;
         let name = RelPath::parse(file_name(self.kind)).expect("a plain name");
         let opened = match root.open_at(&name, libc::O_RDONLY | libc::O_NONBLOCK) {
             Ok(opened) => opened,
@@ -193,20 +195,20 @@ impl Pictures {
         }
     }
 
-    pub fn file(&self, package: PathBuf, kind: PictureKind) -> PictureFile {
-        PictureFile { package, kind, never: self.never.clone() }
+    pub fn file(&self, package: PathBuf, linked: bool, kind: PictureKind) -> PictureFile {
+        PictureFile { package, linked, kind, never: self.never.clone() }
     }
 
-    /// The pictures of `plugin`, whose package is at `package`.
-    pub fn of(&self, plugin: &PluginId, package: &Path) -> Option<agentloft_protocol::Pictures> {
+    /// The pictures of `plugin`, whose package is at `package` (`linked`: the person's own folder).
+    pub fn of(&self, plugin: &PluginId, package: &Path, linked: bool) -> Option<agentloft_protocol::Pictures> {
         let [card, screenshot] =
-            [PictureKind::Card, PictureKind::Screenshot].map(|kind| self.one(plugin, package, kind));
+            [PictureKind::Card, PictureKind::Screenshot].map(|kind| self.one(plugin, package, linked, kind));
         (card.is_some() || screenshot.is_some()).then_some(agentloft_protocol::Pictures { card, screenshot })
     }
 
-    fn one(&self, plugin: &PluginId, package: &Path, kind: PictureKind) -> Option<Picture> {
+    fn one(&self, plugin: &PluginId, package: &Path, linked: bool, kind: PictureKind) -> Option<Picture> {
         let key = (plugin.clone(), kind);
-        let at = self.file(package.to_path_buf(), kind);
+        let at = self.file(package.to_path_buf(), linked, kind);
         let Some(opened) = at.open() else {
             self.told.lock().expect("pictures").remove(&key);
             return None;

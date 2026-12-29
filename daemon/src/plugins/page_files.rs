@@ -91,18 +91,24 @@ fn hex128(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The package folder at `package`, opened for looking up its files through the fence.
-pub(crate) fn package_root(package: &Path, never: Option<&DataFolder>) -> Option<crate::plugins::fence::Root> {
+/// The package folder at `package`, opened for looking up its files through the fence. `linked`: by the plugin's recorded
+/// source, whatever its path leads to by now.
+pub(crate) fn package_root(
+    package: &Path,
+    linked: bool,
+    never: Option<&DataFolder>,
+) -> Option<crate::plugins::fence::Root> {
     let real = package.canonicalize().ok()?;
     let package = crate::plugins::fence::Root::open(&real, false, Vec::new()).ok()?;
     // An installed package is a copy agentloft keeps in its own data folder, under its packages, and a bundled one comes
     // with the daemon, which may be installed there too; any other package folder (a linked one) holds no part of the
     // data folder, nor sits in it (n3).
     let Some(data) = never else { return Some(package) };
-    let installed = data.spellings.iter().any(|spelled| {
-        let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
-        real.starts_with(packages.canonicalize().unwrap_or(packages))
-    });
+    let installed = !linked
+        && data.spellings.iter().any(|spelled| {
+            let packages = agentloft_protocol::paths::plugin_dirs(spelled).packages;
+            real.starts_with(packages.canonicalize().unwrap_or(packages))
+        });
     if installed || crate::plugins::install::is_bundled(&real, &data.bundled) {
         return Some(package);
     }
@@ -127,7 +133,7 @@ pub fn page_file(
     if at != format!("{}@{}", record.id.0, record.manifest.version) || !plain(path) {
         return None;
     }
-    let package = package_root(package, never)?;
+    let package = package_root(package, record.linked, never)?;
     let opened = package.open_at(&RelPath::parse(path).ok()?, libc::O_RDONLY).ok()?;
     let declared = record.manifest.contributes.views.iter().any(|v| {
         let folder = v.page.rsplit_once('/').map_or("", |(dir, _)| dir);
