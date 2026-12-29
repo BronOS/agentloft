@@ -623,8 +623,10 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
   what became of it for each member.
 - **`cwd` and `mode`** work for `agents.open` too: a folder in the project's folder, and one of the adapter's named modes
   (`code` for Claude Code's Code Mode). Another folder or mode is refused.
-- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab unless the person ever
-  typed there: `closed` in the answer says which. One that joined by an invite is the person's to take out (ADR 0069).
+- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab. The tab stays when the
+  person ever typed there or sent its agent a text, when an agent asked and it is not a tab that agent reaches (one in a
+  panel, for example), and when the close failed: `closed` in the answer says which. One that joined by an invite is the
+  person's to take out (ADR 0069).
 - **The person holds the brakes.** They pause, resume, remove any member, turn its automatic delivery off and end the
   room; you have only `end` and `remove`. While a room is paused, messages are kept and nobody is told.
 - **Documents** are text, at `shared/…` (written by coordinators and your plugin) or `members/<name>/…` (written by that
