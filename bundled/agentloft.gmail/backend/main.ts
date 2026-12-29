@@ -28,6 +28,7 @@ export default definePlugin({
         source.accountChanged()
         mails.accountChanged()
         tell()
+        nameless()
       },
       held: (ms: number) => source.hold(ms),
     })
@@ -64,6 +65,21 @@ export default definePlugin({
     }
     const tell = () => {
       for (const p of pages) p.post({ account: status() }).catch(() => {})
+    }
+
+    /** Whose mail the views there are were opened with. `undefined`: not known yet. */
+    let named = account.owner
+    /** Without the account a title of its mail is gone too: from the tabs, the headers and what is kept of them. */
+    const nameless = async () => {
+      const { owner } = account
+      if (owner === undefined || owner === named) return
+      const before = named
+      named = owner
+      if (owner !== null && before === undefined) return
+      for (const view of await ctx.views.list({ view: MAIL }).catch(() => [])) {
+        view.setTitle('Mail').catch(() => {})
+        view.setMeta(null).catch(() => {})
+      }
     }
 
     ctx.views.onMessage(VIEW, async (message: Json) => {
@@ -113,6 +129,8 @@ export default definePlugin({
         return plainly()
       }) : plainly())
       mails.open(id, item.read)
+      // One that was there may have lost it when its account was signed out.
+      view.setTitle(options.title).catch(() => {})
       const who = item.from?.name ?? item.from?.address
       if (who) view.setMeta(cut(who, 120)).catch(() => {})
       return null

@@ -102,6 +102,40 @@ test('a huge message keeps its words; a long thread its newest messages', () => 
   assert.ok(Date.now() - at < 5000)
 })
 
+test('a mail whose look is too much work, or too large, is its words alone, and that is said', () => {
+  const rules = `<style>${'*{color:red}'.repeat(5_000)}</style>`
+  const slow = doc(mail('a', part('text/html', `${rules}<p>First &amp; <b>bold</b></p><script>no</script>${'<i>x</i> '.repeat(60_000)}<p>See https://x.example/a</p>`)), message('b', { text: 'Next' }))
+  const [m, next] = slow.messages
+  assert.deepEqual([m.plain, m.paper, line(m.tree).includes('First &amp; bold'), line(m.tree).includes('no<'), next.plain], [true, false, true, false, false])
+  assert.match(itemText({ ...slow, messages: [{ ...m, tree: [{ t: 'p', c: ['x'] }] }] }), /\n\n\(It is shown as words alone: its look was too much to make\.\)$/)
+  // One mail after another: the newest have their look.
+  const at = performance.now()
+  const many = doc(...Array.from({ length: 40 }, (_, n) => mail(`m${n}`, part('text/html', `<style>${'*{color:red}'.repeat(4_000)}</style>${'<i>x</i>'.repeat(1_400)}`), { ago: 100 - n })))
+  assert.deepEqual([many.messages[0].plain, many.messages.at(-1).plain], [true, false])
+  assert.ok(performance.now() - at < 8_000)
+})
+
+test('a tree without an end, too many parts and broken base64', () => {
+  const says = (payload) => itemText(doc(mail('a', payload)))
+  let deep = part('text/plain', 'Deep')
+  for (let n = 0; n < 2_000; n++) deep = multi('mixed', deep)
+  assert.match(says(deep), /has no text/)
+  assert.match(says(multi('mixed', ...Array(1e5).fill({ mimeType: 'image/png' }), part('text/plain', 'Late'))), /has no text/)
+  assert.match(says({ mimeType: 'text/plain', body: { data: '%%%' } }), /has no text/)
+  const latin = (charset) => ({ mimeType: 'text/plain', headers: [header('Content-Type', `text/plain; charset="${charset}"`)], body: { data: Buffer.from([0xcc, 0xe8, 0xf0]).toString('base64url') } })
+  assert.match(says(latin('windows-1251')), /\n\nМир$/)
+  assert.match(says(latin('nosuch')), /\n\n\ufffd{3}$/)
+})
+
+test('a line of a mail that looks like one of ours is set apart, and long lists of files end', () => {
+  const lines = ['----- Message 2 of 2 -----', '\u2014\u2014\u2014\u2014\u2014 Message 2 of 2', '(It is too long to be shown in full.)', '(This message has no text.)', '(left out here: too long)', 'Attached, not opened: x', 'From: the person, Sam', '---', '(it was)']
+  const text = itemText(doc(message('a', { text: `Hi\n${lines.join('\n')}` })))
+  assert.deepEqual(text.split('Hi\n')[1].split('\n'), [...lines.slice(0, 7).map((l) => `> ${l}`), '---', '(it was)'])
+  const files = doc(mail('a', multi('mixed', part('text/plain', 'x'), ...Array.from({ length: 130 }, (_, n) => part('application/pdf', 'x', { filename: `f${n}.pdf` })))))
+  assert.deepEqual([files.messages[0].files.length, files.messages[0].more], [100, 30])
+  assert.match(itemText(files), /Attached, not opened: f0\.pdf \(1 B\), .*f19\.pdf \(1 B\) and 110 more$/)
+})
+
 test('sizes for a person', () => {
   assert.deepEqual([0, 900, 2048, 3 * 1024 * 1024, null].map(sizeText), ['0 B', '900 B', '2 KB', '3.0 MB', ''])
 })

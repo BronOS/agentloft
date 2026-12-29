@@ -5,6 +5,7 @@
 // given apart, for css.js. Bounded: 2,000,000 characters, 200 levels, 100,000 nodes; what is over is said (`truncated`).
 
 import { decode } from './entities.js'
+import { Work } from './work.js'
 
 export const MAX_INPUT = 2_000_000
 export const MAX_DEPTH = 200
@@ -46,8 +47,16 @@ export function tokenize(s) {
   const out = []
   const n = s.length
   let i = 0
-  /** Where the next `--!>` is; -1 for nowhere. */
-  let odd = 0
+  /** The first of `what` from `at` on. Asked with places that only grow, it looks at each place once, also when there is none. */
+  const finder = (what) => {
+    let found = 0
+    return (at) => {
+      if (found !== -1 && found < at) found = s.indexOf(what, at)
+      return found
+    }
+  }
+  const commentEnd = finder('-->')
+  const oddCommentEnd = finder('--!>')
   const text = (t) => {
     if (t) out.push({ type: 'text', text: t })
   }
@@ -71,10 +80,8 @@ export function tokenize(s) {
           i += 6
           continue
         }
-        const a = s.indexOf('-->', i + 4)
-        // Looked for once when there is none: many comments would each look to the end.
-        if (odd !== -1 && odd < i + 4) odd = s.indexOf('--!>', i + 4)
-        const b = odd
+        const a = commentEnd(i + 4)
+        const b = oddCommentEnd(i + 4)
         if (a < 0 && b < 0) {
           i = n // an unclosed comment runs to the end
         } else if (b >= 0 && (a < 0 || b < a)) i = b + 4
@@ -212,8 +219,9 @@ function el(name, attrs, parent) {
  * The document tree of an HTML string: elements `{ name, attrs, children, parent }` and text
  * `{ text }` (decoded). Dropped elements never enter it. Implicit closes as HTML does them for the
  * cases mail relies on (an unclosed <p>, <li>, <td>, <tr>, a link inside a link).
+ * @param {string} html @param {Work} work counts the looks up the open elements, up to 200 for a tag
  */
-export function parse(html) {
+export function parse(html, work = new Work()) {
   let s = String(html ?? '')
   // Wherever they are: most are in the head, which is dropped.
   const styles = []
@@ -231,11 +239,10 @@ export function parse(html) {
   let skip = null // { name, depth } while inside a dropped element that is not raw text
   const top = () => stack[stack.length - 1]
   const has = (name, stopAt) => {
-    for (let k = stack.length - 1; k > 0; k--) {
-      if (stack[k].name === name) return k
-      if (stopAt && stopAt.has(stack[k].name)) return -1
-    }
-    return -1
+    let k = stack.length - 1
+    while (k > 0 && stack[k].name !== name && !stopAt?.has(stack[k].name)) k--
+    work.take(stack.length - k)
+    return k > 0 && stack[k].name === name ? k : -1
   }
   const closeTo = (k) => {
     if (k > 0) stack.length = k
@@ -327,4 +334,25 @@ export function parse(html) {
     else if (!VOID.has(name) && !t.selfClosing) node.flattened = true
   }
   return { root, truncated, styles }
+}
+
+/** Lines of the words alone: no looks, no sheet, so also what a sheet would hide. One pass over the tokens. */
+export function wordsOf(html) {
+  let out = ''
+  let skip = null
+  for (const t of tokenize(String(html ?? '').slice(0, MAX_INPUT))) {
+    if (skip && !(skip.name === 'head' && t.type === 'start' && !IN_HEAD.has(t.name))) {
+      if (t.name === skip.name && t.type !== 'raw' && !t.selfClosing) skip.depth += t.type === 'start' ? 1 : -1
+      if (skip.depth === 0) skip = null
+      continue
+    }
+    skip = null
+    if (t.type === 'text') out += decode(t.text).replace(/[ \t\r\n]+/g, ' ')
+    else if (t.type === 'start' && DROP.has(t.name)) {
+      if (!VOID.has(t.name) && !RAW_TEXT.has(t.name) && !t.selfClosing) skip = { name: t.name, depth: 1 }
+    } else if (t.name === 'td' || t.name === 'th') out += ' '
+    else if (t.name === 'p') out += '\n\n'
+    else if (t.name === 'br' ? t.type === 'start' : t.name === 'tr' || CLOSES_P.has(t.name)) out += '\n'
+  }
+  return out.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 }

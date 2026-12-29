@@ -98,6 +98,24 @@ export const SEVERAL = thread(
   },
 )
 
+/** Passed on in Gmail: the same marks as an answer has around the older mail, but for its first line. */
+export const FORWARDED = thread('19e0', {
+  id: '19e0',
+  from: 'Mira Lang <mira@harbor.example>',
+  subject: 'Fwd: Invoice 2291',
+  ago: 15,
+  html: `<div dir="ltr">Can you pay this one?<br><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: <strong class="gmail_sendername" dir="auto">Pier Works</strong> <span dir="auto">&lt;<a href="mailto:office@pier-works.example">office@pier-works.example</a>&gt;</span><br>Date: Sun, 27 Dec 2026 at 09:12<br>Subject: Invoice 2291<br>To: Mira Lang &lt;mira@harbor.example&gt;<br></div><br><br><div>Hello Mira,</div><div><br></div><div>the repair of the pier lamp comes to <b>€1,240</b>, due on 8 January.</div><ol><li>Lamp and fitting: €890</li><li>Two hours of work: <s>€400</s> €350</li></ol><div>The invoice is at <a href="https://pier-works.example/invoices/2291">our site</a>.</div>${quote('On Sat, Mira', 'What will the lamp cost?')}</div></div>`,
+})
+
+/** A table with more columns than a page has room for. */
+export const WIDE = thread('19f0', {
+  id: '19f0',
+  from: 'Anna Berg <anna@harbor.example>',
+  subject: 'Stock by week',
+  ago: 20,
+  html: `<p>All weeks of the quarter, the last column is the one that matters.</p><table border="1" cellpadding="6" style="border-collapse:collapse"><tr><th>Item</th>${Array.from({ length: 18 }, (_, n) => `<th style="white-space:nowrap">Week ${n + 35}</th>`).join('')}<th>Decision</th></tr>${['Blanket', 'Lamp', 'Kettle'].map((item, i) => `<tr><td>${item}</td>${Array.from({ length: 18 }, (_, n) => `<td>${300 - 11 * n - 7 * i}</td>`).join('')}<td style="white-space:nowrap">${['Order 200', 'Wait', 'Stop'][i]}</td></tr>`).join('')}</table>`,
+})
+
 /** What a stranger may try. `inside`: an address on the person's own network. */
 export const hostile = (inside: string) =>
   thread('19d0', {

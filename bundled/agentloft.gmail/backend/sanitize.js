@@ -1,21 +1,31 @@
-// A mail's HTML as the tree the page is drawn from, and that tree as text for an agent.
+// A mail's HTML as the tree the page is drawn from.
 //
 // Anyone can send the person a mail, so nothing of it is passed on as it came. The tree holds only elements of TAGS, each with
 // `s` (properties and values that css.js wrote anew) and `a` (a few attributes made here): { t, s?, a?, c? }, and texts as strings.
 // There is no class, id, title, handler, sheet or address in it but a link's `href`, http or https; a picture is a number. The
 // page (views/mail/draw.js) makes its elements from this one by one and checks each once more.
 //
-// - What the mail hides (`display: none`, no size, letters of 3 px and less) is taken out. What it only makes hard to see is made
-//   plain: a colour too close to the one behind it is another, small letters are 9 px, a place far outside is no place here. So
-//   what is in the tree can be seen on the page, but for what is folded there, and `textOf` marks that. An agent gets
-//   `textOf` of the same tree: nothing goes along that the person had no way to see.
+// An agent gets the words of this tree (saying.js), so what is in it has to be there for the person to see. How large a text is, on
+// what ground it stands and how far off is decided here, in `one`, for the page's sheet adds nothing that grows with nesting:
+//
+// - What the mail hides (`display: none`, no size, letters of 3 px and less) is taken out: neither shown nor sent.
+// - Size: written wherever it changes, 9 px at least. `<sub>` in `<sub>` is no smaller.
+// - Colour: against the ground that is really painted there. An element that has one is always made; one inside a line paints what
+//   is in it, or becomes a box; no box is narrower than what is in it (mail.css); cells lie side by side, never over each other.
+// - Place: what a mail puts beside its text is bounded for all of it together, along a row as well as inwards. What comes next is
+//   at most MAX_DOWN below the last thing there was to see, less than a screen. A mail may still be wide: then the page says so.
 // - Characters that draw nothing or turn the text around are taken out of every text.
-// - Older mail quoted in this one is folded. A link that reads as another address says where it goes (`goes`).
-// - A picture of up to 3 px is a tracker, and dropped.
+// - Older mail quoted in this one is folded, and `details` marks it; a forwarded mail is what this one is for, and is not.
+// - A link whose words name another address says where it goes (`goes`). A picture of up to 3 px is a tracker, and dropped.
+//
+// Each element is looked at once: what is inside one is counted while its children are made, never by walking them again.
 
 import { cascade, contrast, over, rgbOf, styleOf } from './css.js'
 import { decode } from './entities.js'
+import { attrText, elsewhere, safeHref } from './hosts.js'
 import { parse } from './html.js'
+import { textOf } from './saying.js'
+import { Work } from './work.js'
 
 /** Elements the page may be asked for. */
 export const TAGS = new Set(
@@ -25,26 +35,46 @@ const RENAME = {
   b: 'strong', i: 'em', strike: 's', del: 's', ins: 'u', tt: 'code', kbd: 'code', samp: 'code', var: 'em', cite: 'em', dfn: 'em',
   mark: 'strong', center: 'div', section: 'div', article: 'div', header: 'div', footer: 'div', main: 'div', nav: 'div', aside: 'div',
   address: 'div', tfoot: 'tbody', listing: 'pre', body: 'div', details: 'div', summary: 'div', figure: 'div', figcaption: 'div',
-  fieldset: 'div', legend: 'div', hgroup: 'div', dir: 'ul', menu: 'ul', font: 'span', small: 'span', big: 'span', label: 'span',
+  fieldset: 'div', legend: 'div', hgroup: 'div', form: 'div', dir: 'ul', menu: 'ul', font: 'span', small: 'span', big: 'span', label: 'span',
 }
-const TABLE = new Set(['table', 'thead', 'tbody', 'tr', 'th', 'td', 'caption'])
+/** What each part of a table may be in; anywhere else it is a block. */
+const SEATS = { table: null, caption: ['table'], thead: ['table'], tbody: ['table'], tr: ['table', 'thead', 'tbody'], td: ['table', 'thead', 'tbody', 'tr'], th: ['table', 'thead', 'tbody', 'tr'] }
+const isPart = (name) => Object.hasOwn(SEATS, name)
+const isCell = (name) => name === 'td' || name === 'th'
 const INLINE = new Set(['span', 'a', 'strong', 'em', 's', 'u', 'sub', 'sup', 'code'])
 /** A mail's own headings are below the page's, which has two levels. Their sizes stay. */
 const HEADINGS = { h1: 28, h2: 21, h3: 16.5, h4: 14, h5: 12, h6: 11 }
+const MONO = new Set(['code', 'tt', 'kbd', 'samp', 'pre', 'listing'])
 
 /** Of one mail: more is cut, and said. */
 const MAX_OUT = 20_000
-const MAX_HREF = 2_048
 const MAX_PICTURES = 200
 const MAX_DATA_PICTURE = 7_000_000
+/** Of a picture's own words, and of those of all in a mail. */
+const MAX_WORDS = 100
+const MAX_ALL_WORDS = 1_000
 /** Letters up to this size are not there to be read. */
 const HIDDEN_SIZE = 3
 const SMALLEST = 9
-/** How far a mail may push its text to the side, and what of its height may be empty, in px. */
-const MAX_SIDE = 240
-const MAX_EMPTY = 6_000
-const MAX_BLANK = 6
 export const TEXT_SIZE = 14
+const LINE_HEIGHT = 1.55
+
+/** In px. How far boxes in boxes may push a text to the side, and with them what stands before it in its rows. */
+const MAX_NEST = 240
+const MAX_FAR = 900
+/** Nothing to see, one under the other: less than a small window is high. And beside each other, in a line. */
+const MAX_DOWN = 600
+const MAX_ALONG = 500
+const MAX_LINES = 6
+const MAX_COLUMNS = 1_000
+/** Boxes with a width of their own in each other. Safari looks twice at what is in one, so 30 of them are a billion looks. */
+const MAX_WIDTHS = 6
+/** What views/mail/mail.css puts around these by itself: inwards; above; below. */
+const INDENT = { ul: ['padding', 26], ol: ['padding', 26], blockquote: ['padding', 15], dd: ['margin', 40] }
+const ABOVE = { h3: 14, h4: 14, h5: 14, h6: 14 }
+const BELOW = { p: 12, ul: 12, ol: 12, dl: 12, pre: 12, blockquote: 12, h3: 8, h4: 8, h5: 8, h6: 8 }
+const HR = 25
+
 const INK = '#202124'
 const PAPER = '#ffffff'
 /** What views/mail/mail.css gives a link on the white sheet. */
@@ -54,25 +84,11 @@ const LINK_INK = '#0b57d0'
 export function visible(text) {
   return text
     .toWellFormed()
+    .replace(/[\u2028\u2029]/g, '\n')
     .replace(/(?![\t\n])\p{Cc}/gu, '')
     .replace(/(?<![^\s\p{Cf}])[\u200c\u200d]|[\u200c\u200d](?![^\s\p{Cf}])/gu, '')
     .replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0d\u{e0100}-\u{e01ef}]/gu, '')
     .replace(/([\ufe0e\ufe0f])[\ufe0e\ufe0f]+/g, '$1')
-}
-
-/** An http(s) or mailto address as the browser would read it, or null: no `javascript:`, no user in front of the host. */
-export function safeHref(raw) {
-  if (typeof raw !== 'string') return null
-  const v = raw.trim()
-  if (!v || v.length > MAX_HREF || /[\p{C}\p{DI}]/u.test(v)) return null
-  let u
-  try {
-    u = new URL(v)
-  } catch {
-    return null
-  }
-  if (u.protocol === 'mailto:') return u.href
-  return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password && u.href.length <= MAX_HREF ? u.href : null
 }
 
 /** A Content-ID as it is looked up: no brackets, no %40, lower case. */
@@ -87,48 +103,125 @@ export function cidKey(raw) {
   return s && s.length <= 500 ? s : null
 }
 
-/** An attribute as text. Some senders escape twice: `&amp;#x2192;` is meant as an arrow. */
-export function attrText(value) {
-  const once = decode(value ?? '')
-  return /&(?:#x[0-9a-f]{1,8}|#\d{1,10}|[a-z][a-z0-9]{1,31});/i.test(once) ? decode(once) : once
-}
-const line = (text, max) => visible(text).replace(/\s+/g, ' ').trim().slice(0, max).toWellFormed()
-
 const attr = (n, name) => decode(n.attrs.get(name) ?? '').trim()
 const classes = (n) => attr(n, 'class').toLowerCase().split(/\s+/)
+const px = (v) => parseFloat(v) || 0
 
-/** Quoted mail, as Gmail, Yahoo, Proton and Apple Mail mark it. */
+// ---- what stands between two things to see -------------------------------------------------------------------------------
+
+/** How much of nothing there is since the last thing to see. What is over the limits is left out. */
+export class Blank {
+  down = 0
+  along = 0
+  lines = 0
+
+  /** Something to see. */
+  ends() {
+    this.down = this.along = this.lines = 0
+  }
+
+  /** Whether there is room for so many px more of nothing. */
+  room(height) {
+    if (!(height > 0)) return true
+    if (this.down + height > MAX_DOWN) return false
+    this.down += height
+    return true
+  }
+
+  line(height) {
+    if (this.lines >= MAX_LINES || !this.room(height)) return false
+    this.lines++
+    this.along = 0
+    return true
+  }
+
+  /** A text with its blanks within bounds. `keep`: line ends and spaces are drawn as they are written. */
+  text(text, { keep, size, line }) {
+    let end = 0
+    const out = text.replace(/\s+/g, (run, at) => {
+      if (at > 0) this.ends()
+      end = at + run.length
+      if (!keep) run = run.replace(/[ \t\n]+/g, ' ')
+      // What is before a line end takes no place.
+      const lines = run.split('\n')
+      const kept = lines.slice(1).filter(() => this.line(line)).map(() => '\n')
+      for (const c of lines.at(-1)) {
+        if (keep || c !== ' ') this.along += size * (c === '\t' ? 5 : /[\u2001\u2003\u3000]/.test(c) ? 1 : 0.6)
+        if (this.along <= MAX_ALONG || (c === ' ' && !keep)) kept.push(c)
+      }
+      return kept.join('')
+    })
+    if (end < text.length) this.ends()
+    return out
+  }
+}
+
+// ---- older mail in this one -------------------------------------------------------------------------------------------------
+
+/** Quoted mail, as Gmail, Yahoo, Proton, Thunderbird and Apple Mail mark it. */
 const isQuote = (n) =>
   classes(n).some((c) => ['gmail_quote', 'gmail_quote_container', 'yahoo_quoted', 'protonmail_quote'].includes(c)) ||
   (n.name === 'blockquote' && attr(n, 'type').toLowerCase() === 'cite')
 /** Outlook's: this element and all after it beside it. */
-const startsQuote = (n) => n.attrs && ['divrplyfwdmsg', 'appendonsend', 'mail-editor-reference-message-container'].includes(attr(n, 'id').toLowerCase())
+const startsQuote = (n) => Boolean(n?.attrs) && ['divrplyfwdmsg', 'appendonsend', 'mail-editor-reference-message-container', 'ms-outlook-mobile-reference-message'].includes(attr(n, 'id').toLowerCase().replace(/^(x_)+/, ''))
 
-/** Whether a table is there for the layout: it has one column, or a table in it, or says so. */
-function isLayout(table) {
-  if (['presentation', 'none'].includes(attr(table, 'role').toLowerCase())) return true
-  let widest = 0
-  const walk = (n) => {
-    for (const c of n.children ?? []) {
-      if (c.name === 'table') return true
-      if (c.name === 'tr') widest = Math.max(widest, c.children.filter((x) => x.name === 'td' || x.name === 'th').length)
-      if (walk(c)) return true
-    }
-    return false
+/**
+ * The line that programs write over a mail that is passed on. By themselves their marks do not tell it from an answer: Gmail and
+ * Apple Mail put both into the same elements, and Outlook has only the subject. The lines are those of Gmail, Apple Mail,
+ * Thunderbird and Yahoo: https://github.com/crisp-oss/email-forward-parser/blob/master/lib/parser.ts
+ */
+const FORWARD = new RegExp(
+  `^[\\s>*_-]*(${[
+    '(original |start of )?forwarded (message|mail|email)', 'begin forwarded message',
+    '(anfang der )?weitergeleiteten? (nachricht|e-?mail)',
+    '(début du )?message (transféré|transmis|réexpédié)',
+    '(inicio del )?mensaje reenviado',
+    '(início da )?mensagem (reencaminhada|encaminhada)',
+    '(inizio )?messaggio inoltrato',
+    '(begin )?doorgestuurd bericht',
+    '(начало )?(переадресованного сообщения|пересылаемое сообщение|пересланное сообщение|перенаправленное сообщение)',
+    'початок листа, що пересилається', 'переслане повідомлення',
+    '(początek )?(przekazywanej wiadomości|przekazana wiadomość|treść przekazanej wiadomości)',
+    'vidarebefordrat (meddelande|mejl|brev)', '(start på )?videresendt (melding|besked|meddelelse)', 'välitetty viesti',
+    '(začátek )?(přeposílané zprávy|přeposlaná zpráva)', '(začiatok )?preposlan(ej správy|á správa)',
+    'továbbított (levél|üzenet)', 'započni proslijeđenu poruku', 'începe mesajul redirecționat',
+    '[iİ]leti başlangıcı', '[iİ]letilen (ileti|mesaj)', '転送された?メッセージ', '转发的邮件', '已转发邮件', '轉寄郵件', '전달된 메일',
+  ].join('|')})`,
+  'iu',
+)
+/** What they write before the subject. */
+const FORWARD_SUBJECT = /^\s*(fwd?|wg|tr|rv|i|enc|doorst|vs|vb|vl|pd|redir|[iİ]lt|пересл|转发|轉寄|転送|전달)\.?\s*[:：]/iu
+export const isForwarded = (subject) => FORWARD_SUBJECT.test(subject)
+
+/** Whether the first words in an element are such a line. */
+function isForward(n) {
+  let words = ''
+  let left = 60
+  const walk = (k) => {
+    if (left-- <= 0 || words.length > 120) return
+    if (k.text !== undefined) words += k.text.slice(0, 400).trimStart()
+    else k.children.forEach(walk)
   }
-  return walk(table) || widest < 2
+  walk(n)
+  return FORWARD.test(words)
 }
+
+// ---- looks --------------------------------------------------------------------------------------------------------------------
 
 const LOGO = /(?:^|[^a-z])(?:logo|avatar|icon|badge|spacer|divider|arrow)(?:[^a-z]|$)/i
 const FONTS = { 1: '10px', 2: '13px', 3: '16px', 4: '18px', 5: '24px', 6: '32px', 7: '48px' }
 const whole = (v, max) => (/^\d{1,5}$/.test(v) && Number(v) >= 1 ? Math.min(Number(v), max) : undefined)
 const length = (v) => (/^\d{1,5}(\.\d+)?$/.test(v) ? `${v}px` : v)
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/g
 
-/** What the older attributes say, as the CSS they stand for. A sheet and a style win over them. */
+/** What an element is by itself and what its older attributes say, as the CSS they stand for. A sheet and a style win over them. */
 function presentation(n, x) {
   const out = []
   const say = (name, value) => value && out.push({ name, value: value.toLowerCase() })
-  const cell = n.name === 'td' || n.name === 'th'
+  if (HEADINGS[n.name]) say('font-size', `${HEADINGS[n.name]}px`)
+  // As the browser has them, but once: inside another one they are no smaller.
+  if (MONO.has(n.name) && !x.mono) say('font-size', '0.93em')
+  if ((n.name === 'sub' || n.name === 'sup') && !x.low) say('font-size', 'smaller')
   say('background-color', attr(n, 'bgcolor').replace(/^(?=[0-9a-f]{6}$)/i, '#'))
   if (n.name === 'font') {
     say('color', attr(n, 'color').replace(/^(?=[0-9a-f]{6}$)/i, '#'))
@@ -144,6 +237,7 @@ function presentation(n, x) {
     if (Number(attr(n, 'border')) > 0) say('border', '1px solid #808080')
     if (/^\d{1,2}$/.test(attr(n, 'cellspacing'))) say('border-spacing', `${attr(n, 'cellspacing')}px`)
   } else if (n.name !== 'img') say('text-align', align)
+  const cell = isCell(n.name)
   if (cell || n.name === 'tr') say('vertical-align', attr(n, 'valign'))
   if (cell && x.pad) say('padding', x.pad)
   if (cell && x.lined) say('border', '1px solid #808080')
@@ -159,43 +253,78 @@ const isGrey = (colour) => {
   return Math.max(...v) - Math.min(...v) <= 40
 }
 
+/** A corner so round that a text in it would stand outside of its ground is less round. */
+function lessRound(s) {
+  if (!s['border-radius'] || !s['background-color']) return
+  const wanted = s['border-radius'].endsWith('%') ? 40 : px(s['border-radius'])
+  const [across, down] = [Math.min(px(s['padding-left']), px(s['padding-right'])) + 3, Math.min(px(s['padding-top']), px(s['padding-bottom'])) + 3]
+  let r = wanted
+  while (r > across && r > down && (r - across) ** 2 + (r - down) ** 2 > r ** 2) r--
+  if (r !== wanted) s['border-radius'] = `${Math.round(r * 10) / 10}px`
+}
+
 /**
  * @param {string} html the text/html part
- * @param {{ cid?: (key: string) => string | null, mark?: string }} [o] `cid`: the picture of the mail's own for a Content-ID, by a
- *   name of ours; `mark`: what the pictures' numbers begin with
+ * @param {{ cid?: (key: string) => string | null, mark?: string, work?: Work, forwarded?: boolean, first?: boolean,
+ *   blank?: Blank }} [o] `cid`: the
+ *   picture of the mail's own for a Content-ID, by a name of ours; `mark`: what the pictures' numbers begin with; `forwarded`: the
+ *   subject says so; `first`: nothing of the mail stands before it; `blank`: what stands before it
  * @returns {{ tree: any[], paper: boolean, cut: boolean, pictures: { id: string, web?: string, own?: string, data?: string }[] }}
  *   `paper`: the mail has colours of its own, which need the white sheet they were made for; `pictures` by the number in the tree
+ * @throws {import('./work.js').TooMuchWork}
  */
-export function sanitize(html, { cid = () => null, mark = 'p' } = {}) {
-  const { root, truncated, styles } = parse(html)
-  const declared = cascade(styles)
+export function sanitize(html, { cid = () => null, mark = 'p', work = new Work(), forwarded = false, first = true, blank = new Blank() } = {}) {
+  const { root, truncated, styles } = parse(html, work)
+  const declared = cascade(styles, work)
+  const pictures = new Map()
   let left = MAX_OUT
   let cut = truncated
-  let empty = MAX_EMPTY
-  let blank = 0
   let paper = false
   let designed = false
-  const pictures = new Map()
+  /** How many words of pictures there may be yet, and pictures that are only words. */
+  let words = MAX_ALL_WORDS
+  let wordy = MAX_PICTURES
+  /** Up to now, so that an element knows what is in it: all there is to see, and of that texts and pictures; blanks that are drawn, the
+   * lines of them that are counted; boxes; tables; letters, and those written from the right. */
+  const so = { seen: 0, told: first ? 0 : 1, blanks: 0, lines: 0, boxes: 0, tables: 0, letters: 0, right: 0 }
+  /** `so.told` where a forwarded mail begins. */
+  let forward = -1
 
-  const top = { em: TEXT_SIZE, size: TEXT_SIZE, ink: INK, colour: INK, back: PAPER, side: 0, folded: false, link: false }
-  const tree = children(root, top)
-  if (!paper && !(designed && pictures.size)) plain(tree)
-  else paper = true
+  const tree = children(root, {
+    em: TEXT_SIZE, size: TEXT_SIZE, height: LINE_HEIGHT, ink: INK, colour: INK, back: PAPER, outside: PAPER, band: false, nest: 0, far: 0,
+    at: '', row: null, folded: false, link: false, keep: false, mono: false, low: false, turned: false, widths: 0,
+  })
+  if (paper || (designed && pictures.size)) paper = true
+  else plain(tree)
   return { tree, paper, cut, pictures: [...pictures.values()] }
 
   function children(n, x) {
+    const out = []
     const kids = n.children
-    const at = x.folded ? -1 : kids.findIndex(startsQuote)
-    if (at < 0) return kids.flatMap((k) => one(k, x))
-    // The line that Outlook draws above goes with it.
-    const rule = kids.findLastIndex((k, i) => i < at && (k.name || k.text.trim()))
-    const from = kids[rule]?.name === 'hr' ? rule : at
-    const before = kids.slice(0, from).flatMap((k) => one(k, x))
-    return [...before, ...fold(kids.slice(from).flatMap((k) => one(k, { ...x, folded: true })))]
+    for (const [i, k] of kids.entries()) {
+      if (!x.folded && !x.link && (startsQuote(k) || (k.name === 'hr' && startsQuote(kids[i + 1]?.text?.trim() === '' ? kids[i + 2] : kids[i + 1]))) && folds(k)) {
+        // The line that Outlook draws above goes with it.
+        return [...out, ...fold(kids.slice(i), x)]
+      }
+      out.push(...one(k, x))
+    }
+    return out
   }
 
-  function fold(c) {
-    return says(c) ? [{ t: 'details', c }] : []
+  /** Whether an older mail that starts here is folded away: not when it is all there is, and not when it is what is passed on. */
+  function folds(n) {
+    if (so.told === forward) return false
+    if (so.told > 0 && !forwarded && !isForward(n)) return true
+    if (so.told > 0) forwarded = false
+    forward = so.told
+    return false
+  }
+
+  function fold(kids, x) {
+    const { seen } = so
+    const c = kids.flatMap((k) => one(k, { ...x, folded: true }))
+    so.boxes++
+    return so.seen > seen ? [{ t: 'details', c }] : []
   }
 
   function one(n, x) {
@@ -205,125 +334,227 @@ export function sanitize(html, { cid = () => null, mark = 'p' } = {}) {
       cut = true
       return []
     }
-    const { style, size, colour, back, hides } = styleOf([...presentation(n, x), ...heading(n), ...declared(n)], x.em)
+    if (!x.folded && !x.link && isQuote(n) && folds(n)) return fold([n], x)
+    const { style, size, colour, back, hides } = styleOf([...presentation(n, x), ...declared(n)], x.em)
     if (hides || n.attrs.has('hidden')) return []
-    if (n.name === 'br') return ++blank > MAX_BLANK ? [] : (left--, [{ t: 'br' }])
+    if (n.name === 'br') return drawnLine(x) ? (left--, [{ t: 'br' }]) : []
     if (n.name === 'img') return picture(n, x)
-    if (n.name === 'hr') return (left--, [{ t: 'hr' }])
+    if (n.name === 'hr') return blank.room(HR) ? (left--, so.seen++, [{ t: 'hr' }]) : []
 
-    const name = HEADINGS[n.name] ? `h${Math.min(6, Number(n.name[1]) + 2)}` : (RENAME[n.name] ?? n.name)
-    const known = TAGS.has(name)
-    const inner = { ...x, em: size, link: x.link || name === 'a' }
-    const s = known ? { ...style } : {}
-    if (colour && colour.alpha >= 0.1) inner.colour = over(colour, x.back)
-    if (back && back.alpha >= 0.05) {
-      inner.back = over(back, x.back)
-      if (inner.back !== x.back) s['background-color'] = inner.back
-    }
-    // Too close to what is behind it, a text would be there for an agent and not for the person.
-    const ink = contrast(inner.colour, inner.back) >= 2 ? inner.colour : contrast(INK, inner.back) >= 4 ? INK : PAPER
-    if (ink !== x.ink || (name === 'a' && contrast(LINK_INK, inner.back) < 3)) {
-      s.color = ink
-      inner.ink = ink
-    }
-    // One long line, or words after a thousand blanks, would be out of sight.
+    const href = n.name === 'a' && !x.link ? safeHref(attr(n, 'href')) : null
+    const web = href && !href.startsWith('mailto:') ? href : null
+    let name = HEADINGS[n.name] ? `h${Math.min(6, Number(n.name[1]) + 2)}` : (RENAME[n.name] ?? n.name)
+    // A form around rows. What it looks like is nothing's.
+    if (x.at && (n.name === 'form' || !TAGS.has(name))) return children(n, x)
+    if (!TAGS.has(name) || (name === 'a' && !web)) name = 'span'
+    else if (isPart(name) && SEATS[name] && !SEATS[name].includes(x.at)) name = 'div'
+
+    const s = { ...style }
+    if (isPart(name)) delete s.display
+    // Without its sign it is no point of a list, on the page nor for an agent.
+    if (name === 'li' && s.display) name = s.display === 'block' ? 'div' : 'span'
+    const inline = s.display === 'inline' || (INLINE.has(name) && !s.display)
+    const inner = { ...x, em: size, at: isPart(name) && !isCell(name) && name !== 'caption' ? name : '', link: x.link || Boolean(web) }
+    inner.mono ||= MONO.has(n.name)
+    inner.low ||= n.name === 'sub' || n.name === 'sup'
     if (s['white-space'] === 'pre') s['white-space'] = 'pre-wrap'
+    inner.keep = s['white-space'] ? s['white-space'] !== 'normal' : name === 'pre' || x.keep
+    if (s['line-height']) inner.height = Number(s['line-height'])
+
+    // The ground. A table's caption stands above what the table paints.
+    const under = name === 'caption' ? x.outside : x.back
+    inner.back = back && back.alpha >= 0.05 ? over(back, under) : under
+    if (name === 'table') inner.outside = under
+    inner.band = inline && (x.band || inner.back !== under)
+    // In a line only what stands on the line itself is painted: what is of another size or height there paints its own.
+    if (inner.back !== under || (inner.band && (Object.keys(s).length || size !== x.em))) s['background-color'] = inner.back
+    // The ink. Too close to what is behind it, a text would be there for an agent and not for the person.
+    if (web) inner.colour = inner.ink = LINK_INK
+    if (colour && colour.alpha >= 0.1) inner.colour = over(colour, inner.back)
+    const enough = inner.colour === LINK_INK ? 3 : 2
+    const ink = contrast(inner.colour, inner.back) >= enough ? inner.colour : contrast(INK, inner.back) >= 4 ? INK : PAPER
+    if (ink !== inner.ink) s.color = inner.ink = ink
     if (Math.max(size, SMALLEST) !== x.size && size > HIDDEN_SIZE) {
       inner.size = Math.max(size, SMALLEST)
       s['font-size'] = `${Math.round(inner.size * 10) / 10}px`
     }
-    if (!isGrey(inner.back) || Math.min(...rgbOf(inner.back)) < 0xf4 || (name !== 'a' && !x.link && !isGrey(ink))) paper = true
-    within(s, name, inner)
+    if (!isGrey(inner.back) || Math.min(...rgbOf(inner.back)) < 0xf4 || (!inner.link && !isGrey(ink))) paper = true
 
     const a = {}
-    if (/^(rtl|ltr|auto)$/i.test(attr(n, 'dir'))) a.dir = attr(n, 'dir').toLowerCase()
-    if (name === 'td' || name === 'th') for (const k of ['colspan', 'rowspan']) if (whole(attr(n, k), 100) > 1) a[k] = whole(attr(n, k), 100)
+    if (isCell(name)) for (const k of ['colspan', 'rowspan']) if (whole(attr(n, k), 100) > 1) a[k] = whole(attr(n, k), 100)
     if (name === 'ol' && whole(attr(n, 'start'), 99_999)) a.start = whole(attr(n, 'start'), 99_999)
     if (name === 'table') {
       const pad = attr(n, 'cellpadding')
       Object.assign(inner, { pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
-      if (isLayout(n)) a.role = 'presentation'
-      if (a.role && (s.width || attr(n, 'width'))) designed = true
     }
-    const href = name === 'a' && !x.link ? safeHref(attr(n, 'href')) : null
-    inner.link = x.link || Boolean(href)
+    const dir = attr(n, 'dir').toLowerCase()
+    inner.turned ||= dir === 'rtl' || dir === 'auto'
 
-    if (known && !INLINE.has(name)) left--
-    const quote = !x.folded && isQuote(n)
-    const c = children(n, quote ? { ...inner, folded: true } : inner)
-    if (!known) return c
-    if (href) {
-      if (!says(c)) return []
-      const goes = elsewhere(href, textOf(c, true))
-      if (href.startsWith('mailto:')) return goes ? [...c, ` (${goes})`] : c
-      Object.assign(a, { href, ...(goes ? { goes } : {}) })
-    } else if (name === 'a') return wrap('span', s, {}, c)
-    // An empty element is a spacer. One with a colour or a line may be seen, and a cell holds the others in their places.
-    if (!TABLE.has(name) && !says(c) && !isBlankLine(name, c) && !(s['background-color'] && s['min-height']) && !Object.keys(s).some((k) => k.startsWith('border-'))) return []
-    if (name === 'table' && !says(c) && !s['background-color']) return []
-    return quote ? fold([{ t: name, ...parts(s, a), c }]) : wrap(name, s, a, c)
+    if (inline) for (const k of ['width', 'height', 'min-height', 'margin-top', 'margin-bottom']) delete s[k]
+    if (s.width && !isPart(name) && ++inner.widths > MAX_WIDTHS) delete s.width
+    if (s.height && !isPart(name)) {
+      s['min-height'] = s.height
+      delete s.height
+    }
+    inwards(s, name, x, inner)
+    above(s, name)
+    lessRound(s)
+    if (name === 'tr') inner.row = { far: inner.far }
+
+    if (!INLINE.has(name)) left--
+    const was = { ...so }
+    let c = children(n, inner)
+    const seen = so.seen > was.seen
+    if (href && !web && seen) {
+      const to = elsewhere(href, textOf(c, true))
+      if (to) c.push(` (${to})`)
+    }
+    // Blanks in a line stay, whatever was around them.
+    if (inline && !seen) return c
+    if (!seen && so.blanks > was.blanks && so.lines === was.lines && !isCell(name) && !drawnLine(inner)) return []
+    if (!seen && so.blanks === was.blanks) {
+      // An empty element is a spacer. One with a colour or a line may be seen, and a cell holds the others in their places.
+      c = []
+      if (isCell(name)) for (const k of Object.keys(s)) if (/^padding-(left|right)$/.test(k)) delete s[k]
+      if (!isPart(name) && !(s['background-color'] && s['min-height']) && !Object.keys(s).some((k) => k.startsWith('border-') && /^border-(top|right|bottom|left)$/.test(k))) return []
+      if (name === 'tr' && !blank.room(4)) return []
+    }
+    if (name === 'table' && !seen && !s['background-color']) return []
+    below(s, name, seen)
+    if (isCell(name) && x.row) {
+      x.row.far = inner.far
+      if (!seen && s.width?.endsWith('px') && (x.row.far += px(s.width)) > MAX_FAR) delete s.width
+    }
+
+    const boxes = so.boxes > was.boxes
+    if (inline && boxes && (s['background-color'] || isTall(s))) s.display = 'block'
+    else if (inline && isTall(s)) s.display = 'inline-block'
+    if (!inline || s.display !== style.display) so.boxes++
+
+    if (web) {
+      const to = elsewhere(web, textOf(c, true))
+      Object.assign(a, { href: web, ...(to ? { goes: to } : {}) })
+    }
+    if (dir) {
+      // Only where it is written from the right: other words would only stand in another order than they are sent in.
+      const right = so.right - was.right
+      if (dir === 'ltr' ? x.turned : right > 0 && right * 2 >= so.letters - was.letters) a.dir = dir === 'ltr' ? 'ltr' : 'rtl'
+    }
+    if (inner.at) c = seated(name, c)
+    if (name === 'table') {
+      const columns = sideBySide(c)
+      // For its looks alone: it has one column, or a table in it, or says so.
+      if (so.tables > was.tables || columns < 2 || /^(presentation|none)$/i.test(attr(n, 'role'))) a.role = 'presentation'
+      if (px(s['border-spacing']) * (columns + 1) > MAX_NEST) s['border-spacing'] = `${Math.floor(MAX_NEST / (columns + 1))}px`
+      if (a.role && (s.width || attr(n, 'width'))) designed = true
+      so.tables++
+    }
+    // A span that says nothing about its text.
+    if (name === 'span' && !Object.keys(s).length && !Object.keys(a).length) return c
+    if (INLINE.has(name)) left--
+    return [{ t: name, ...(Object.keys(s).length ? { s } : {}), ...(Object.keys(a).length ? { a } : {}), c }]
   }
 
-  /** An element, but for a span that says nothing about its text. */
-  function wrap(t, s, a, c) {
-    if (t === 'span' && !Object.keys(s).length && !Object.keys(a).length) return c
-    if (INLINE.has(t)) left--
-    return [{ t, ...parts(s, a), c }]
-  }
-
-  function parts(s, a) {
-    return { ...(Object.keys(s).length ? { s } : {}), ...(Object.keys(a).length ? { a } : {}) }
+  /** Room for an empty line. */
+  function drawnLine(x) {
+    if (!blank.line(x.size * x.height)) return false
+    so.lines++
+    so.blanks++
+    return true
   }
 
   function textNode(raw, x) {
-    const text = visible(raw).replace(/(?:\n[^\S\n]*){7,}/g, '\n'.repeat(6))
-    if (!text || x.em <= HIDDEN_SIZE) return []
-    if (/[^\s\u00a0]/.test(text)) blank = 0
-    else if (text.includes('\u00a0') && ++blank > MAX_BLANK) return []
+    if (x.em <= HIDDEN_SIZE) return []
+    const text = blank.text(visible(raw), { keep: x.keep, size: x.size, line: x.size * x.height })
+    if (!text) return []
+    const says = /\S/.test(text)
     if (left-- <= 0) {
-      cut = true
+      cut ||= says
       return []
+    }
+    if (says) {
+      so.seen++
+      so.told++
+      if (x.turned) {
+        so.letters += text.match(/\p{L}/gu)?.length ?? 0
+        so.right += text.match(RTL)?.length ?? 0
+      }
+    } else if (/[^ ]/.test(text)) {
+      so.blanks++
+      if (text.includes('\n')) so.lines++
     }
     return [text]
   }
 
-  /** Keeps what a mail puts around its text within bounds, for all of it together. */
-  function within(s, name, x) {
-    for (const k of ['padding-left', 'padding-right', 'margin-left', 'margin-right']) {
-      if (!(parseFloat(s[k]) > 0)) continue
-      x.side += parseFloat(s[k])
-      if (x.side > MAX_SIDE) delete s[k]
+  /** What stands beside a text, for all the boxes it is in and the cells before it. */
+  function inwards(s, name, x, inner) {
+    if (isCell(name) && x.row) inner.far = x.row.far
+    const fits = (width) => {
+      if (inner.nest + width > MAX_NEST || inner.far + width > MAX_FAR) return false
+      inner.nest += width
+      inner.far += width
+      return true
     }
-    if (s.height && !(TABLE.has(name))) {
-      s['min-height'] = s.height
-      delete s.height
+    const [what, own] = INDENT[name] ?? []
+    if (what && !(`${what}-left` in s) && !(`${what}-right` in s) && !fits(own)) s[`${what}-left`] = s[`${what}-right`] = '0px'
+    for (const side of ['left', 'right']) {
+      for (const k of [`padding-${side}`, `margin-${side}`, `border-${side}`]) {
+        if (!px(s[k]) || fits(px(s[k]))) continue
+        if (k.startsWith('border')) delete s[k]
+        else s[k] = '0px'
+      }
     }
-    for (const k of ['padding-top', 'padding-bottom', 'margin-top', 'margin-bottom', 'height', 'min-height']) {
-      if (!(parseFloat(s[k]) > 0)) continue
-      empty -= parseFloat(s[k])
-      if (empty < 0) delete s[k]
+    if (px(s['border-spacing']) && !fits(2 * px(s['border-spacing']))) delete s['border-spacing']
+  }
+
+  function above(s, name) {
+    if (!s['margin-top'] && ABOVE[name] && !blank.room(ABOVE[name])) s['margin-top'] = '0px'
+    vertical(s, ['margin-top', 'border-top', 'padding-top', 'height', 'min-height'])
+  }
+
+  function below(s, name, seen) {
+    if (!s['margin-bottom'] && BELOW[name] && !blank.room(BELOW[name])) s['margin-bottom'] = '0px'
+    // A height is a bound for what is empty above what is in it, and once more below.
+    vertical(s, [...(seen ? ['height', 'min-height'] : []), 'padding-bottom', 'border-bottom', 'margin-bottom'])
+  }
+
+  function vertical(s, names) {
+    for (const k of names) {
+      if (blank.room(px(s[k]))) continue
+      if (/^(padding|margin)/.test(k)) s[k] = '0px'
+      else delete s[k]
     }
-    if (TABLE.has(name)) delete s.display
   }
 
   function picture(n, x) {
-    const alt = line(attrText(n.attrs.get('alt') || n.attrs.get('title') || ''), 300)
+    let alt = visible(attrText(n.attrs.get('alt') || n.attrs.get('title') || '')).replace(/\s+/g, ' ').trim()
     const { style } = styleOf([{ name: 'width', value: length(attr(n, 'width')) }, ...declared(n)], x.em)
-    const own = { w: whole(attr(n, 'width'), 1_200) ?? px(style.width), h: whole(attr(n, 'height'), 2_000) ?? px(style.height) }
+    const side = (v) => (/px$/.test(v ?? '') ? Math.round(px(v)) : undefined)
+    const own = { w: whole(attr(n, 'width'), 1_200) ?? side(style.width), h: whole(attr(n, 'height'), 2_000) ?? side(style.height) }
     if (attr(n, 'width') === '0' || attr(n, 'height') === '0' || own.w <= 3 || own.h <= 3) return []
     const src = attr(n, 'src')
     const web = safeHref(src)
     // An arrow between two words, drawn as a picture.
-    if (alt && alt.length <= 3 && !/[\p{L}\p{N}]/u.test(alt) && (own.w <= 48 || LOGO.test(src))) return [` ${alt} `]
+    if (alt && alt.length <= 3 && !/[\p{L}\p{N}]/u.test(alt) && (own.w <= 48 || LOGO.test(src))) return textNode(` ${alt} `, x)
     let found = null
     if (/^cid:/i.test(src)) found = { own: cid(cidKey(src.slice(4))) }
     else if (/^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(src) && src.length <= MAX_DATA_PICTURE) found = { data: src.slice(src.indexOf(',') + 1) }
     else if (web && !web.startsWith('mailto:')) found = { web }
     const what = Object.values(found ?? {})[0]
-    if (!what && !alt) return []
-    blank = 0
+    // Its words stand in brackets for an agent, and end where they end.
+    alt = alt.replace(/[[\]]/g, '').slice(0, Math.min(MAX_WORDS, words)).toWellFormed()
+    const small = own.w < SMALL || own.h < SMALL
+    if (!what && (!alt || small || wordy-- <= 0)) return []
+    if (small) {
+      if (!blank.room(Math.min(own.h ?? 200, 200))) return []
+    } else {
+      words -= alt.length
+      blank.ends()
+    }
+    so.seen++
+    so.told++
     left--
-    const a = { alt, ...(own.w ? { w: own.w } : {}), ...(own.h ? { h: own.h } : {}) }
+    const a = { alt, ...(own.w ? { w: own.w } : {}), ...(own.h ? { h: own.h } : {}), ...(small ? { small: true } : {}) }
     if (what && (pictures.has(what) || pictures.size < MAX_PICTURES)) {
       if (!pictures.has(what)) pictures.set(what, { id: `${mark}${pictures.size + 1}`, ...found })
       a.p = pictures.get(what).id
@@ -332,14 +563,78 @@ export function sanitize(html, { cid = () => null, mark = 'p' } = {}) {
   }
 }
 
-const px = (v) => (/px$/.test(v ?? '') ? Math.round(parseFloat(v)) : undefined)
-const heading = (n) => (HEADINGS[n.name] ? [{ name: 'font-size', value: `${HEADINGS[n.name]}px` }] : [])
+/** A picture with a side below this shows no words, so nobody is told any. */
+const SMALL = 24
 
-/** Whether there is anything to see in it. */
-const says = (nodes) => nodes.some((n) => (typeof n === 'string' ? /\S/.test(n) : n.t === 'img' || n.t === 'hr' || says(n.c ?? [])))
+/** What is painted or drawn above and below a line would lie over the lines next to it. */
+const isTall = (s) => ['padding-top', 'padding-bottom', 'border-top', 'border-bottom'].some((k) => px(s[k]) > 2)
 
-/** An empty line, as Gmail (`<div><br></div>`) and Outlook (`<p>&nbsp;</p>`) write it. */
-const isBlankLine = (name, c) => (name === 'p' || name === 'div') && c.some((n) => (typeof n === 'string' ? n.includes('\u00a0') : n.t === 'br' || isBlankLine(n.t, n.c ?? [])))
+/** A table, a section or a row with only what belongs in it: the rest gets a cell, or a browser would place it by rules of its own. */
+function seated(name, c) {
+  const isSection = (t) => t === 'thead' || t === 'tbody'
+  const fits = name === 'tr' ? (t) => isCell(t) : name === 'table' ? (t) => t === 'tr' || t === 'caption' || isSection(t) : (t) => t === 'tr'
+  if (c.every((n) => fits(n.t))) return c
+  const out = []
+  let row = null
+  let cell = null
+  for (const n of c) {
+    if (fits(n.t)) {
+      row = cell = null
+      out.push(n)
+    } else if (typeof n !== 'string' || n.trim()) {
+      const into = name === 'tr' ? out : (row ??= (out.push({ t: 'tr', c: [] }), out.at(-1).c))
+      if (isCell(n.t)) {
+        cell = null
+        into.push(n)
+      } else {
+        cell ??= (into.push({ t: 'td', c: [] }), into.at(-1).c)
+        cell.push(n)
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * Takes away what would make two cells lie over each other: one that is several rows high, and one of a later row that is several
+ * columns wide. Answers how many cells the longest row has.
+ */
+function sideBySide(c) {
+  /** By column: the first row where it is free again. */
+  let free = []
+  let row = 0
+  let widest = 0
+  const place = (tr) => {
+    let at = 0
+    widest = Math.max(widest, tr.c.length)
+    for (const cell of tr.c) {
+      while (free[at] > row) at++
+      const a = cell.a ?? {}
+      let across = 1
+      while (across < (a.colspan ?? 1) && at + across < MAX_COLUMNS && !(free[at + across] > row)) across++
+      if (across < a.colspan) a.colspan = across
+      if (a.colspan === 1) delete a.colspan
+      if (at >= MAX_COLUMNS) delete a.rowspan
+      else for (let k = 0; k < across; k++) free[at + k] = row + (a.rowspan ?? 1)
+      if (cell.a && !Object.keys(a).length) delete cell.a
+      at += across
+    }
+    row++
+  }
+  let loose = false
+  for (const n of c) {
+    if (n.t === 'tr') {
+      if (!loose) free = []
+      loose = true
+      place(n)
+    } else {
+      loose = false
+      free = []
+      if (n.t !== 'caption') n.c.forEach(place)
+    }
+  }
+  return widest
+}
 
 /** Without the mail's colours: the page's own fit its theme. */
 function plain(nodes) {
@@ -351,27 +646,6 @@ function plain(nodes) {
     }
     plain(n.c ?? [])
   }
-}
-
-const HOSTS = /(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,62})\.){1,8}[\p{L}][\p{L}\p{N}-]{1,30}/gu
-const base = (host) => host.toLowerCase().replace(/^www\./, '')
-
-/** Where a link goes, when its text names another address or the address has letters that may pass for others. */
-function elsewhere(href, text) {
-  if (href.startsWith('mailto:')) {
-    let to = href.slice(7).split('?')[0]
-    try {
-      to = decodeURIComponent(to)
-    } catch {
-      // As it is written.
-    }
-    to = line(to, 254)
-    return !to || text.toLowerCase().includes(to.toLowerCase()) ? null : to
-  }
-  const host = base(new URL(href).hostname)
-  const named = (text.match(HOSTS) ?? []).map(base)
-  const other = named.some((h) => h !== host && !host.endsWith(`.${h}`))
-  return other || /(^|\.)xn--/.test(host) ? host : null
 }
 
 // ---- plain text as the same tree -----------------------------------------------------------------------------------------
@@ -401,9 +675,12 @@ const paragraphs = (text) =>
     .filter((p) => p.trim())
     .map((p) => ({ t: 'p', s: { 'white-space': 'pre-wrap' }, c: linked(p) }))
 
-/** A plain text mail. The older mail at its end (`>` lines, "On … wrote:", Outlook's line) is folded. */
-export function plainTree(raw) {
-  const text = visible(raw.slice(0, 1_000_000).replace(/\r\n?/g, '\n'))
+/**
+ * A plain text mail. The older mail at its end (`>` lines, "On … wrote:", Outlook's line) is folded, but not one that is passed on.
+ * @param {string} raw @param {{ forwarded?: boolean }} [o] what the subject says
+ */
+export function plainTree(raw, { forwarded = false } = {}) {
+  const text = new Blank().text(visible(raw.slice(0, 1_000_000).replace(/\r\n?/g, '\n')), { keep: true, size: TEXT_SIZE, line: TEXT_SIZE * LINE_HEIGHT })
   const lines = text.split('\n')
   let from = -1
   for (let k = lines.length - 1; k >= 0 && (!lines[k].trim() || /^\s*>/.test(lines[k])); k--) if (lines[k].trim()) from = k
@@ -413,62 +690,16 @@ export function plainTree(raw) {
     while (k >= 0 && !lines[k].trim()) k--
     if (k >= 0 && lines[k].length < 500 && /(wrote|schrieb|a écrit|escribió|пишет|написал\(?а?\)?)\s*:\s*$/i.test(lines[k])) {
       from = k > 0 && /^on\s/i.test(lines[k - 1]) && !/^on\s/i.test(lines[k]) ? k - 1 : k
-    }
+    } else if (k >= 0 && FORWARD.test(lines[k].slice(0, 200))) from = -1
   }
-  const outlook = lines.findIndex((l) => l.length < 200 && /^\s*-{2,20}\s*(original message|forwarded message)\s*-{2,20}\s*$/i.test(l))
+  const outlook = lines.findIndex((l) => l.length < 200 && /^\s*-{2,20}\s*original message\s*-{2,20}\s*$/i.test(l))
   if (outlook >= 0 && (from < 0 || outlook < from)) from = outlook
-  if (from <= 0 || !lines.slice(0, from).some((l) => l.trim())) return cap(paragraphs(text))
+  if (from <= 0 || forwarded || !lines.slice(0, from).some((l) => l.trim())) return cap(paragraphs(text))
   const rest = lines.slice(from)
-  let first = rest.findIndex((l) => /^\s*>/.test(l))
-  if (first < 0) first = 1
-  const quoted = paragraphs(rest.slice(first).map((l) => l.replace(/^\s*> ?/, '')).join('\n'))
-  const c = [...paragraphs(rest.slice(0, first).join('\n')), ...(quoted.length ? [{ t: 'blockquote', c: quoted }] : [])]
+  let start = rest.findIndex((l) => /^\s*>/.test(l))
+  if (start < 0) start = 1
+  const quoted = paragraphs(rest.slice(start).map((l) => l.replace(/^\s*> ?/, '')).join('\n'))
+  const c = [...paragraphs(rest.slice(0, start).join('\n')), ...(quoted.length ? [{ t: 'blockquote', c: quoted }] : [])]
   return cap([...paragraphs(lines.slice(0, from).join('\n')), ...(c.length ? [{ t: 'details', c }] : [])])
 }
 const cap = (tree) => ({ tree: tree.slice(0, 5_000), cut: tree.length > 5_000 })
-
-// ---- the tree as text ----------------------------------------------------------------------------------------------------
-
-const BLOCK = new Set(['p', 'div', 'ul', 'ol', 'pre', 'blockquote', 'table', 'tr', 'h3', 'h4', 'h5', 'h6', 'dl', 'dt', 'dd', 'caption', 'details', 'hr'])
-export const FOLDED = '[Quoted text, folded on the page:]'
-export const FOLDED_END = '[End of the quoted text.]'
-
-/**
- * A tree as an agent gets it: what is seen as it is, and what is not said in brackets: a folded part, a picture's own words, the
- * address behind a link. `bare`: only the words, to look at them. `quotes: false` leaves folded parts out and says so.
- */
-export function textOf(nodes, bare = false, { quotes = true } = {}) {
-  const out = []
-  const walk = (n, kept) => {
-    if (typeof n === 'string') return void out.push(kept ? n : n.replace(/\s+/g, ' '))
-    if (n.t === 'br') return void out.push('\n')
-    if (n.t === 'img') return void (bare ? out.push(` ${n.a.alt} `) : n.a.alt && out.push(`[picture: ${n.a.alt}]`))
-    if (n.t === 'details' && !bare) {
-      out.push(`\n${FOLDED}\n`)
-      if (quotes) for (const c of n.c) walk(c, kept)
-      out.push(quotes ? `\n${FOLDED_END}\n` : '\n(left out here: too long)\n')
-      return
-    }
-    const block = BLOCK.has(n.t)
-    if (n.t === 'li') out.push('\n- ')
-    else if (block) out.push(n.t === 'p' ? '\n\n' : '\n')
-    else if (n.t === 'td' || n.t === 'th') out.push(' ')
-    const from = out.length
-    const keeps = kept || n.t === 'pre' || /^pre/.test(n.s?.['white-space'] ?? '')
-    for (const c of n.c ?? []) walk(c, keeps)
-    if (n.t === 'a' && !bare) {
-      const { href } = n.a
-      const shown = out.slice(from).join('').trim()
-      const short = (v) => v.replace(/^https?:\/\/(www\.)?|\/$/g, '')
-      if (short(shown) !== short(href)) out.push(` <${href.length > 200 ? `${href.slice(0, 200)}…` : href}>`)
-    }
-    if (block) out.push(n.t === 'p' ? '\n\n' : '\n')
-  }
-  for (const n of nodes) walk(n, false)
-  return out
-    .join('')
-    .replace(/[^\S\n]+/g, ' ')
-    .replace(/ ?\n ?/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}

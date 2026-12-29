@@ -14,7 +14,7 @@ import { said } from './goals/files-helpers.ts'
 import { expect, test } from './goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject, topTab } from './goals/layout-helpers.ts'
 import { linkAndApprove, probe, ROOT, signInTrusted, untilHosts } from './goals/plugin-helpers.ts'
-import { ATTACHMENTS, hostile, NEWSLETTER, PLAIN, SEVERAL, thread } from './mails.ts'
+import { ATTACHMENTS, FORWARDED, hostile, NEWSLETTER, PLAIN, SEVERAL, thread, WIDE } from './mails.ts'
 
 // No pictures in a trace on a Mac, as in playwright.config.ts, which this replaces.
 test.use({ trace: { mode: 'retain-on-failure', snapshots: false, screenshots: process.platform !== 'darwin' } })
@@ -23,7 +23,7 @@ test.describe.configure({ timeout: 120_000 })
 const INBOX = 'test.inbox' as PluginId
 let g: GoogleDaemon
 let client: Client
-const mails = () => ({ threads: [PLAIN, NEWSLETTER, SEVERAL, hostile(g.pictures.inside)], attachments: ATTACHMENTS })
+const mails = () => ({ threads: [PLAIN, NEWSLETTER, SEVERAL, FORWARDED, WIDE, hostile(g.pictures.inside)], attachments: ATTACHMENTS })
 /** The newest message's, as in the list. */
 const SPRING = 'Re: Prices for the spring list'
 let signedInYet = false
@@ -176,7 +176,7 @@ test('a conversation in a tab: the newest open, the others folded; notes go from
   const link = mail(page).getByRole('link', { name: /docs\.harbor\.example/ })
   await expect(link).toHaveAttribute('data-goes', 'evil.example')
   await link.hover()
-  await expect(mail(page).locator('#goes')).toHaveText('https://evil.example/contract')
+  await expect(mail(page).locator('#goes')).toHaveText(/^https:\/\/evil\.example\/contract(⌘C|Ctrl\+C) or right-click to copy$/)
   await context.route('https://evil.example/**', (r) => r.fulfill({ contentType: 'text/html', body: 'there' }))
   const opened = context.waitForEvent('page')
   await link.click()
@@ -273,7 +273,85 @@ test('a newsletter: nothing is asked of the web before Show pictures, then only 
     boxes.push((await over(page).getByRole('button', { name, exact: true }).boundingBox())!)
   }
   for (const [i, b] of boxes.entries()) expect([b.x >= (i ? boxes[i - 1]!.x + boxes[i - 1]!.width - 1 : 0), b.x + b.width <= 390], `button ${i}`).toEqual([true, true])
+  // Send is its sign and the agent's mark there; its words are for whoever hears them.
+  const main = over(page).getByRole('button', { name: 'Send to a new Claude Code tab', exact: true })
+  for (const sign of ['svg.al-i', '.al-am']) expect((await main.locator(sign).boundingBox())!.width, sign).toBeGreaterThan(8)
+  expect((await main.locator('.lbl').boundingBox())!.width).toBeLessThanOrEqual(1)
   await shots(page, '7-phone')
+})
+
+test('a mail that is passed on is shown, and an agent gets it as the mail it is', async ({ context, page }) => {
+  await signedIn(context, page)
+  await open(page, 'Fwd: Invoice 2291')
+  await expect(mail(page).getByText('the repair of the pier lamp comes to')).toBeVisible()
+  // What is quoted in it is older than what it is for.
+  await expect(mail(page).getByText('Quoted text')).toHaveCount(1)
+  await expect(mail(page).getByText('What will the lamp cost?')).toBeHidden()
+  await shots(page, '9-forwarded')
+  await header(page, 'Notes').click()
+  await notes(page).getByRole('textbox', { name: 'On the whole mail' }).fill('Is it right?')
+  await send(page).click()
+  await expect.poll(got).toHaveLength(1)
+  expect(got()[0]).toMatch(/Can you pay this one\?\n\n> -{10} Forwarded message -{9}\nFrom: Pier Works/)
+  expect(got()[0]).toContain('1. Lamp and fitting: €890\n2. Two hours of work: ~~€400~~ €350')
+  expect(got()[0]).toMatch(/our site <https:\/\/pier-works\.example\/invoices\/2291>\.\n\n\[Quoted text, folded on the page:\]/)
+})
+
+test('a link’s address is copied by its menu and by the keys', async ({ context, page, browserName }) => {
+  // As in goals/18-gestures.spec.ts: only Chromium lets a test read it.
+  if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: g.daemon.url })
+  const copied = async (address: string) => {
+    await expect(mail(page).locator('#copied')).toHaveText('Address copied')
+    await expect(mail(page).locator('#goes')).toBeHidden()
+    if (browserName === 'chromium') expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address)
+  }
+  await signedIn(context, page)
+  const f = await open(page, 'Fwd: Invoice 2291')
+  const link = mail(page).getByRole('link', { name: 'our site' })
+  await link.click({ button: 'right' })
+  const menu = mail(page).getByRole('menu', { name: 'Link' })
+  await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Copy address'])
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await expect(menu).toHaveCSS('opacity', '1')
+  await shots(page, '10-copy-a-link')
+  // A menu is over the page and in none of its parts.
+  const { violations } = await new AxeBuilder({ page }).include('.ovl').disableRules(['region']).analyze()
+  expect(violations).toEqual([])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await copied('https://pier-works.example/invoices/2291')
+  await expect(menu).toHaveCount(0)
+  await expect(link).toBeFocused()
+  await expect(mail(page).locator('#copied')).toBeEmpty({ timeout: 5_000 })
+
+  // By the keys alone, on the link that has them; words that are selected are copied as ever.
+  if (browserName === 'chromium') await page.evaluate(() => navigator.clipboard.writeText(''))
+  await expect(link).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+c')
+  await copied('https://pier-works.example/invoices/2291')
+  await selectText(page, f, 'the repair of the pier lamp')
+  await link.hover()
+  await page.keyboard.press('ControlOrMeta+c')
+  if (browserName === 'chromium') await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('the repair of the pier lamp')
+})
+
+test('a mail wider than its page says so, and scrolls in its own frame', async ({ context, page }) => {
+  await signedIn(context, page)
+  await open(page, 'Stock by week')
+  const wide = mail(page).getByText('This mail is wider than the page.')
+  await expect(wide).toBeVisible()
+  await expect(mail(page).locator('.frame')).toHaveAttribute('data-more', '')
+  await expect(mail(page).getByText('Order 200')).not.toBeInViewport()
+  await shots(page, '11-wide')
+  const { violations } = await new AxeBuilder({ page }).include('.ovl').analyze()
+  expect(violations).toEqual([])
+  await mail(page).getByRole('group', { name: 'A wide message' }).evaluate((b) => b.scrollTo({ left: 9_999 }))
+  await expect(mail(page).getByText('Order 200')).toBeInViewport()
+  await expect(mail(page).locator('.frame')).not.toHaveAttribute('data-more')
+  // With room for all of it there is no line.
+  await over(page).getByRole('button', { name: /^Close / }).click()
+  await open(page, 'The deploy is off until Monday')
+  await expect(wide).toHaveCount(0)
 })
 
 test('a hostile mail does nothing: no program, no address, nothing over the page, and nobody is led inside', async ({ context, page }) => {
@@ -345,7 +423,9 @@ test('one that is changed, gone, or of an account that is signed out while it is
   await expect(mail(page).getByText('Gmail is signed out')).toBeVisible()
   await expect(mail(page).locator('.msg')).toHaveCount(0)
   for (const name of ['Mark read', 'Open in Gmail']) await expect(header(page, name)).toBeDisabled()
-  await expect(topTab(page, SPRING)).toBeVisible()
+  // Its subject is mail too.
+  await expect(topTab(page, SPRING)).toHaveCount(0)
+  await expect(topTab(page, 'Mail')).toBeVisible()
   await shots(page, '8-signed-out')
 
   // Nothing of a mail that was read and not sent is in a file or in what the daemon said, nor is the address Gmail was opened with.

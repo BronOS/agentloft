@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import { Mailbox, no } from '../../../testkit/google/mailbox.js'
 import { gate, message, MINUTE, thread, unread, world } from './world.mjs'
 
+/** One point, white. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const limit = { timeout: 60_000 }
 const box = (...threads) => {
   const m = new Mailbox()
@@ -158,7 +160,6 @@ test('it cannot be read just now: why, a try by hand, and one by itself', limit,
 })
 
 test('pictures: none on the web before the press, then for that message alone; its own when it is unfolded', limit, async () => {
-  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
   const img = (n) => `<p>x</p><img src="https://x.org/${n}.png"><img src="data:image/png;base64,${PNG}">`
   const w = await opened({}, { id: 'b', messages: [html('b1', img(1), { ago: 9 }), html('b2', img(2), { ago: 5 })] })
   const page = w.page('b')
@@ -176,15 +177,48 @@ test('pictures: none on the web before the press, then for that message alone; i
   assert.deepEqual(page.head().messages.map((m) => [m.web.left, m.web.failed, m.web.busy]), [[1, 0, false], [1, 1, false]])
   w.web = async () => ({ status: 200, bytes: new Uint8Array(Buffer.from(PNG, 'base64')) })
   await w.mails.show('b', 'b2')
-  assert.deepEqual([w.fetched.length, page.head().messages[1].web], [2, { left: 0, busy: false, failed: 0, later: false }])
+  assert.deepEqual([w.fetched.length, page.head().messages[1].web], [2, { left: 0, busy: false, failed: 0, later: false, rest: 0 }])
   // Another window has them at once, and so has this one when it is loaded anew.
   assert.deepEqual(Object.keys(w.mails.body('b', 'b2').got).length, 2)
-  // agentloft lets go of them after an hour: they come again for the message they were shown for.
+  // agentloft lets go of them after an hour. Whoever sent them would learn of each time, so they wait for a press again.
   await w.pass(55 * MINUTE)
-  w.mails.body('b', 'b1')
-  w.mails.body('b', 'b2')
+  const late = w.page('b')
+  for (const id of ['b1', 'b2']) assert.deepEqual(w.mails.body('b', id).got, {})
   await w.settle()
+  assert.deepEqual([w.fetched.length, late.head().messages.map((m) => [m.web.left, m.web.failed])], [2, [[1, 0], [1, 0]]])
+  await w.mails.show('b', 'b2')
   assert.deepEqual(w.fetched.slice(2), ['https://x.org/2.png'])
+})
+
+test('more pictures than are shown at a time wait for the next press, and those that failed come last', limit, async () => {
+  const w = await opened({}, { id: 'b', messages: [html('b1', Array.from({ length: 60 }, (_, i) => `<img src="https://x.org/${i}.png">`).join(''), { ago: 1 })] })
+  const page = w.page('b')
+  await w.settle()
+  w.web = async (url) => ({ status: /\/[0-4]\.png/.test(url) ? 404 : 200, bytes: new Uint8Array(Buffer.from(PNG, 'base64')) })
+  await w.mails.show('b', 'b1')
+  assert.deepEqual(page.head().messages[0].web, { left: 15, busy: false, failed: 5, later: false, rest: 10 })
+  w.fetched.length = 0
+  await w.mails.show('b', 'b1')
+  assert.deepEqual([w.fetched.slice(0, 10).every((u) => /5\d\.png/.test(u)), page.head().messages[0].web.left], [true, 5])
+})
+
+test('a long thread with many files still fits the one message its page gets', limit, async () => {
+  const name = '\u6f22'.repeat(195)
+  const files = Array.from({ length: 300 }, (_, i) => ({ mimeType: 'application/x-any', filename: `${name}${i}`, headers: [], body: { size: 1, attachmentId: 'x' } }))
+  const w = await opened({}, {
+    id: 'b',
+    messages: Array.from({ length: 100 }, (_, i) => {
+      const m = message(`b${i}`, { ago: 200 - i, from: `${name} <${'a'.repeat(240)}@b.example>` })
+      return { ...m, payload: { ...m.payload, mimeType: 'multipart/mixed', parts: files } }
+    }),
+  })
+  const page = w.page('b')
+  await w.settle()
+  const size = (x) => Buffer.byteLength(JSON.stringify(x))
+  assert.equal(page.head().messages.length, 100)
+  assert.ok(size(page.head()) < 1_000_000, String(size(page.head())))
+  const body = w.mails.body('b', 'b99')
+  assert.deepEqual([body.files.length, body.more, size(body) < 1_000_000], [100, 200, true])
 })
 
 test('a guest’s or a made-up page asks for nothing', limit, async () => {

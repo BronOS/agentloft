@@ -10,15 +10,16 @@
 //   and a look changes what is under it.
 
 import { whyFailed } from './account.js'
+import { documentOf } from './document.js'
 import { Doubts, LIST } from './doubt.js'
 import { Feed } from './feed.js'
 import { GmailError } from './http.js'
 import { Keep } from './keep.js'
 import { background, CEILING, lanes, Latch, MINUTE, Pace, UNITS } from './limit.js'
-import { messageText } from './mime.js'
 import { clean, cut, isKept, itemOf, keptOf, MAX } from './model.js'
 import { poll } from './poll.js'
 import { Marks } from './readstate.js'
+import { textOf } from './saying.js'
 import { say } from './words.js'
 
 /** The whole list at the first look, then every so many looks or so long after the last time: a thread leaves it by its age,
@@ -750,26 +751,19 @@ export class Source {
 /** Whether one history id of Gmail's is from before another; no when either is missing. */
 export const isOlder = (a, b) => /^[0-9]+$/.test(a) && b !== '' && (a.length === b.length ? a < b : a.length < b.length)
 
-/** A thread's messages as text, oldest first. When it is too long the first one and the newest stay, and `cut` says so. */
+/**
+ * A thread's messages as text, oldest first, as the page shows them. When it is too long the first one and the newest stay, and
+ * `cut` says so.
+ */
 function textsOf(thread) {
+  const doc = documentOf(thread)
   const parts = []
-  let short = false
-  for (const m of (Array.isArray(thread?.messages) ? thread.messages : []).slice(-200)) {
-    try {
-      const kept = keptOf({ id: thread.id, messages: [m] }, '')
-      if (!kept) continue
-      const text = messageText(m) || kept.preview
-      if (!text) continue
-      short ||= text.length > TEXT.part
-      const labels = m.labelIds ?? []
-      const mine = labels.includes('SENT') && !labels.includes('INBOX')
-      const from = kept.from?.name ?? kept.from?.address
-      parts.push({ time: kept.time, ...(from ? { from } : {}), ...(mine ? { mine } : {}), text: cut(text, TEXT.part) })
-    } catch {
-      // One message nobody can read leaves the others.
-    }
+  let short = Boolean(doc?.left)
+  for (const m of doc?.messages ?? []) {
+    const text = textOf(m.tree)
+    short ||= m.cut || text.length > TEXT.part
+    if (text) parts.push({ ...(m.time ? { time: m.time } : {}), from: m.who, ...(m.mine ? { mine: true } : {}), text: cut(text, TEXT.part) })
   }
-  parts.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
   let size = parts.reduce((n, p) => n + p.text.length, 0)
   for (; size > TEXT.all; short = true) size -= parts.splice(1, 1)[0].text.length
   return { parts, ...(short ? { cut: true } : {}) }

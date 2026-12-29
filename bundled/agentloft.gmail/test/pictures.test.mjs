@@ -69,8 +69,9 @@ test('count, size of one, size of all, a few at once, and time', async () => {
     return { status: 200, bytes: png(1, 1, size) }
   }
   const many = await run(web(8), { limit: small, web: answer(100) })
-  assert.deepEqual([many.got.length, many.failed.length, many.asked.length, most], [5, 3, 5, 2])
-  assert.equal((await run(web(5), { limit: small, web: answer(1000) })).got.length, 2)
+  assert.deepEqual([many.got.length, many.failed.length, many.rest, many.asked.length, most], [5, 0, 3, 5, 2], 'the others wait for the next press')
+  const large = await run(web(5), { limit: small, web: answer(1000) })
+  assert.deepEqual([large.got.length, large.failed.length, large.rest], [2, 0, 3])
   assert.deepEqual((await run(web(1), { limit: small, web: answer(1001) })).got, [])
   const hangs = (_, { signal }) => new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)))
   const slow = await run(web(3), { limit: { ...small, eachMs: 20, allMs: 5000 }, web: hangs })

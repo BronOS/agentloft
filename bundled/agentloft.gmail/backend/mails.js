@@ -21,8 +21,8 @@ const FRESH_MS = 50 * MINUTE
 /** A mail that could not be read is tried again by itself no sooner. */
 const AGAIN_MS = MINUTE
 
-/** Of the pictures of one kind: whether they were asked for, are on their way, how many did not come, and whether they may yet. */
-const NONE = { asked: false, busy: false, failed: 0, later: false }
+/** Of the pictures of one kind: whether they are on their way, how many did not come, whether they may yet, and how many were left. */
+const NONE = { busy: false, failed: 0, later: false, rest: 0 }
 
 const GONE = {
   why: 'gone',
@@ -80,9 +80,8 @@ export class Mails {
   body(id, message) {
     const [e, m] = this.#message(id, message)
     if (!m) return null
-    const p = this.#picturesOf(e, m)
-    if (p.web.asked) void this.show(id, message)
-    return { tree: m.tree, paper: m.paper, cut: m.cut, got: Object.fromEntries(p.got) }
+    const { tree, paper, cut, plain, files, more } = m
+    return { tree, paper, cut, plain, files, more, got: Object.fromEntries(this.#picturesOf(e, m).got) }
   }
 
   /**
@@ -93,7 +92,7 @@ export class Mails {
     return this.#pictures(id, message, 'own')
   }
 
-  /** Loads the pictures one message has on the web. */
+  /** Loads the pictures one message has on the web. Only for the person's press: whoever sent it learns of each time. */
   show(id, message) {
     return this.#pictures(id, message, 'web')
   }
@@ -281,8 +280,10 @@ export class Mails {
 
   #picturesOf(e, m) {
     let p = e.pictures.get(m.id)
-    if (!p) e.pictures.set(m.id, (p = { got: new Map(), at: this.#o.time.steady(), own: { ...NONE }, web: { ...NONE } }))
-    if (this.#o.time.steady() - p.at > FRESH_MS) Object.assign(p, { got: new Map(), at: this.#o.time.steady() })
+    const now = this.#o.time.steady()
+    // Too old to be shown on another page: as if they had never been asked for, and those on the web wait for a press again.
+    if (p && now - p.at > FRESH_MS && !p.own.busy && !p.web.busy) p = undefined
+    if (!p) e.pictures.set(m.id, (p = { got: new Map(), tried: new Set(), at: now, own: { ...NONE }, web: { ...NONE } }))
     return p
   }
 
@@ -293,9 +294,11 @@ export class Mails {
     const p = this.#picturesOf(e, m)
     const wanted = m.pictures.filter((x) => Boolean(x.web) === (kind === 'web') && !p.got.has(x.id))
     if (p[kind].busy || !wanted.length) return
-    p[kind] = { asked: true, busy: true, failed: 0, later: false }
+    // Those that were not asked for the last time come first.
+    wanted.sort((a, b) => p.tried.has(a.id) - p.tried.has(b.id))
+    p[kind] = { ...NONE, busy: true }
     this.#tell(e)
-    const { failed, later } = await loadPictures(wanted, {
+    const { failed, later, rest } = await loadPictures(wanted, {
       fetchPublic: this.#o.fetchPublic,
       put: this.#o.put,
       ask: (args, options) => this.#o.source().attachment(args, options),
@@ -305,7 +308,8 @@ export class Mails {
         this.#post(e, { picture: { message: m.id, id, ...picture } })
       },
     })
-    p[kind] = { asked: true, busy: false, failed: failed.length, later }
+    for (const x of failed) p.tried.add(x)
+    p[kind] = { busy: false, failed: failed.length, later, rest }
     this.#tell(e)
   }
 
@@ -325,13 +329,11 @@ export class Mails {
       busy: Boolean(e.loading),
       title: e.doc.title,
       left: e.doc.left,
-      messages: e.doc.messages.map(({ id, who, address, mine, time, files, pictures }) => {
-        const p = e.pictures.get(id)
-        const of = (kind) => {
-          const { busy, failed, later } = p?.[kind] ?? NONE
-          return { left: pictures.filter((x) => Boolean(x.web) === (kind === 'web') && !p?.got.has(x.id)).length, busy, failed, later }
-        }
-        return { id, who, address, mine, time, files, web: of('web'), own: of('own') }
+      messages: e.doc.messages.map((m) => {
+        const { id, who, address, mine, time, pictures } = m
+        const p = this.#picturesOf(e, m)
+        const of = (kind) => ({ left: pictures.filter((x) => Boolean(x.web) === (kind === 'web') && !p.got.has(x.id)).length, ...p[kind] })
+        return { id, who, address, mine, time, web: of('web'), own: of('own') }
       }),
     }
   }

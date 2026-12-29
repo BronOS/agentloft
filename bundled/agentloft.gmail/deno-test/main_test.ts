@@ -40,7 +40,9 @@ async function started(kept: Record<string, string> = {}) {
   let onSettings: Handler = () => {}
   const logged: string[] = []
   /** The views opened, the buttons' states, and what was opened in the browser. */
-  const views: { options: Record<string, unknown>; placement: number; meta?: string; closed?: boolean }[] = []
+  const views: { options: Record<string, unknown>; placement: number; title?: string; meta?: string | null; closed?: boolean }[] = []
+  /** What is said of a view after it was opened. */
+  const says = (v: (typeof views)[number]) => ({ setTitle: (t: string) => ((v.title = t), Promise.resolve()), setMeta: (m: string | null) => ((v.meta = m), Promise.resolve()) })
   const buttons: { label: string; busy: boolean; view: number }[] = []
   const links: { url: string; client: unknown }[] = []
   let refuseAgent = false
@@ -92,10 +94,10 @@ async function started(kept: Record<string, string> = {}) {
         if (refuseAgent && options.sendTo) return Promise.reject(Object.assign(new Error('no such agent'), { code: 'refused' }))
         const v = { options, placement: views.length + 1 } as (typeof views)[number]
         views.push(v)
-        return Promise.resolve({ placement: v.placement, setMeta: (m: string) => ((v.meta = m), Promise.resolve()) })
+        return Promise.resolve({ placement: v.placement, ...says(v) })
       },
       list: () =>
-        Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, close: () => ((v.closed = true), Promise.resolve()) }))),
+        Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, ...says(v), close: () => ((v.closed = true), Promise.resolve()) }))),
       onItemText: (view: string, h: Handler) => ((on[`text ${view}`] = h), reg),
       onMessage: (view: string, h: Handler) => ((on[view] = h), reg),
       watch: (view: string, h: Handler) => (view === 'mail' ? ((on.pages = h), h([])) : h([{ post: (m: unknown) => (posted.push(m), Promise.resolve()) }]), Promise.resolve(reg)),
@@ -274,6 +276,12 @@ Deno.test('open: one view for a conversation, with the agent asked for or the pe
   await p.press('read', 2)
   await p.press('read', 2)
   assertEquals([p.buttons.at(-1)?.label, p.views[1]!.closed], ['Mark unread', undefined])
+
+  // With the account its mail's subject goes too, and the name of who wrote it.
+  assertEquals([p.views[1]!.title, p.views[1]!.meta], ['Re: The deploy is off until Monday', 'Mira'])
+  await p.ask({ do: 'signOut' })
+  await until('the title is gone', () => p.views[1]!.title === 'Mail')
+  assertEquals(p.views[1]!.meta, null)
   assertEquals(p.logged, [])
   await plugin.deactivate?.()
 })

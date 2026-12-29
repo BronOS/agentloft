@@ -3,6 +3,7 @@
 
 import { takeTextNotes, view } from '/sdk/1/view.js'
 import { draw, fill } from './draw.js'
+import { link } from './links.js'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text })
@@ -129,15 +130,16 @@ function message(m, newest) {
   box.setAttribute('aria-label', `${m.mine ? 'You' : m.who}${m.time ? `, ${when(m.time)}` : ''}`)
   const bar = el('div', 'bar')
   bar.hidden = true
+  const frame = el('div', 'frame')
   const body = el('div', 'body')
-  box.append(head, bar, body)
-  if (m.files.length) box.append(files(m.files))
+  frame.append(body)
+  box.append(head, bar, frame)
   const made = { id: m.id, box, body, bar, drawn: false, places: new Map(), barSays: '' }
   if (!newest) box.addEventListener('toggle', () => own(made))
   return made
 }
 
-function files(list) {
+function files(list, more) {
   const out = el('ul', 'files')
   out.setAttribute('aria-label', 'Attached')
   out.title = 'Attached. To open one, use Open in Gmail above.'
@@ -146,17 +148,21 @@ function files(list) {
     if (f.size !== null) li.append(el('span', '', sizeText(f.size)))
     out.append(li)
   }
+  if (more) out.append(el('li', '', `and ${more} more`))
   return out
 }
 const sizeText = (n) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
-function write(m, { tree, paper, cut, got }) {
+function write(m, { tree, paper, cut, plain, files: attached, more, got }) {
   m.drawn = true
   m.body.classList.toggle('paper', paper)
   m.body.append(draw(tree, { link, picture: (at, id) => m.places.set(id, [...(m.places.get(id) ?? []), at]) }))
   if (!tree.length) m.body.append(el('p', 'aside', cut ? '' : 'This message has no text.'))
+  if (plain) m.box.append(el('p', 'aside', 'This mail is shown as words alone: its look was too much to make. Open in Gmail has it.'))
   if (cut) m.box.append(el('p', 'aside', 'This mail is too long to be shown in full. The rest is in Gmail.'))
+  if (attached.length) m.box.append(files(attached, more))
   for (const [id, picture] of Object.entries(got)) place(m, id, picture)
+  m.body.addEventListener('scroll', () => edge(m.body), { passive: true })
   wide.observe(m.body)
   own(m)
 }
@@ -189,17 +195,24 @@ function pictures(m, { web = { left: 0 }, own = { left: 0 } }) {
     at.append(el('span', '', text), ...(name ? [button(name, () => send({ do: what, id: m.id }))] : []))
     lines.push(at)
   }
-  const failed = ({ failed, later }, what) => line(plural(failed, 'A picture could not be shown.', '# pictures could not be shown.'), later && 'Try again', what)
+  const failed = ({ failed, later, left }, what) => line(plural(failed, 'A picture could not be shown.', '# pictures could not be shown.'), later && left === failed && 'Try again', what)
   if (web.left && web.busy) line(plural(web.left, 'Loading a picture…', 'Loading # pictures…'))
-  else if (web.left && web.failed) failed(web, 'show')
-  else if (web.left) {
-    line(
-      plural(web.left, 'A picture on the web is not shown. It would tell the sender that you read this.', '# pictures on the web are not shown. They would tell the sender that you read this.'),
-      plural(web.left, 'Show picture', 'Show pictures'),
-      'show',
-    )
+  else {
+    if (web.left && web.failed) failed(web, 'show')
+    // Not asked for yet, or more than are shown at a time.
+    const n = web.left - (web.failed ?? 0)
+    if (n > 0) {
+      line(
+        plural(n, 'A picture on the web is not shown. It would tell the sender that you read this.', '# pictures on the web are not shown. They would tell the sender that you read this.'),
+        plural(n, 'Show picture', 'Show pictures'),
+        'show',
+      )
+    }
   }
-  if (own.left && own.failed && !own.busy) failed(own, 'own')
+  if (own.left && !own.busy) {
+    if (own.failed) failed(own, 'own')
+    if (own.rest) line(plural(own.rest, 'A picture is not shown yet.', '# pictures are not shown yet.'), plural(own.rest, 'Show it', 'Show more'), 'own')
+  }
   m.bar.hidden = !lines.length
   m.bar.replaceChildren(...lines)
   if (!focused) return
@@ -220,39 +233,29 @@ function news(m) {
   $('news').replaceChildren(el('span', '', `A new message from ${m.who}`), go, hide)
 }
 
-// ---- links -------------------------------------------------------------------------------------------------------------------
+// ---- a wide mail ---------------------------------------------------------------------------------------------------------------
 
-/** Where it leads is said while it is pointed at, and to whoever hears the page. */
-function link(at, href) {
-  const say = () => {
-    $('goes').textContent = href
-    $('goes').hidden = false
-  }
-  const hush = () => ($('goes').hidden = true)
-  at.setAttribute('aria-describedby', 'goes')
-  for (const type of ['pointerenter', 'focus']) at.addEventListener(type, say)
-  for (const type of ['pointerleave', 'blur']) at.addEventListener(type, hush)
-  const go = () => void view.openUrl(href).catch(() => {})
-  at.addEventListener('click', () => {
-    // The end of a selection for a note is no press.
-    if (document.getSelection()?.isCollapsed ?? true) go()
-  })
-  at.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target === at) go()
-  })
-}
-
-/** What is wider than the page scrolls in its own frame, by the keys too. */
+/** What is wider than the page scrolls in its own frame, by the keys too. It is said, for what is out there goes to an agent as well. */
 const wide = new ResizeObserver((list) => {
   for (const { target } of list) {
     const over = target.scrollWidth > target.clientWidth + 1
-    if (over) {
+    const { parentElement: frame } = target
+    const line = frame.previousElementSibling?.matches('.wider') ? frame.previousElementSibling : null
+    if (over && !line) {
       target.tabIndex = 0
       target.setAttribute('role', 'group')
       target.setAttribute('aria-label', 'A wide message')
-    } else for (const name of ['tabindex', 'role', 'aria-label']) target.removeAttribute(name)
+      frame.before(el('p', 'aside wider', 'This mail is wider than the page. Scroll it to the right to see all of it.'))
+    } else if (!over && line) {
+      line.remove()
+      for (const name of ['tabindex', 'role', 'aria-label']) target.removeAttribute(name)
+    }
+    edge(target)
   }
 })
+function edge(body) {
+  body.parentElement.toggleAttribute('data-more', body.scrollLeft + body.clientWidth < body.scrollWidth - 1)
+}
 
 // ---- the start ---------------------------------------------------------------------------------------------------------------
 

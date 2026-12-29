@@ -43,6 +43,14 @@ test('a link leads to the web alone and has no address in the page; a picture ha
   assert.deepEqual([pic.tag, pic.src, pic.set], ['span', undefined, { '--h': '20px' }])
 })
 
+test('a width is never more than the page has at that place; a small picture shows no words', () => {
+  const [box] = drawn([{ t: 'div', s: { width: '600px', 'padding-left': '20px' }, c: [{ t: 'ul', c: [{ t: 'div', s: { width: '50%' }, c: [] }, { t: 'table', s: { width: '500px', 'margin-left': '4px' }, c: [{ t: 'tr', c: [{ t: 'td', s: { width: '300px' }, c: [] }] }] }] }] }]).kids
+  const [half, table] = box.kids[0].kids
+  assert.deepEqual([box.set.width, half.set.width, table.set.width, table.kids[0].kids[0].set.width], ['min(600px, calc(100cqi - 0px))', '50%', 'min(500px, calc(100cqi - 50px))', '300px'])
+  const [small, large] = drawn([{ t: 'img', a: { alt: 'words', w: 9, small: true } }, { t: 'img', a: { alt: 'words', w: 90 } }]).kids
+  assert.deepEqual([small.dataset.alt, small.attrs['aria-label'], large.dataset.alt], ['', 'words', 'words'])
+})
+
 test('depth ends', () => {
   let tree = ['x']
   for (let n = 0; n < 5_000; n++) tree = [{ t: 'div', c: tree }]

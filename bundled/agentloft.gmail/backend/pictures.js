@@ -64,12 +64,14 @@ function webpSize(v, chunk) {
  *   got: (id: string, picture: { ref: any, width: number, height: number }) => void, signal: AbortSignal,
  *   limit?: typeof LIMIT,
  * }} o `ask`: an attachment of the mail's from Gmail
- * @returns {Promise<{ failed: string[], later: boolean }>} the ids that did not come; `later`: trying again may help
+ * @returns {Promise<{ failed: string[], later: boolean, rest: number }>} the ids that did not come; `later`: trying again may help;
+ *   `rest`: how many were not asked for, for these were enough at a time
  */
 export async function loadPictures(wanted, { fetchPublic, ask, put, got, signal, limit = LIMIT }) {
   const lane = lanes(limit.atOnce)
   const end = AbortSignal.any([signal, AbortSignal.timeout(limit.allMs)])
-  const failed = wanted.slice(limit.count).map((w) => w.id)
+  const failed = []
+  let rest = Math.max(0, wanted.length - limit.count)
   let left = limit.all
   let later = false
   let stop = false
@@ -88,14 +90,16 @@ export async function loadPictures(wanted, { fetchPublic, ask, put, got, signal,
   }
 
   const one = async (w) => {
-    if (stop || end.aborted || left <= 0) {
-      later ||= stop || end.aborted
+    if (left <= 0 && !stop && !end.aborted) return void rest++
+    if (stop || end.aborted) {
+      later = true
       return void failed.push(w.id)
     }
     try {
       const bytes = await bytesFor(w)
       const picture = bytes && bytes.length <= limit.each ? pictureOf(bytes) : null
-      if (!picture || (left -= bytes.length) < 0) return void failed.push(w.id)
+      if (!picture) return void failed.push(w.id)
+      if ((left -= bytes.length) < 0) return void rest++
       const ref = await put(bytes, picture.type)
       if (!signal.aborted) got(w.id, { ref, width: picture.width, height: picture.height })
     } catch (e) {
@@ -107,5 +111,5 @@ export async function loadPictures(wanted, { fetchPublic, ask, put, got, signal,
     }
   }
   await Promise.all(wanted.slice(0, limit.count).map((w) => lane(() => one(w))))
-  return { failed, later }
+  return { failed, later, rest }
 }
