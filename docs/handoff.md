@@ -29,6 +29,11 @@ the client's unit tests 1,323; the protocol's and `aloft`'s; the daemon's plugin
 plugin SDK's 114; `deno-host` 59; and of Playwright the specs around plugins' pages, Settings, notes, overlays and accessibility, in
 Chromium and WebKit. Not run for it: the desktop app's own tests, the rest of Playwright, the bench, a review by another model.
 
+Released on 2026-12-29, on GitHub and Homebrew. The release job built and checked the two Linux packages; it was cancelled then, still
+waiting for a Mac. The Mac's package and the app were built on the owner's Mac at the tag, and the app checked from its `.dmg`. The real
+install and update (`--service`) was not run. From a tab of agentloft, unset `AGENTLOFT_*` before `scripts/check-release`: with the
+tab's own token it fails.
+
 ## 0.6.0: plugins' panels, pictures and own files
 
 Oleg saw and approved the looks of all of it on 2026-12-29, and asked for the release the same day.
