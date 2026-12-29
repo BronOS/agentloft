@@ -29,7 +29,7 @@ const KNOBS = { idleMs: 3_000, backoffMs: [200, 400, 800], stopGraceMs: 2_000, r
 
 type Ready = { sb: Sandbox; port: number; app: ElectronApplication; page: Page; local: Client; project: string; done(): Promise<void> }
 
-/** A daemon with the test plugins linked by the local shell, the panel open in the right zone, and the app's window
+/** A daemon with the test plugins linked by the local shell, the panel of one in the right zone, and the app's window
  * on the project. */
 async function ready(): Promise<Ready & { placement: number }> {
   const sb = sandbox()
@@ -47,12 +47,8 @@ async function ready(): Promise<Ready & { placement: number }> {
   }
   await link('test.provider')
   await link('test.runtime')
-  const r = await local.call('command.run', { run: 1, name: 'probe', argv: ['open-view', 'zone', 'desk'], cwd: folder })
-  const answer = JSON.parse(Buffer.from(r.stdout, 'base64').toString('utf8')) as { ok: boolean; placement?: number }
-  expect(answer.ok).toBe(true)
-  const placement =
-    answer.placement ??
-    (await local.call('state.sync', {})).views!.find((v) => v.plugin === 'test.runtime')!.placement
+  // Its panel came with it (ADR 0072), and is the one in sight.
+  const { placement } = (await local.call('state.sync', {})).views!.find((v) => v.plugin === 'test.runtime')!
   const app = await launch(sb)
   await stubExternal(app)
   const page = await windowAt(app, `http://localhost:${port}/`)
