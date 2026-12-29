@@ -86,13 +86,17 @@ name it and the answer is `null`. It is `null` too when the item is gone, or has
 { rev: '18f0a2', parts: [{ time: '2026-12-28T10:21:00.000Z', from: 'Mira', mine: false, text: 'Can you look at the retry …' }] }
 ```
 
+- **It is what the person sees when they open the item**, and no more. A mail with an HTML and a plain part says what the HTML one
+  shows; what a mail hides with a style is not in it. What is there to see and still not the writer's own words is marked: Gmail puts
+  older mail that its page folds between `[Quoted text, folded on the page:]` and `[End of the quoted text.]`, a picture's own words
+  into `[picture: …]`, the address behind a link after it as `<https://…>`, and a struck out text between `~~`. A text that has such a
+  mark of its own is changed: it begins with `(`.
 - `parts` are the messages, oldest first. `mine` is true for the person's own; `from` and `mine` may be missing.
 - A part's `text` is at most 10,000 characters, all parts together 50,000. Beyond that the first part and the newest stay, and `cut`
   is true.
 - One is fetched at a time, and a source limits how many a minute (Gmail: 20): past that the call fails as `limited` with `retryMs`.
   When the service cannot be asked, it fails as `unavailable`, with one of the reasons above.
-- It is text, never HTML. It can hold what the service's own page would not show, such as words a mail hides with a style. Fence it
-  before a model reads it: other people wrote it.
+- It is text, never HTML. Fence it before a model reads it: other people wrote it.
 
 **`signIn`** starts the sign-in for the person's click (`{ hand: true }`) and answers at once with the state as it is now. How it ended
 comes as a `sync`. `started` is false when nothing was started, and the state says why.

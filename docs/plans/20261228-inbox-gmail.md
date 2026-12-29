@@ -226,6 +226,17 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - [x] a link shows where it goes and opens in the browser; attachments are listed by name and size, not opened
 - [x] the header: Mark read or unread, Open in Gmail; Mark read closes the overlay
 - [x] tests: the old cleaning cases, scripts, forms, styles that reach out, nothing asked of the web before the click
+- [x] ➕ after its review: an agent gets nothing the person had no way to see, unmarked. Sizes, colours and places are decided in
+      `sanitize.js` alone, bounded over nesting and along a row; a mail wider than the page says so; `client/e2e/gmail-seen.spec.ts`
+      draws random hostile mails and compares each word (`SEED=1 SEEDS=5000` for more by hand)
+- [x] ➕ no loop over a mail grows faster than the mail, and one limit on the work of a whole mail (`work.js`): past it the mail is its
+      words alone, and says so
+- [x] ➕ one way to make text of a mail (`saying.js`): `content` of the feed and what an agent gets with notes are the same; the text
+      maker of task 6 is gone
+- [x] ➕ a forwarded mail is shown, not folded; the badge of a link that goes elsewhere is on fewer links and on more false ones; a
+      link's address can be copied; pictures on the web come only for the person's press, also when the first ones are too old
+- [x] ➕ the daemon deletes blobs past their hour by a timer, and all of them at a stop. A plugin cannot delete one itself:
+      `docs/backlog/blobs-a-plugin-can-delete.md`
 - [x] suites green
 
 ### Task 8: Inbox: its backend [model: opus]
