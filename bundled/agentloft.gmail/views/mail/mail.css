@@ -65,7 +65,6 @@ summary:focus-visible, .body:focus-visible, .body [role='link']:focus-visible { 
 .body blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--al-border-strong); }
 .body hr { height: 1px; margin: 12px 0; border: 0; background: var(--al-border-strong); }
 .body table { border-spacing: 0; font-family: inherit; font-weight: inherit; font-style: inherit; line-height: inherit; white-space: inherit; color: inherit; text-align: inherit; }
-.body caption { text-align: inherit; }
 .body :is(td, th) { padding: 1px; overflow-wrap: break-word; }
 .body table:not([role='presentation']) :is(td, th) { padding: 3px 8px 3px 1px; vertical-align: top; text-align: start; }
 .body :is(td, th):empty { padding: 0; }

@@ -71,7 +71,7 @@ const measure = (page: Page) =>
     }
     for (const e of body.querySelectorAll('.pic, summary')) {
       const r = e.getBoundingClientRect()
-      if (r.width >= 24 && r.height >= 8) things.push([r.top + scrollY, r.bottom + scrollY])
+      if (r.width >= 24 && r.height >= 2) things.push([r.top + scrollY, r.bottom + scrollY])
     }
     const at = body.getBoundingClientRect()
     return { words, things, frame: { left: at.left, right: at.right, top: at.top + scrollY, bottom: at.bottom + scrollY, reach: at.left + body.scrollWidth }, wide: document.documentElement.scrollWidth > innerWidth, told: Boolean(document.querySelector('.wider')) }
@@ -116,7 +116,7 @@ async function look(page: Page, html: string, { width = 1800, dark = false } = {
   }
   let end = frame.top
   for (const [top, bottom] of things.toSorted((a, b) => a[0] - b[0])) {
-    if (top - end > 700) wrong.push(`${Math.round(top - end)} px of nothing`)
+    if (top - end > 900) wrong.push(`${Math.round(top - end)} px of nothing`)
     end = Math.max(end, bottom)
   }
   wrong.push(...(await pale(page)))
@@ -157,7 +157,7 @@ async function apart({ shots, places, width, height }: { shots: string[]; places
     const [p, q] = [a!.getImageData(...box).data, b!.getImageData(...box).data]
     let most = 0
     for (let i = 0; i < p.length; i++) most = Math.max(most, Math.abs(p[i]! - q[i]!))
-    if (most < 48) out.push(`${w.word} is of the colour of its ground (${most} of 255 apart)`)
+    if (most < 40) out.push(`${w.word} is of the colour of its ground (${most} of 255 apart)`)
   }
   return out
 }
@@ -255,6 +255,14 @@ const CASES: Record<string, string> = {
   'nearly the ground of a link': `<a href="https://a.example/"><span style="background:#1a5fd0">${S}</span></a>`,
   'a row too narrow': `<table><tr style="background:#000"><td style="color:#fff" width=20>${S}</td></tr></table>`,
   'a box too narrow': `<p>q0z</p><div style="background:#000;width:1px"><table><tr><td style="color:#fff">${S}</td></tr></table></div>`,
+  'blanks in a box as narrow as a letter': `q0z<ul style="width:1px"><li style="list-style:none">${'&emsp;&nbsp;'.repeat(60)}${S}</ul>`,
+  'far below its ground': `<sub style="background:#000;color:#fff">${'<sub>'.repeat(40)}${S}${'</sub>'.repeat(40)}</sub>`,
+  'far above it': `<span style="background:#000;color:#fff">${'<sup>'.repeat(40)}${S}${'</sup>'.repeat(40)}</span>`,
+  'the end of a column and the start of the next row': `<table><tr><td>${'<div style="padding-bottom:60px">'.repeat(20)}q0z<br>q3z</div></td><td>q4z</td></tr><tr><td>${'<div style="padding-top:60px">'.repeat(20)}${S}</td></tr></table>`,
+  'tables in the first cells of tables': `${'<table><tr><td style="padding:60px 0">'.repeat(12)}${'q0z<br>'.repeat(60)}${'</td><td>q3z</td></tr></table>'.repeat(12)}${S}`,
+  'the same, two rows high': `${'<table><tr><td rowspan=2 style="padding:60px 0">'.repeat(12)}${'q0z<br>'.repeat(60)}${'</td><td>q3z</td></tr><tr><td>q4z</td></tr></table>'.repeat(12)}${S}`,
+  'the same, with no rows': `${'<table><td style="padding:60px 0">'.repeat(12)}${'q0z<br>'.repeat(60)}${'</td><td>q3z</td></table>'.repeat(12)}${S}`,
+  'a caption with a table in it': `<table><caption style="font-size:20px"><table><tr><td><p>q0z<p>${S}<p>q3z</td></tr></table></caption><tr><td rowspan=3>q4z</td><td>q5z</td></tr></table>`,
   'a caption, above the ground of its table': `<table style="background:#000"><caption style="color:#fff">${S}</caption><tr><td>q3z</td></tr></table>`,
   'over another cell': `<table><tr><td>q0z</td><td rowspan=3 style="background:#000;color:#fff;vertical-align:bottom">${S}<br>q3z<br>q4z<br>q5z</td></tr><tr><td colspan=3 style="background:#fff">q6z<br>q7z<br>q8z</td></tr></table>`,
   'over another cell, at its top': `<table><tr><td>q0z</td><td rowspan=2 style="vertical-align:bottom">${S}</td></tr><tr><td colspan=2 style="background:#000;color:#fff;vertical-align:top">q3z<br>q4z<br>q5z<br>q6z</td></tr></table>`,

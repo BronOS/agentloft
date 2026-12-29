@@ -13,7 +13,8 @@
 // - Colour: against the ground that is really painted there. An element that has one is always made; one inside a line paints what
 //   is in it, or becomes a box; no box is narrower than what is in it (mail.css); cells lie side by side, never over each other.
 // - Place: what a mail puts beside its text is bounded for all of it together, along a row as well as inwards. What comes next is
-//   at most MAX_DOWN below the last thing there was to see, less than a screen. A mail may still be wide: then the page says so.
+//   at most MAX_DOWN below the last thing there was to see, or twice that where a row ends: still less than a screen. A mail may
+//   still be wide: then the page says so.
 // - Characters that draw nothing or turn the text around are taken out of every text.
 // - Older mail quoted in this one is folded, and `details` marks it; a forwarded mail is what this one is for, and is not.
 // - A link whose words name another address says where it goes (`goes`). A picture of up to 3 px is a tracker, and dropped.
@@ -29,7 +30,7 @@ import { Work } from './work.js'
 
 /** Elements the page may be asked for. */
 export const TAGS = new Set(
-  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td caption a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
+  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
 )
 const RENAME = {
   b: 'strong', i: 'em', strike: 's', del: 's', ins: 'u', tt: 'code', kbd: 'code', samp: 'code', var: 'em', cite: 'em', dfn: 'em',
@@ -38,7 +39,7 @@ const RENAME = {
   fieldset: 'div', legend: 'div', hgroup: 'div', form: 'div', dir: 'ul', menu: 'ul', font: 'span', small: 'span', big: 'span', label: 'span',
 }
 /** What each part of a table may be in; anywhere else it is a block. */
-const SEATS = { table: null, caption: ['table'], thead: ['table'], tbody: ['table'], tr: ['table', 'thead', 'tbody'], td: ['table', 'thead', 'tbody', 'tr'], th: ['table', 'thead', 'tbody', 'tr'] }
+const SEATS = { table: null, thead: ['table'], tbody: ['table'], tr: ['table', 'thead', 'tbody'], td: ['table', 'thead', 'tbody', 'tr'], th: ['table', 'thead', 'tbody', 'tr'] }
 const isPart = (name) => Object.hasOwn(SEATS, name)
 const isCell = (name) => name === 'td' || name === 'th'
 const INLINE = new Set(['span', 'a', 'strong', 'em', 's', 'u', 'sub', 'sup', 'code'])
@@ -63,7 +64,7 @@ const LINE_HEIGHT = 1.55
 const MAX_NEST = 240
 const MAX_FAR = 900
 /** Nothing to see, one under the other: less than a small window is high. And beside each other, in a line. */
-const MAX_DOWN = 600
+const MAX_DOWN = 400
 const MAX_ALONG = 500
 const MAX_LINES = 6
 const MAX_COLUMNS = 1_000
@@ -146,6 +147,8 @@ export class Blank {
       const lines = run.split('\n')
       const kept = lines.slice(1).filter(() => this.line(line)).map(() => '\n')
       for (const c of lines.at(-1)) {
+        // In a box as narrow as a letter each of these has a line of its own. A plain space or a tab hangs at the end of one.
+        if (c !== ' ' && c !== '\t' && !this.room(line)) continue
         if (keep || c !== ' ') this.along += size * (c === '\t' ? 5 : /[\u2001\u2003\u3000]/.test(c) ? 1 : 0.6)
         if (this.along <= MAX_ALONG || (c === ' ' && !keep)) kept.push(c)
       }
@@ -291,7 +294,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
   let forward = -1
 
   const tree = children(root, {
-    em: TEXT_SIZE, size: TEXT_SIZE, height: LINE_HEIGHT, ink: INK, colour: INK, back: PAPER, outside: PAPER, band: false, nest: 0, far: 0,
+    em: TEXT_SIZE, size: TEXT_SIZE, height: LINE_HEIGHT, ink: INK, colour: INK, back: PAPER, band: false, nest: 0, far: 0,
     at: '', row: null, folded: false, link: false, keep: false, mono: false, low: false, turned: false, widths: 0,
   })
   if (paper || (designed && pictures.size)) paper = true
@@ -301,14 +304,48 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
   function children(n, x) {
     const out = []
     const kids = n.children
+    const place = placed(x)
     for (const [i, k] of kids.entries()) {
       if (!x.folded && !x.link && (startsQuote(k) || (k.name === 'hr' && startsQuote(kids[i + 1]?.text?.trim() === '' ? kids[i + 2] : kids[i + 1]))) && folds(k)) {
         // The line that Outlook draws above goes with it.
-        return [...out, ...fold(kids.slice(i), x)]
+        return [...out, ...fold(kids.slice(i), x, place)]
       }
-      out.push(...one(k, x))
+      out.push(...place.one(k, x))
     }
+    place.end()
     return out
+  }
+
+  /**
+   * Makes the children of one element. In a table those that get cells stand beside each other: each begins where the row does, and
+   * the row ends with the most of nothing that one of them has at its end. Else a word in the next cell would end what is counted,
+   * for each table in a table again. A cell several rows high counts for every row after it.
+   */
+  function placed(x) {
+    if (!x.at) return { one, end() {} }
+    let row = null
+    const end = () => {
+      if (row) blank.down = Math.max(x.hold.down, row.empty + (row.seen ? 0 : row.from), row.down)
+      row = null
+    }
+    return {
+      end,
+      one(k, y) {
+        const under = x.at !== 'tr' && ['tr', 'thead', 'tbody', 'tfoot', 'caption'].includes(k.name)
+        if (under) end()
+        if (under || (k.text !== undefined && !k.text.trim())) return one(k, y)
+        row ??= { from: blank.down, lines: blank.lines, down: 0, empty: 0, seen: false }
+        Object.assign(blank, { down: row.from, lines: row.lines, along: 0 })
+        const { seen } = so
+        const made = one(k, y)
+        if (so.seen > seen) {
+          row.seen = true
+          row.down = Math.max(row.down, blank.down)
+        } else row.empty = Math.max(row.empty, blank.down - row.from)
+        if (k.attrs?.has('rowspan')) x.hold.down = Math.max(x.hold.down, so.seen > seen ? blank.down : blank.down - row.from)
+        return made
+      },
+    }
   }
 
   /** Whether an older mail that starts here is folded away: not when it is all there is, and not when it is what is passed on. */
@@ -320,9 +357,10 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     return false
   }
 
-  function fold(kids, x) {
+  function fold(kids, x, place = { one, end() {} }) {
     const { seen } = so
-    const c = kids.flatMap((k) => one(k, { ...x, folded: true }))
+    const c = kids.flatMap((k) => place.one(k, { ...x, folded: true }))
+    place.end()
     so.boxes++
     return so.seen > seen ? [{ t: 'details', c }] : []
   }
@@ -345,8 +383,13 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     const web = href && !href.startsWith('mailto:') ? href : null
     let name = HEADINGS[n.name] ? `h${Math.min(6, Number(n.name[1]) + 2)}` : (RENAME[n.name] ?? n.name)
     // A form around rows. What it looks like is nothing's.
-    if (x.at && (n.name === 'form' || !TAGS.has(name))) return children(n, x)
-    if (!TAGS.has(name) || (name === 'a' && !web)) name = 'span'
+    if (x.at && (n.name === 'form' || !(TAGS.has(name) || name === 'caption'))) return children(n, x)
+    // What a table is called is its first row: WebKit gives a caption no height when it has a table of its own in it.
+    const caption = name === 'caption' && x.at === 'table'
+    if (name === 'caption') name = caption ? 'td' : 'div'
+    // One in another would stand lower still, and at last beside its ground.
+    const moved = (name === 'sub' || name === 'sup') && !x.low
+    if (!TAGS.has(name) || (name === 'a' && !web) || ((name === 'sub' || name === 'sup') && x.low)) name = 'span'
     else if (isPart(name) && SEATS[name] && !SEATS[name].includes(x.at)) name = 'div'
 
     const s = { ...style }
@@ -354,20 +397,18 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     // Without its sign it is no point of a list, on the page nor for an agent.
     if (name === 'li' && s.display) name = s.display === 'block' ? 'div' : 'span'
     const inline = s.display === 'inline' || (INLINE.has(name) && !s.display)
-    const inner = { ...x, em: size, at: isPart(name) && !isCell(name) && name !== 'caption' ? name : '', link: x.link || Boolean(web) }
+    const inner = { ...x, em: size, at: isPart(name) && !isCell(name) ? name : '', link: x.link || Boolean(web) }
     inner.mono ||= MONO.has(n.name)
-    inner.low ||= n.name === 'sub' || n.name === 'sup'
+    inner.low ||= moved
     if (s['white-space'] === 'pre') s['white-space'] = 'pre-wrap'
     inner.keep = s['white-space'] ? s['white-space'] !== 'normal' : name === 'pre' || x.keep
     if (s['line-height']) inner.height = Number(s['line-height'])
 
-    // The ground. A table's caption stands above what the table paints.
-    const under = name === 'caption' ? x.outside : x.back
+    const under = x.back
     inner.back = back && back.alpha >= 0.05 ? over(back, under) : under
-    if (name === 'table') inner.outside = under
     inner.band = inline && (x.band || inner.back !== under)
     // In a line only what stands on the line itself is painted: what is of another size or height there paints its own.
-    if (inner.back !== under || (inner.band && (Object.keys(s).length || size !== x.em))) s['background-color'] = inner.back
+    if (inner.back !== under || (inner.band && (moved || Object.keys(s).length || size !== x.em))) s['background-color'] = inner.back
     // The ink. Too close to what is behind it, a text would be there for an agent and not for the person.
     if (web) inner.colour = inner.ink = LINK_INK
     if (colour && colour.alpha >= 0.1) inner.colour = over(colour, inner.back)
@@ -385,7 +426,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     if (name === 'ol' && whole(attr(n, 'start'), 99_999)) a.start = whole(attr(n, 'start'), 99_999)
     if (name === 'table') {
       const pad = attr(n, 'cellpadding')
-      Object.assign(inner, { pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
+      Object.assign(inner, { hold: { down: 0 }, pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
     }
     const dir = attr(n, 'dir').toLowerCase()
     inner.turned ||= dir === 'rtl' || dir === 'auto'
@@ -416,6 +457,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       // An empty element is a spacer. One with a colour or a line may be seen, and a cell holds the others in their places.
       c = []
       if (isCell(name)) for (const k of Object.keys(s)) if (/^padding-(left|right)$/.test(k)) delete s[k]
+      if (caption) return []
       if (!isPart(name) && !(s['background-color'] && s['min-height']) && !Object.keys(s).some((k) => k.startsWith('border-') && /^border-(top|right|bottom|left)$/.test(k))) return []
       if (name === 'tr' && !blank.room(4)) return []
     }
@@ -452,6 +494,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     // A span that says nothing about its text.
     if (name === 'span' && !Object.keys(s).length && !Object.keys(a).length) return c
     if (INLINE.has(name)) left--
+    if (caption) return [{ t: 'tr', c: [{ t: name, ...(Object.keys(s).length ? { s } : {}), a: { colspan: MAX_COLUMNS }, c }] }]
     return [{ t: name, ...(Object.keys(s).length ? { s } : {}), ...(Object.keys(a).length ? { a } : {}), c }]
   }
 
@@ -572,7 +615,7 @@ const isTall = (s) => ['padding-top', 'padding-bottom', 'border-top', 'border-bo
 /** A table, a section or a row with only what belongs in it: the rest gets a cell, or a browser would place it by rules of its own. */
 function seated(name, c) {
   const isSection = (t) => t === 'thead' || t === 'tbody'
-  const fits = name === 'tr' ? (t) => isCell(t) : name === 'table' ? (t) => t === 'tr' || t === 'caption' || isSection(t) : (t) => t === 'tr'
+  const fits = name === 'tr' ? (t) => isCell(t) : name === 'table' ? (t) => t === 'tr' || isSection(t) : (t) => t === 'tr'
   if (c.every((n) => fits(n.t))) return c
   const out = []
   let row = null
@@ -604,6 +647,12 @@ function sideBySide(c) {
   let free = []
   let row = 0
   let widest = 0
+  let columns = 1
+  // What the table is called comes first, wherever it was written: no cell above can reach into its row.
+  const isCaption = (n) => n.t === 'tr' && n.c[0]?.a?.colspan === MAX_COLUMNS
+  const captions = c.filter(isCaption)
+  row = captions.length
+  if (captions.length) c.splice(0, c.length, ...captions, ...c.filter((n) => !isCaption(n)))
   const place = (tr) => {
     let at = 0
     widest = Math.max(widest, tr.c.length)
@@ -619,10 +668,11 @@ function sideBySide(c) {
       if (cell.a && !Object.keys(a).length) delete cell.a
       at += across
     }
+    columns = Math.max(columns, at)
     row++
   }
   let loose = false
-  for (const n of c) {
+  for (const n of c.slice(captions.length)) {
     if (n.t === 'tr') {
       if (!loose) free = []
       loose = true
@@ -630,8 +680,12 @@ function sideBySide(c) {
     } else {
       loose = false
       free = []
-      if (n.t !== 'caption') n.c.forEach(place)
+      n.c.forEach(place)
     }
+  }
+  for (const { c: [cell] } of captions) {
+    if (columns > 1) cell.a.colspan = columns
+    else delete cell.a
   }
   return widest
 }

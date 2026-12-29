@@ -11,7 +11,7 @@ import { TooMuchWork, Work } from '../backend/work.js'
 import { grows, long, RUNS } from './grows.mjs'
 import { line } from './tree.mjs'
 
-const TAGS = 'p div span br hr ul ol li pre code blockquote table thead tbody tr th td caption a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' ')
+const TAGS = 'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' ')
 const ATTRS = {
   dir: /^(rtl|ltr|auto)$/, href: /^https?:\/\/[^\s@/]+(\/|$)/, goes: /^[^<>\s]{1,253}$/, role: /^presentation$/, colspan: /^\d{1,3}$/, rowspan: /^\d{1,3}$/,
   start: /^\d{1,5}$/, alt: /^[^\n]{0,300}$/, w: /^\d{1,4}$/, h: /^\d{1,4}$/, p: /^[p-y]\d{1,3}$/, small: /^true$/,
@@ -320,6 +320,13 @@ test('a mail that is passed on is what this one is for: it is not folded, and ol
 
 test('nothing folds inside a link: a press on it would open the address', () => {
   assert.equal(clean('<p>n</p><a href="https://evil.example/"><blockquote type="cite">old</blockquote></a>'), '<p>n</p><a href="https://evil.example/"><blockquote>old</blockquote></a>')
+})
+
+test('what a table is called is its first row, over all its columns', () => {
+  const t = (html) => clean(html).replace(/ role="presentation"/, '')
+  assert.equal(t('<table><tr><td>a</td><td rowspan=2>b</td></tr><caption>Name</caption><tr><td>c</td></tr></table>'), '<table><tr><td colspan="2">Name</td></tr><tr><td>a</td><td rowspan="2">b</td></tr><tr><td>c</td></tr></table>')
+  assert.equal(t('<table><caption>Name</caption><tr><td>a</td></tr></table>'), '<table><tr><td>Name</td></tr><tr><td>a</td></tr></table>')
+  assert.equal(t('<table><caption> </caption><tr><td>a</td></tr></table>'), '<table><tr><td>a</td></tr></table>')
 })
 
 test('tables stay as they are laid out, and only those with data are tables to a screen reader', () => {

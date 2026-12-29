@@ -1,7 +1,7 @@
 // A mail's tree (sanitize.js) as text: what an agent gets, and the words of a link to look at. It is one walk over the tree the
 // page is drawn from, so it says what the person sees.
 
-const BLOCK = new Set(['p', 'div', 'ul', 'ol', 'pre', 'blockquote', 'table', 'tr', 'h3', 'h4', 'h5', 'h6', 'dl', 'dt', 'dd', 'caption', 'details', 'hr'])
+const BLOCK = new Set(['p', 'div', 'ul', 'ol', 'pre', 'blockquote', 'table', 'tr', 'h3', 'h4', 'h5', 'h6', 'dl', 'dt', 'dd', 'details', 'hr'])
 
 /** Around what is ours in the text until it is done. No text of a mail has these: `visible` takes them out. */
 const OPEN = '\u0001'

@@ -3,7 +3,7 @@
 // style with an address, and never a text as HTML.
 
 const TAGS = new Set(
-  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td caption a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
+  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
 )
 const LENGTH = '-?[0-9.]{1,8}px'
 const RULES = Object.entries({
