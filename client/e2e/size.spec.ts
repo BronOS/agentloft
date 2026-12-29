@@ -4,9 +4,6 @@ import { startDaemon, type Daemon } from './fixture.ts'
 import { freshProject, open, panelButton, rightPanel, topTab } from './goals/layout-helpers.ts'
 import { signIn, watchSocket } from './pages.ts'
 
-// Terminal text is read from the page, so the text drawing without WebGL.
-test.use({ launchOptions: { args: ['--disable-webgl', '--disable-webgl2'] } })
-
 let daemon: Daemon
 test.beforeAll(async () => {
   daemon = await startDaemon()
@@ -33,7 +30,7 @@ test('on a fresh page, a new shell tab gets the size of the pane', async ({ page
 })
 
 /** A program that asks for every move of the mouse, as Claude Code does, and draws nothing by itself. */
-const MOUSE: Launch = { kind: 'command', argv: ['sh', '-c', "printf '\\033[?1003h\\033[?1006hmouse-here'; stty raw -echo; exec cat > /dev/null"] }
+const MOUSE: Launch = { kind: 'command', argv: ['sh', '-c', "printf '\\033[?1003h\\033[?1006h'; stty raw -echo; exec cat > /dev/null"] }
 
 test('a tab whose size nobody owns takes the window’s when it is shown, with no key and no move of the mouse', async ({ page }) => {
   const owner = await daemon.owner()
@@ -53,7 +50,8 @@ test('a tab whose size nobody owns takes the window’s when it is shown, with n
   await expect(rightPanel(page)).toBeVisible()
   for (const name of ['one', 'two']) {
     await topTab(page, name).click()
-    await expect(main.locator('.xterm-rows')).toContainText('mouse-here')
+    // xterm's own mark of a program that asks for the mouse (what it draws is no text where WebGL draws).
+    await expect(main.locator('.xterm.enable-mouse-events')).toBeVisible()
     // The person works in it beside the panel: it is as wide as there.
     await page.keyboard.press('a')
     await fits()
