@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "agentloft:plugin": "../../../sdk/src/plugin/index.ts",
+    "inbox-feed/": "../../../testkit/inbox-feed/"
+  }
+}
