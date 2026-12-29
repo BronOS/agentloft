@@ -126,6 +126,8 @@ describe('a panel’s strip', () => {
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual(['Notes, its backend stopped, 4 new', 'webhooks, needs you', 'Retries, 3 unread', 'Quiet, new'])
+    // The quiet badge has the pressed button's own colour, and would not be seen on it.
+    expect([...document.querySelectorAll('.pstrip .al-badge')].map((b) => [b.textContent, b.className])).toEqual(['4', '3', 'new'].map((n) => [n, 'al-badge']))
     expect(strip('right').getByRole('button', { name: /webhooks/ }).querySelector('[data-st="needs-you"]')).not.toBeNull()
   })
 

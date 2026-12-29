@@ -26,7 +26,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   it replaces `panel-tabs.html`, where B was picked), `panels-room.html` (the same panels making room for the agent, over
   it or pinned beside it, and on a phone, ADR 0054; built so), `tabs-centre.html` (the place of the tabs: B, the head of the
   centre's card, with the side panels starting right under the title row, ADR 0066; it replaces the second row of the bar in
-  `titlebar.html` and `main.html`, and every other screen here that draws the tabs above the panels), `reach.html` (reaching agentloft from other computers:
+  `titlebar.html` and `main.html`, and every other screen here that draws the tabs above the panels), `panel-badge.html` (the number on a panel's icon: B, filled with the accent's colour), `reach.html` (reaching agentloft from other computers:
   daemons, network settings, clients, links; it replaces `access.html`'s pairing by code),
   `files.html` (the tree, the default editor and what opens which file; approved 2026-12-25, `docs/design/020-files/`),
   `file-notes.html` (notes on a file open in an overlay, a comment on the whole file, and Send; approved 2026-12-28),
