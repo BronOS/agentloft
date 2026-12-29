@@ -3,6 +3,7 @@
 
 import { takeTextNotes, view } from '/sdk/1/view.js'
 import { draw, fill } from './draw.js'
+import { fit } from './fit.js'
 import { link } from './links.js'
 
 const $ = (id) => document.getElementById(id)
@@ -158,10 +159,11 @@ function write(m, { tree, paper, cut, plain, files: attached, more, got }) {
   m.body.classList.toggle('paper', paper)
   m.body.append(draw(tree, { link, picture: (at, id) => m.places.set(id, [...(m.places.get(id) ?? []), at]) }))
   if (!tree.length) m.body.append(el('p', 'aside', cut ? '' : 'This message has no text.'))
-  if (plain) m.box.append(el('p', 'aside', 'This mail is shown as words alone: its look was too much to make. Open in Gmail has it.'))
+  if (plain) m.bar.before(el('p', 'aside', 'This mail is shown as words alone: its look was too much to make. Open in Gmail has it.'))
   if (cut) m.box.append(el('p', 'aside', 'This mail is too long to be shown in full. The rest is in Gmail.'))
   if (attached.length) m.box.append(files(attached, more))
   for (const [id, picture] of Object.entries(got)) place(m, id, picture)
+  fit(m.body)
   m.body.addEventListener('scroll', () => edge(m.body), { passive: true })
   wide.observe(m.body)
   own(m)
@@ -238,6 +240,7 @@ function news(m) {
 /** What is wider than the page scrolls in its own frame, by the keys too. It is said, for what is out there goes to an agent as well. */
 const wide = new ResizeObserver((list) => {
   for (const { target } of list) {
+    fit(target)
     const over = target.scrollWidth > target.clientWidth + 1
     const { parentElement: frame } = target
     const line = frame.previousElementSibling?.matches('.wider') ? frame.previousElementSibling : null

@@ -3,7 +3,7 @@
 // style with an address, and never a text as HTML.
 
 const TAGS = new Set(
-  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
+  'p div span br hr ul ol li pre code blockquote table tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
 )
 const LENGTH = '-?[0-9.]{1,8}px'
 const RULES = Object.entries({
@@ -15,12 +15,12 @@ const RULES = Object.entries({
   'border-(top|right|bottom|left)': '[0-9.]{1,8}px (solid|dashed|dotted|double) #[0-9a-f]{6}',
   'line-height': '[0-9.]{1,6}',
   'font-family': 'serif|sans-serif|monospace',
-  'font-weight|font-style|text-align|text-transform|text-decoration-line|white-space|vertical-align|border-collapse|list-style-type|display': '[a-z0-9 -]{1,40}',
+  'font-weight|font-style|text-align|text-transform|text-decoration-line|white-space|vertical-align|border-collapse|display': '[a-z0-9 -]{1,40}',
 }).map(([name, value]) => [new RegExp(`^(${name})$`), new RegExp(`^(${value})$`)])
 const FONTS = { serif: 'Georgia, serif', 'sans-serif': 'var(--al-font-ui)', monospace: 'var(--al-font-mono)' }
 
 /** What an element puts beside its text by itself, as in mail.css. */
-const INDENT = { ul: ['padding-left', 26], ol: ['padding-left', 26], blockquote: ['padding-left', 15], dd: ['margin-left', 40] }
+const INDENT = { sign: ['padding-left', 26], blockquote: ['padding-left', 15], dd: ['margin-left', 40] }
 const CELL = new Set(['td', 'th'])
 
 /** `sides`: px around it on the way in. So much narrower than the page a width in px has to be, that it needs no scrolling there. */
@@ -61,7 +61,8 @@ export function draw(nodes, on, doc = document) {
     const a = n.a ?? {}
     if (n.t === 'img') return picturePlace(a, on, doc, sides)
     const el = doc.createElement(n.t)
-    const around = beside(n.t, n.s)
+    const sign = n.t === 'li' && /^([1-9]\d{0,2}\.|•)$/.test(a.sign) ? a.sign : ''
+    const around = beside(sign ? 'sign' : n.t, n.s)
     // Its own margins are outside of its width.
     style(el, n.s, n.t, sides + (parseFloat(n.s?.['margin-left']) || 0) + (parseFloat(n.s?.['margin-right']) || 0))
     if (['rtl', 'ltr', 'auto'].includes(a.dir)) el.dir = a.dir
@@ -70,7 +71,8 @@ export function draw(nodes, on, doc = document) {
       if (count(a.colspan, 100)) el.colSpan = a.colspan
       if (count(a.rowspan, 100)) el.rowSpan = a.rowspan
     }
-    if (n.t === 'ol' && count(a.start, 99_999)) el.start = a.start
+    if (sign) el.dataset.sign = sign
+    if (sign.length > 3) el.dataset.long = ''
     if (n.t === 'details') {
       el.className = 'quote'
       el.append(Object.assign(doc.createElement('summary'), { textContent: 'Quoted text' }))
@@ -106,7 +108,7 @@ function picturePlace(a, on, doc, sides) {
   return el
 }
 
-/** How high a picture may be, so that nobody takes a blank one for the end of the mail; and one too narrow to be looked at. */
+/** How high a picture may be, when the mail does not say it; and one too narrow to be looked at. */
 const MOST = 2_400
 const MOST_THIN = 200
 
@@ -119,7 +121,7 @@ export function fill(el, url, { width, height }, doc = document) {
   // What the mail says of one side goes; the other follows. With neither it is as large as it is.
   const [w, h] = ['--w', '--h'].map((k) => parseFloat(el.style.getPropertyValue(k)))
   let across = w || (h ? (h * width) / height : width)
-  const most = Math.min(across, width) < 24 ? MOST_THIN : MOST
+  const most = Math.min(Math.min(across, width) < 24 ? MOST_THIN : MOST, h ? h * 1.25 : MOST)
   if ((across * height) / width > most) across = Math.max(1, (most * width) / height)
   img.style.width = `${Math.round(across)}px`
   img.style.aspectRatio = `${width} / ${height}`

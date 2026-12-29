@@ -11,10 +11,10 @@ import { TooMuchWork, Work } from '../backend/work.js'
 import { grows, long, RUNS } from './grows.mjs'
 import { line } from './tree.mjs'
 
-const TAGS = 'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' ')
+const TAGS = 'p div span br hr ul ol li pre code blockquote table tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' ')
 const ATTRS = {
   dir: /^(rtl|ltr|auto)$/, href: /^https?:\/\/[^\s@/]+(\/|$)/, goes: /^[^<>\s]{1,253}$/, role: /^presentation$/, colspan: /^\d{1,3}$/, rowspan: /^\d{1,3}$/,
-  start: /^\d{1,5}$/, alt: /^[^\n]{0,300}$/, w: /^\d{1,4}$/, h: /^\d{1,4}$/, p: /^[p-y]\d{1,3}$/, small: /^true$/,
+  start: /^\d{1,5}$/, alt: /^[^\n]{0,300}$/, w: /^\d{1,4}$/, h: /^\d{1,4}$/, p: /^[p-y]\d{1,3}$/, small: /^true$/, sign: /^([1-9]\d{0,2}\.|•)$/,
 }
 const px = '\\d{1,4}(\\.\\d)?px'
 const STYLES = {
@@ -318,8 +318,30 @@ test('a mail that is passed on is what this one is for: it is not folded, and ol
   assert.equal(plain('Yes\n\nOn Mon, Ann wrote:\n> old'), true)
 })
 
+test('the signs of a list are numbers or dots, the same for the page and an agent, and never words', () => {
+  const say = (html) => textOf(all(html).tree)
+  // Letters would say what the sender likes, and beside the point nobody would see them.
+  assert.equal(say('<ol start=13733 style="list-style-type:lower-alpha;margin:0;padding:0"><li>Shoes</li></ol><ol start=42 type=a><li>Hat</li></ol>'), 'Shoes\n\n42. Hat')
+  assert.equal(clean('<ol start=42 style="padding:0"><li style="padding:0 9px;background:#000;color:#fff">x</ol>').includes('sign="42."'), true)
+  assert.doesNotMatch(clean('<ol start=42 style="padding:0"><li style="padding:0 9px">x</ol>'), /padding-left/, 'the room for it is the page’s')
+  assert.equal(say('<ol start=998><li>a<li>b<li>c</ol>'), '998. a\n999. b\nc')
+  assert.equal(say('<ol><li>a<li><li>c</ol>'), '1. a\n3. c', 'one with nothing in it shows no sign, and counts')
+  assert.equal(say('<ul style="list-style:none"><li>a</ul><ul><li style="list-style:none">b<li>c</ul><ul><li style="display:inline">d</ul>'), 'a\n\nb\n- c\n\nd')
+  // Where boxes in boxes leave no room for it there is none.
+  const deep = all('<ul><li>'.repeat(20) + 'x').tree
+  assert.equal(JSON.stringify(deep).match(/"sign"/g).length, 9)
+})
+
+test('only what surely draws something ends the count of nothing', () => {
+  const far = (between) => clean(`<p>a</p>${between.repeat(300)}<p>b</p>`).match(/<br>/g)?.length ?? 0
+  for (const one of ['', '&#xFFFC;', '&#xFE0F;', '&#xFE0E;', '&#x2800;', '&#x3164;', '&#x115F;', '&#xFFA0;', '&#x301;', '&#xE000;', '&#x1D159;', '&#x17B4;', '&#x34F;', '&#x200D;']) assert.ok(far(`${one}<br>`) <= 6, one)
+  assert.equal(far('x<br>'), 300)
+  for (const picture of ['<img src="https://x.org/a.gif">', '<img src="https://x.org/a.gif" width=300 height=200>', '<img src="https://x.org/a.gif" alt="words">', '<hr>']) assert.ok(far(`${picture}<br>`) <= 6, picture)
+  assert.equal(visible('a\ufffc\u2800b \ufe0f 1\ufe0f\u20e3 \u2764\ufe0f \ue000'), 'ab  1\ufe0f\u20e3 \u2764\ufe0f ')
+})
+
 test('nothing folds inside a link: a press on it would open the address', () => {
-  assert.equal(clean('<p>n</p><a href="https://evil.example/"><blockquote type="cite">old</blockquote></a>'), '<p>n</p><a href="https://evil.example/"><blockquote>old</blockquote></a>')
+  assert.equal(clean('<p>n</p><a href="https://evil.example/"><blockquote type="cite">old</blockquote></a>'), '<p>n</p><a href="https://evil.example/" style="display:block"><blockquote>old</blockquote></a>')
 })
 
 test('what a table is called is its first row, over all its columns', () => {
@@ -333,14 +355,14 @@ test('tables stay as they are laid out, and only those with data are tables to a
   assert.equal(clean('<table role="presentation"><tr><td>a</td><td>b</td></tr></table>'), '<table role="presentation"><tr><td>a</td><td>b</td></tr></table>')
   assert.equal(clean('<table><tr><td>one column</td></tr></table>'), '<table role="presentation"><tr><td>one column</td></tr></table>')
   assert.equal(clean('<table><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>'), '<table role="presentation"><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>')
-  assert.equal(clean('<table><thead><tr><th>Item</th><th>Cost</th></tr></thead><tbody><tr><td colspan="2" rowspan="x">Total</td></tr></tbody><tfoot><tr><td>a</td><td>b</td></tr></tfoot></table>'), '<table><thead><tr><th>Item</th><th>Cost</th></tr></thead><tbody><tr><td colspan="2">Total</td></tr></tbody><tbody><tr><td>a</td><td>b</td></tr></tbody></table>')
+  assert.equal(clean('<table><thead><tr><th>Item</th><th>Cost</th></tr></thead><tbody><tr><td colspan="2" rowspan="x">Total</td></tr></tbody><tfoot><tr><td>a</td><td>b</td></tr></tfoot></table>'), '<table><tbody><tr><th>Item</th><th>Cost</th></tr></tbody><tbody><tr><td colspan="2">Total</td></tr></tbody><tbody><tr><td>a</td><td>b</td></tr></tbody></table>')
   assert.match(clean('<table><tr><td colspan="99999" rowspan="65534">a</td><td>b</td></tr></table>'), /colspan="100" rowspan="100"/)
   assert.equal(clean('<table width=600 cellpadding=8 border=1 align=center><tr><td bgcolor=e3fcef valign=top align=right width="50%">a</td></tr></table>'), '<table role="presentation" style="margin-top:0px;margin-right:auto;margin-bottom:0px;margin-left:auto;width:600px;border-top:1px solid #808080;border-right:1px solid #808080;border-bottom:1px solid #808080;border-left:1px solid #808080"><tr><td style="text-align:right;vertical-align:top;padding-top:8px;padding-right:8px;padding-bottom:8px;padding-left:8px;width:50%;border-top:1px solid #808080;border-right:1px solid #808080;border-bottom:1px solid #808080;border-left:1px solid #808080;background-color:#e3fcef">a</td></tr></table>')
 })
 
 test('broken markup still comes out whole', () => {
   assert.equal(clean('<div><p>a<p>b</div>c'), '<div><p>a</p><p>b</p></div>c')
-  assert.equal(clean('<ul><li>a<li>b</ul>'), '<ul><li>a</li><li>b</li></ul>')
+  assert.equal(clean('<ul><li>a<li>b</ul>'), '<ul><li sign="•">a</li><li sign="•">b</li></ul>')
   assert.equal(clean('<dl><dt>a<dd>b<dt>c</dl>'), '<dl><dt>a</dt><dd>b</dd><dt>c</dt></dl>')
   assert.equal(clean('<b><i>x</b>y</i>'), '<strong><em>x</em></strong>y')
   assert.equal(clean('</div></p></table>text'), 'text')
@@ -458,7 +480,7 @@ test('for an agent: lines, lists, where links go, and what is folded or a pictur
   assert.equal(textOf(all('<pre>a\n  b</pre>').tree), 'a\nb')
   assert.equal(textOf(all('<a href="https://evil.example/x">www.bank.example</a>').tree), 'www.bank.example <https://evil.example/x>')
   assert.equal(textOf(all('<ol start=3><li>one<li>two<ul><li>x</ul></ol><ol><li>again</ol>').tree), '3. one\n4. two\n\n- x\n\n1. again')
-  assert.equal(textOf(all('<style>ol{list-style-type:lower-alpha}</style><ol start=27><li>a</ol><ol style="list-style:upper-roman" start=9><li>b</ol><ol style="list-style-type:none"><li>c</ol>').tree), 'aa. a\n\nIX. b\n\n- c')
+  assert.equal(textOf(all('<style>ol{list-style-type:lower-alpha}</style><ol start=27><li>a</ol><ol style="list-style:upper-roman" start=9><li>b</ol><ol style="list-style-type:none"><li>c</ol>').tree), '27. a\n\n9. b\n\nc')
   assert.equal(textOf(all('<p>Pay <s>500</s> 300 <span style="text-decoration:line-through"> now </span>later</p>').tree), 'Pay ~~500~~ 300 ~~now~~ later')
 })
 

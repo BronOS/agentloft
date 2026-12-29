@@ -11,20 +11,6 @@ const FOLDED_END = 'End of the quoted text.'
 /** The mail's own words where they look like our marks. */
 const LIKE_OURS = /[[\uff3b\u3010\u3014\u27e6\u2772](?=\s*(?:quoted\s+text|end\s+of\s+the\s+quoted|picture\s*:))/gi
 
-const ROMAN = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
-
-/** What a browser puts before the nth of a list. */
-function numbered(n, type) {
-  if (/none|disc|circle|square/.test(type)) return '- '
-  let s = ''
-  if (/alpha|latin/.test(type)) for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) s = String.fromCharCode(97 + ((k - 1) % 26)) + s
-  else if (/roman/.test(type) && n < 4_000) {
-    let left = n
-    for (const [value, sign] of ROMAN) for (; left >= value; left -= value) s += sign
-  } else s = String(n)
-  return `${type.startsWith('upper') ? s.toUpperCase() : s}. `
-}
-
 /**
  * What is seen as it is, and what is not said in brackets: a folded part, a picture's own words. The address behind a link stands
  * after it, a struck out text between `~~`. `bare`: the words of a link alone, as they stand. `quotes: false` leaves folded parts out
@@ -32,7 +18,7 @@ function numbered(n, type) {
  */
 export function textOf(nodes, bare = false, { quotes = true } = {}) {
   const out = []
-  /** `x`: whether line ends and spaces are `kept`, the `list` it is in, whether it is `struck` out. */
+  /** `x`: whether line ends and spaces are `kept`, whether it is `struck` out. */
   const walk = (n, x) => {
     if (typeof n === 'string') return void out.push(x.kept ? n : n.replace(/\s+/g, ' '))
     if (n.t === 'br') return void out.push('\n')
@@ -48,15 +34,19 @@ export function textOf(nodes, bare = false, { quotes = true } = {}) {
     const lines = !/^inline/.test(s.display ?? '') && (BLOCK.has(n.t) || s.display === 'block' || (bare && cell))
     const edge = lines ? (n.t === 'p' ? '\n\n' : '\n') : ''
     const inner = { ...x, kept: s['white-space'] ? s['white-space'] !== 'normal' : x.kept || n.t === 'pre' }
-    const type = s['list-style-type']
-    if (n.t === 'ol' || n.t === 'ul') inner.list = { n: n.a?.start ?? 1, type: type ?? (n.t === 'ol' ? 'decimal' : 'disc') }
-    if (n.t === 'li' && !bare) out.push(`\n${x.list ? numbered(x.list.n++, type ?? x.list.type) : '- '}`)
+    const sign = n.t === 'li' && !bare ? (n.a?.sign ?? '') : ''
+    if (n.t === 'li' && !bare) out.push(sign ? `\n${sign === '•' ? '-' : sign} ` : '\n')
     else out.push(edge || (cell ? ' ' : ''))
     const strikes = !bare && !x.struck && (n.t === 's' || /line-through/.test(s['text-decoration-line'] ?? ''))
     if (strikes) inner.struck = true
     const from = out.length
     for (const c of n.c ?? []) walk(c, inner)
-    if (strikes || (n.t === 'a' && !bare)) {
+    if (sign) {
+      // Beside its sign, as on the page, also when they are in a block of their own. There is room for nine in each other.
+      let words = ''
+      for (const part of out.splice(from)) words += part
+      out.push(words.trimStart())
+    } else if (strikes || (n.t === 'a' && !bare)) {
       // No link is in a link, and nothing struck out in another: each text is taken out twice at most.
       let shown = ''
       for (const part of out.splice(from)) shown += part
@@ -71,7 +61,7 @@ export function textOf(nodes, bare = false, { quotes = true } = {}) {
     }
     out.push(edge)
   }
-  for (const n of nodes) walk(n, { kept: false, list: null, struck: false })
+  for (const n of nodes) walk(n, { kept: false, struck: false })
   const text = out
     .join('')
     .replace(/[^\S\n]+/g, ' ')

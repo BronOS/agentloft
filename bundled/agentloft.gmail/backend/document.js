@@ -194,9 +194,10 @@ export function itemText(doc) {
       `From: ${m.mine ? 'the person, ' : ''}${m.who}${m.address ? ` <${m.address}>` : ''}`,
       ...(m.time ? [`Sent: ${m.time.slice(0, 16).replace('T', ' ')} UTC`] : []),
       '',
+      // Before them, for a long text is cut at its end.
+      ...(m.plain ? ['(It is shown as words alone: its look was too much to make.)', ''] : []),
       words || '(This message has no text.)',
       ...(m.cut ? ['', '(It is too long to be shown in full. The rest is in Gmail.)'] : []),
-      ...(m.plain ? ['', '(It is shown as words alone: its look was too much to make.)'] : []),
       ...(named.length ? ['', `Attached, not opened: ${named.join(', ')}${more ? ` and ${more} more` : ''}`] : []),
       '',
     ].join('\n')

@@ -12,9 +12,11 @@
 // - Size: written wherever it changes, 9 px at least. `<sub>` in `<sub>` is no smaller.
 // - Colour: against the ground that is really painted there. An element that has one is always made; one inside a line paints what
 //   is in it, or becomes a box; no box is narrower than what is in it (mail.css); cells lie side by side, never over each other.
-// - Place: what a mail puts beside its text is bounded for all of it together, along a row as well as inwards. What comes next is
-//   at most MAX_DOWN below the last thing there was to see, or twice that where a row ends: still less than a screen. A mail may
-//   still be wide: then the page says so.
+// - Place: what a mail puts beside its text is bounded for all of it together, along a row as well as inwards. The next words are at
+//   most MAX_DOWN of nothing below the last ones, or twice that where a row ends: still less than a screen. Pictures are not in
+//   that sum and do not end it. What only a browser knows is the page's to say (views/mail/fit.js): that a mail is wide, that it
+//   goes on below pictures, and which cells do not hold their words.
+// - The signs of a list are numbers or dots made here, the same for the page and for an agent.
 // - Characters that draw nothing or turn the text around are taken out of every text.
 // - Older mail quoted in this one is folded, and `details` marks it; a forwarded mail is what this one is for, and is not.
 // - A link whose words name another address says where it goes (`goes`). A picture of up to 3 px is a tracker, and dropped.
@@ -30,16 +32,16 @@ import { Work } from './work.js'
 
 /** Elements the page may be asked for. */
 export const TAGS = new Set(
-  'p div span br hr ul ol li pre code blockquote table thead tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
+  'p div span br hr ul ol li pre code blockquote table tbody tr th td a img strong em s u sub sup h3 h4 h5 h6 dl dt dd details'.split(' '),
 )
 const RENAME = {
   b: 'strong', i: 'em', strike: 's', del: 's', ins: 'u', tt: 'code', kbd: 'code', samp: 'code', var: 'em', cite: 'em', dfn: 'em',
   mark: 'strong', center: 'div', section: 'div', article: 'div', header: 'div', footer: 'div', main: 'div', nav: 'div', aside: 'div',
-  address: 'div', tfoot: 'tbody', listing: 'pre', body: 'div', details: 'div', summary: 'div', figure: 'div', figcaption: 'div',
+  address: 'div', thead: 'tbody', tfoot: 'tbody', listing: 'pre', body: 'div', details: 'div', summary: 'div', figure: 'div', figcaption: 'div',
   fieldset: 'div', legend: 'div', hgroup: 'div', form: 'div', dir: 'ul', menu: 'ul', font: 'span', small: 'span', big: 'span', label: 'span',
 }
-/** What each part of a table may be in; anywhere else it is a block. */
-const SEATS = { table: null, thead: ['table'], tbody: ['table'], tr: ['table', 'thead', 'tbody'], td: ['table', 'thead', 'tbody', 'tr'], th: ['table', 'thead', 'tbody', 'tr'] }
+/** What each part of a table may be in; anywhere else it is a block. A `thead` is a `tbody`: a browser would draw it above what is written before it. */
+const SEATS = { table: null, tbody: ['table'], tr: ['table', 'tbody'], td: ['table', 'tbody', 'tr'], th: ['table', 'tbody', 'tr'] }
 const isPart = (name) => Object.hasOwn(SEATS, name)
 const isCell = (name) => name === 'td' || name === 'th'
 const INLINE = new Set(['span', 'a', 'strong', 'em', 's', 'u', 'sub', 'sup', 'code'])
@@ -50,6 +52,8 @@ const MONO = new Set(['code', 'tt', 'kbd', 'samp', 'pre', 'listing'])
 /** Of one mail: more is cut, and said. */
 const MAX_OUT = 20_000
 const MAX_PICTURES = 200
+/** One picture may stand in many places. */
+const MAX_PLACES = 400
 const MAX_DATA_PICTURE = 7_000_000
 /** Of a picture's own words, and of those of all in a mail. */
 const MAX_WORDS = 100
@@ -71,7 +75,10 @@ const MAX_COLUMNS = 1_000
 /** Boxes with a width of their own in each other. Safari looks twice at what is in one, so 30 of them are a billion looks. */
 const MAX_WIDTHS = 6
 /** What views/mail/mail.css puts around these by itself: inwards; above; below. */
-const INDENT = { ul: ['padding', 26], ol: ['padding', 26], blockquote: ['padding', 15], dd: ['margin', 40] }
+const INDENT = { blockquote: ['padding', 15], dd: ['margin', 40] }
+/** Room for the sign of a list's point, inside the point: on its own ground, and as much there to see as its words. */
+const SIGN = 26
+const MAX_SIGN = 999
 const ABOVE = { h3: 14, h4: 14, h5: 14, h6: 14 }
 const BELOW = { p: 12, ul: 12, ol: 12, dl: 12, pre: 12, blockquote: 12, h3: 8, h4: 8, h5: 8, h6: 8 }
 const HR = 25
@@ -81,6 +88,12 @@ const PAPER = '#ffffff'
 /** What views/mail/mail.css gives a link on the white sheet. */
 const LINK_INK = '#0b57d0'
 
+/**
+ * What surely draws something: letters, numbers, punctuation and signs, but not those of them that are blank by what they are. All
+ * else counts as nothing there, so that a character nobody thought of hides no words.
+ */
+const DRAWS = /(?![\p{DI}\u2800\ufffc\u{1d159}])[\p{L}\p{N}\p{P}\p{S}]/u
+
 /** Without what draws nothing or turns the text around; a joiner stays between two letters or emoji. */
 export function visible(text) {
   return text
@@ -88,8 +101,9 @@ export function visible(text) {
     .replace(/[\u2028\u2029]/g, '\n')
     .replace(/(?![\t\n])\p{Cc}/gu, '')
     .replace(/(?<![^\s\p{Cf}])[\u200c\u200d]|[\u200c\u200d](?![^\s\p{Cf}])/gu, '')
-    .replace(/(?![\u200c\u200d])[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0d\u{e0100}-\u{e01ef}]/gu, '')
-    .replace(/([\ufe0e\ufe0f])[\ufe0e\ufe0f]+/g, '$1')
+    .replace(/(?![\u200c\u200d])(?![\ufe0e\ufe0f])[\p{Cf}\p{Co}\p{DI}\u2800\ufffc\u{1d159}]/gu, '')
+    // Which of two looks a sign has: only right after one.
+    .replace(/(?<![\p{N}\p{P}\p{S}])[\ufe0e\ufe0f]/gu, '')
 }
 
 /** A Content-ID as it is looked up: no brackets, no %40, lower case. */
@@ -110,13 +124,13 @@ const px = (v) => parseFloat(v) || 0
 
 // ---- what stands between two things to see -------------------------------------------------------------------------------
 
-/** How much of nothing there is since the last thing to see. What is over the limits is left out. */
+/** How much of nothing there is since the last ink. What is over the limits is left out. A picture is no ink: it may be blank, or not there. */
 export class Blank {
   down = 0
   along = 0
   lines = 0
 
-  /** Something to see. */
+  /** Words. */
   ends() {
     this.down = this.along = this.lines = 0
   }
@@ -136,26 +150,28 @@ export class Blank {
     return true
   }
 
-  /** A text with its blanks within bounds. `keep`: line ends and spaces are drawn as they are written. */
-  text(text, { keep, size, line }) {
-    let end = 0
-    const out = text.replace(/\s+/g, (run, at) => {
-      if (at > 0) this.ends()
-      end = at + run.length
-      if (!keep) run = run.replace(/[ \t\n]+/g, ' ')
-      // What is before a line end takes no place.
-      const lines = run.split('\n')
-      const kept = lines.slice(1).filter(() => this.line(line)).map(() => '\n')
-      for (const c of lines.at(-1)) {
-        // In a box as narrow as a letter each of these has a line of its own. A plain space or a tab hangs at the end of one.
-        if (c !== ' ' && c !== '\t' && !this.room(line)) continue
-        if (keep || c !== ' ') this.along += size * (c === '\t' ? 5 : /[\u2001\u2003\u3000]/.test(c) ? 1 : 0.6)
-        if (this.along <= MAX_ALONG || (c === ' ' && !keep)) kept.push(c)
-      }
-      return kept.join('')
+  /** A text with its blanks within bounds, and without words that draw nothing. `keep`: line ends and spaces are drawn as they are written. */
+  text(text, o) {
+    return text.replace(/\s+|\S+/g, (run) => {
+      if (/^\s/.test(run)) return this.#blanks(run, o)
+      if (!DRAWS.test(run)) return ''
+      this.ends()
+      return run
     })
-    if (end < text.length) this.ends()
-    return out
+  }
+
+  #blanks(run, { keep, size, line }) {
+    if (!keep) run = run.replace(/[ \t\n]+/g, ' ')
+    // What is before a line end takes no place.
+    const lines = run.split('\n')
+    const kept = lines.slice(1).filter(() => this.line(line)).map(() => '\n')
+    for (const c of lines.at(-1)) {
+      // In a box as narrow as a letter each of these has a line of its own. A plain space or a tab hangs at the end of one.
+      if (c !== ' ' && c !== '\t' && !this.room(line)) continue
+      if (keep || c !== ' ') this.along += size * (c === '\t' ? 5 : /[\u2001\u2003\u3000]/.test(c) ? 1 : 0.6)
+      if (this.along <= MAX_ALONG || (c === ' ' && !keep)) kept.push(c)
+    }
+    return kept.join('')
   }
 }
 
@@ -251,6 +267,12 @@ function presentation(n, x) {
   return out
 }
 
+/** Of a `list-style-type`: '1.' for all that count, '' for none; undefined when nothing is said. */
+const signOf = (type) => (type === undefined ? undefined : type === 'none' ? '' : /^(disc|circle|square)$/.test(type) ? '•' : '1.')
+
+/** Of 255, in the part where two colours differ most: two dark ones may have a contrast that thin letters do not show. */
+const apart = (a, b) => Math.max(...rgbOf(a).map((v, i) => Math.abs(v - rgbOf(b)[i])))
+
 const isGrey = (colour) => {
   const v = rgbOf(colour)
   return Math.max(...v) - Math.min(...v) <= 40
@@ -258,7 +280,8 @@ const isGrey = (colour) => {
 
 /** A corner so round that a text in it would stand outside of its ground is less round. */
 function lessRound(s) {
-  if (!s['border-radius'] || !s['background-color']) return
+  // A line around it would go through the words, too.
+  if (!s['border-radius'] || !(s['background-color'] || Object.keys(s).some((k) => /^border-(top|right|bottom|left)$/.test(k)))) return
   const wanted = s['border-radius'].endsWith('%') ? 1_000 : px(s['border-radius'])
   const [across, down] = [Math.min(px(s['padding-left']), px(s['padding-right'])) + 3, Math.min(px(s['padding-top']), px(s['padding-bottom'])) + 3]
   let r = wanted
@@ -287,15 +310,16 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
   /** How many words of pictures there may be yet, and pictures that are only words. */
   let words = MAX_ALL_WORDS
   let wordy = MAX_PICTURES
-  /** Up to now, so that an element knows what is in it: all there is to see, and of that texts and pictures; blanks that are drawn, the
-   * lines of them that are counted; boxes; tables; letters, and those written from the right. */
-  const so = { seen: 0, told: first ? 0 : 1, blanks: 0, lines: 0, boxes: 0, tables: 0, letters: 0, right: 0 }
+  let places = MAX_PLACES
+  /** Up to now, so that an element knows what is in it: all there may be to see, of that texts, and texts and pictures; blanks that
+   * are drawn, the lines of them that are counted; boxes, and blocks among them; tables; letters, and those written from the right. */
+  const so = { seen: 0, ink: 0, told: first ? 0 : 1, blanks: 0, lines: 0, boxes: 0, blocks: 0, tables: 0, letters: 0, right: 0 }
   /** `so.told` where a forwarded mail begins. */
   let forward = -1
 
   const tree = children(root, {
     em: TEXT_SIZE, size: TEXT_SIZE, height: LINE_HEIGHT, ink: INK, colour: INK, back: PAPER, band: false, nest: 0, far: 0,
-    at: '', row: null, folded: false, link: false, keep: false, mono: false, low: false, turned: false, widths: 0,
+    at: '', row: null, folded: false, link: false, keep: false, mono: false, low: false, turned: false, widths: 0, list: { n: 1, sign: '•' },
   })
   if (paper || (designed && pictures.size)) paper = true
   else plain(tree)
@@ -325,7 +349,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     if (!x.at) return { one, end() {} }
     let row = null
     const end = () => {
-      if (row) blank.down = Math.max(x.hold.down, row.empty + (row.seen ? 0 : row.from), row.down)
+      if (row) blank.down = Math.max(x.hold.down, row.empty + (row.ink ? 0 : row.from), row.down)
       row = null
     }
     return {
@@ -334,20 +358,20 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
         const under = x.at !== 'tr' && ['tr', 'thead', 'tbody', 'tfoot', 'caption'].includes(k.name)
         if (under) end()
         if (under || (k.text !== undefined && !k.text.trim())) return one(k, y)
-        row ??= { from: blank.down, lines: blank.lines, down: 0, empty: 0, seen: false, before: 0, loose: false }
+        row ??= { from: blank.down, lines: blank.lines, down: 0, empty: 0, ink: false, before: 0, loose: false }
         // What has no cell gets one with all that is loose beside it, one below the other.
         if (isCell(k.name) || !row.loose) {
           Object.assign(blank, { down: row.from, lines: row.lines, along: 0 })
-          row.before = so.seen
+          row.before = so.ink
         }
         row.loose = !isCell(k.name)
         const made = one(k, y)
-        const seen = so.seen > row.before
-        if (seen) {
-          row.seen = true
+        const ink = so.ink > row.before
+        if (ink) {
+          row.ink = true
           row.down = Math.max(row.down, blank.down)
         } else row.empty = Math.max(row.empty, blank.down - row.from)
-        if (k.attrs?.has('rowspan')) x.hold.down = Math.max(x.hold.down, seen ? blank.down : blank.down - row.from)
+        if (k.attrs?.has('rowspan')) x.hold.down = Math.max(x.hold.down, ink ? blank.down : blank.down - row.from)
         return made
       },
     }
@@ -367,6 +391,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     const c = kids.flatMap((k) => place.one(k, { ...x, folded: true }))
     place.end()
     so.boxes++
+    so.blocks++
     return so.seen > seen ? [{ t: 'details', c }] : []
   }
 
@@ -382,7 +407,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     if (hides || n.attrs.has('hidden')) return []
     if (n.name === 'br') return drawnLine(x) ? (left--, [{ t: 'br' }]) : []
     if (n.name === 'img') return picture(n, x)
-    if (n.name === 'hr') return blank.room(HR) ? (left--, so.seen++, [{ t: 'hr' }]) : []
+    if (n.name === 'hr') return blank.room(HR) ? (left--, so.seen++, so.blocks++, [{ t: 'hr' }]) : []
 
     const href = n.name === 'a' && !x.link ? safeHref(attr(n, 'href')) : null
     const web = href && !href.startsWith('mailto:') ? href : null
@@ -399,11 +424,27 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
 
     const s = { ...style }
     if (isPart(name)) delete s.display
-    // Without its sign it is no point of a list, on the page nor for an agent.
-    if (name === 'li' && s.display) name = s.display === 'block' ? 'div' : 'span'
+    // The sign of a list's point is made here, a number or a dot, for the page and for an agent alike. No other kind of number: those
+    // are letters, and with a list for each word they would say what its sender likes. One that shows no sign has none for either.
+    let sign = signOf(s['list-style-type'])
+    delete s['list-style-type']
+    if (name === 'li') {
+      sign ??= x.list.sign
+      const nth = x.list.n++
+      if (sign === '1.') sign = nth <= MAX_SIGN ? `${nth}.` : ''
+      if (s.display) {
+        name = s.display === 'block' ? 'div' : 'span'
+        sign = ''
+      }
+    }
     const inline = s.display === 'inline' || (INLINE.has(name) && !s.display)
     const inner = { ...x, em: size, at: isPart(name) && !isCell(name) ? name : '', link: x.link || Boolean(web) }
     inner.mono ||= MONO.has(n.name)
+    if (name === 'ul' || name === 'ol') {
+      inner.list = { n: (name === 'ol' && whole(attr(n, 'start'), MAX_SIGN + 1)) || 1, sign: sign ?? (name === 'ol' ? '1.' : '•') }
+      // The room for the signs is in the points.
+      if (inner.list.sign) delete s['padding-left']
+    }
     inner.low ||= moved
     if (s['white-space'] === 'pre') s['white-space'] = 'pre-wrap'
     inner.keep = s['white-space'] ? s['white-space'] !== 'normal' : name === 'pre' || x.keep
@@ -418,7 +459,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     if (web) inner.colour = inner.ink = LINK_INK
     if (colour && colour.alpha >= 0.1) inner.colour = over(colour, inner.back)
     const enough = inner.colour === LINK_INK ? 3 : 2
-    const ink = contrast(inner.colour, inner.back) >= enough ? inner.colour : contrast(INK, inner.back) >= 4 ? INK : PAPER
+    const ink = contrast(inner.colour, inner.back) >= enough && apart(inner.colour, inner.back) >= 80 ? inner.colour : contrast(INK, inner.back) >= 4 ? INK : PAPER
     if (ink !== inner.ink) s.color = inner.ink = ink
     if (Math.max(size, SMALLEST) !== x.size && size > HIDDEN_SIZE) {
       inner.size = Math.max(size, SMALLEST)
@@ -428,7 +469,6 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
 
     const a = {}
     if (isCell(name)) for (const k of ['colspan', 'rowspan']) if (whole(attr(n, k), 100) > 1) a[k] = whole(attr(n, k), 100)
-    if (name === 'ol' && whole(attr(n, 'start'), 99_999)) a.start = whole(attr(n, 'start'), 99_999)
     if (name === 'table') {
       const pad = attr(n, 'cellpadding')
       Object.assign(inner, { hold: { down: 0 }, spacing: Math.min(px(s['border-spacing']), MAX_NEST), pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
@@ -442,7 +482,11 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       s['min-height'] = s.height
       delete s.height
     }
-    inwards(s, name, x, inner)
+    if (name === 'li' && sign) {
+      delete s['padding-left']
+      delete s['padding-right']
+    }
+    if (!inwards(s, name, x, inner, sign)) sign = ''
     above(s, name)
     lessRound(s)
     if (name === 'tr') inner.row = { far: inner.far }
@@ -467,16 +511,19 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       if (name === 'tr' && !blank.room(4 + x.spacing)) return []
     }
     if (name === 'table' && !seen && !s['background-color']) return []
-    below(s, name, seen)
+    if (name === 'li' && sign && seen) a.sign = sign
+    below(s, name, so.ink > was.ink)
     if (isCell(name) && x.row) {
       x.row.far = inner.far
       if (!seen && s.width?.endsWith('px') && (x.row.far += px(s.width)) > MAX_FAR) delete s.width
     }
 
-    const boxes = so.boxes > was.boxes
-    if (inline && boxes && (s['background-color'] || isTall(s))) s.display = 'block'
+    // A block in a line is where browsers differ most: what holds one is a block too.
+    const [boxes, blocks] = [so.boxes > was.boxes, so.blocks > was.blocks]
+    if (inline && (blocks || (boxes && (s['background-color'] || isTall(s))))) s.display = 'block'
     else if (inline && isTall(s)) s.display = 'inline-block'
     if (!inline || s.display !== style.display) so.boxes++
+    if (!/^inline/.test(s.display ?? (inline ? 'inline' : ''))) so.blocks++
 
     if (web) {
       const to = elsewhere(web, textOf(c, true))
@@ -497,7 +544,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       so.tables++
     }
     // A span that says nothing about its text.
-    if (name === 'span' && !Object.keys(s).length && !Object.keys(a).length) return c
+    if (name === 'span' && !Object.keys(a).length && Object.keys(s).every((k) => k === 'display' && blocks && !style.display)) return c
     if (INLINE.has(name)) left--
     if (caption) return [{ t: 'tr', c: [{ t: name, ...(Object.keys(s).length ? { s } : {}), a: { colspan: MAX_COLUMNS }, c }] }]
     return [{ t: name, ...(Object.keys(s).length ? { s } : {}), ...(Object.keys(a).length ? { a } : {}), c }]
@@ -522,6 +569,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     }
     if (says) {
       so.seen++
+      so.ink++
       so.told++
       if (x.turned) {
         so.letters += text.match(/\p{L}/gu)?.length ?? 0
@@ -534,8 +582,8 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     return [text]
   }
 
-  /** What stands beside a text, for all the boxes it is in and the cells before it. */
-  function inwards(s, name, x, inner) {
+  /** What stands beside a text, for all the boxes it is in and the cells before it. Answers whether there is room for a list's sign. */
+  function inwards(s, name, x, inner, sign) {
     if (isCell(name) && x.row) inner.far = x.row.far
     const fits = (width) => {
       if (inner.nest + width > MAX_NEST || inner.far + width > MAX_FAR) return false
@@ -543,6 +591,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       inner.far += width
       return true
     }
+    const signed = name !== 'li' || !sign || fits(SIGN)
     const [what, own] = INDENT[name] ?? []
     if (what && !(`${what}-left` in s) && !(`${what}-right` in s) && !fits(own)) s[`${what}-left`] = s[`${what}-right`] = '0px'
     for (const side of ['left', 'right']) {
@@ -553,6 +602,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       }
     }
     if (px(s['border-spacing']) && !fits(2 * px(s['border-spacing']))) delete s['border-spacing']
+    return signed
   }
 
   function above(s, name) {
@@ -561,11 +611,11 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     vertical(s, ['margin-top', 'border-top', 'padding-top', 'height', 'min-height'])
   }
 
-  function below(s, name, seen) {
+  function below(s, name, ink) {
     if (!s['margin-bottom'] && BELOW[name] && !blank.room(BELOW[name])) s['margin-bottom'] = '0px'
     if (name === 'table' && !blank.room(px(s['border-spacing']))) s['border-spacing'] = '0px'
     // A height is a bound for what is empty above what is in it, and once more below.
-    vertical(s, [...(seen ? ['height', 'min-height'] : []), 'padding-bottom', 'border-bottom', 'margin-bottom'])
+    vertical(s, [...(ink ? ['height', 'min-height'] : []), 'padding-bottom', 'border-bottom', 'margin-bottom'])
   }
 
   function vertical(s, names) {
@@ -595,12 +645,10 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     alt = alt.replace(/[[\]]/g, '').slice(0, Math.min(MAX_WORDS, words)).toWellFormed()
     const small = own.w < SMALL || own.h < SMALL
     if (!what && (!alt || small || wordy-- <= 0)) return []
+    if (places-- <= 0) return []
     if (small) {
       if (!blank.room(Math.min(own.h ?? 200, 200))) return []
-    } else {
-      words -= alt.length
-      blank.ends()
-    }
+    } else words -= alt.length
     so.seen++
     so.told++
     left--
@@ -621,8 +669,7 @@ const isTall = (s) => ['padding-top', 'padding-bottom', 'border-top', 'border-bo
 
 /** A table, a section or a row with only what belongs in it: the rest gets a cell, or a browser would place it by rules of its own. */
 function seated(name, c) {
-  const isSection = (t) => t === 'thead' || t === 'tbody'
-  const fits = name === 'tr' ? (t) => isCell(t) : name === 'table' ? (t) => t === 'tr' || isSection(t) : (t) => t === 'tr'
+  const fits = name === 'tr' ? (t) => isCell(t) : name === 'table' ? (t) => t === 'tr' || t === 'tbody' : (t) => t === 'tr'
   if (c.every((n) => fits(n.t))) return c
   const out = []
   let row = null

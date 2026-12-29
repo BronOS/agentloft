@@ -12,6 +12,8 @@ let menu = null
 let quiet
 
 const selected = () => !(document.getSelection()?.isCollapsed ?? true)
+/** Whether words of this link are among those selected. */
+const selectedIn = (at) => selected() && document.getSelection().containsNode(at, true)
 
 function say(at, href) {
   now = { at, href }
@@ -109,14 +111,14 @@ export function link(at, href) {
   at.addEventListener('click', () => selected() || go(href))
   // Safari selects the word under a right-click before it asks for the menu: what counts is what was selected before.
   let before
-  at.addEventListener('pointerdown', (e) => (before = e.button === 2 || e.ctrlKey ? selected() : undefined))
+  at.addEventListener('pointerdown', (e) => (before = e.button === 2 || e.ctrlKey ? selectedIn(at) : undefined))
   at.addEventListener('contextmenu', (e) => {
-    const own = before ?? selected()
+    const own = before ?? selectedIn(at)
     before = undefined
     // On words that are selected it is the browser's own, for them.
     if (own) return
     e.preventDefault()
-    document.getSelection()?.removeAllRanges()
+    if (selectedIn(at)) document.getSelection().removeAllRanges()
     open(at, href, e)
   })
   at.addEventListener('keydown', (e) => {

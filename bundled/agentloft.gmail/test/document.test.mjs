@@ -107,7 +107,10 @@ test('a mail whose look is too much work, or too large, is its words alone, and 
   const slow = doc(mail('a', part('text/html', `${rules}<p>First &amp; <b>bold</b></p><script>no</script>${'<i>x</i> '.repeat(60_000)}<p>See https://x.example/a</p>`)), message('b', { text: 'Next' }))
   const [m, next] = slow.messages
   assert.deepEqual([m.plain, m.paper, line(m.tree).includes('First &amp; bold'), line(m.tree).includes('no<'), next.plain], [true, false, true, false, false])
-  assert.match(itemText({ ...slow, messages: [{ ...m, tree: [{ t: 'p', c: ['x'] }] }] }), /\n\n\(It is shown as words alone: its look was too much to make\.\)$/)
+  assert.match(itemText({ ...slow, messages: [{ ...m, tree: [{ t: 'p', c: ['x'] }] }] }), /\n\n\(It is shown as words alone: its look was too much to make\.\)\n\nx$/)
+  // Also where the text is cut at its end.
+  const long = itemText(doc(mail('a', part('text/html', `${rules}<p>${'Pay 500 now. '.repeat(20_000)}</p>${'<i>x</i> '.repeat(60_000)}`))))
+  assert.match(long, /\n\n\(It is shown as words alone: [^\n]*\)\n\nPay 500 now\. [^]*The rest is left out here/)
   // One mail after another: the newest have their look.
   const at = performance.now()
   const many = doc(...Array.from({ length: 40 }, (_, n) => mail(`m${n}`, part('text/html', `<style>${'*{color:red}'.repeat(4_000)}</style>${'<i>x</i>'.repeat(1_400)}`), { ago: 100 - n })))
