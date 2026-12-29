@@ -28,6 +28,10 @@ export interface BlobRef {
  * @open
  */
 export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file';
+/** A terminal's id, for a backend and for a page. Opaque: compare it, store it, pass it back; never parse or build one. */
+export type TerminalId = number & {
+    readonly __brand: 'TerminalId';
+};
 
 /** An id is opaque: compare it, store it, pass it back; never parse or build one. */
 export type ProjectId = string & {
@@ -36,9 +40,6 @@ export type ProjectId = string & {
 /** A plugin's id, as its manifest names it (reverse-DNS). */
 export type PluginId = string & {
     readonly __brand: 'PluginId';
-};
-export type TerminalId = number & {
-    readonly __brand: 'TerminalId';
 };
 /** A view's place in a project: a tab, a zone, a slot, an overlay or the settings page. */
 export type PlacementId = number & {

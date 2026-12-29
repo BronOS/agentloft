@@ -6,7 +6,7 @@ import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
 import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, PluginInfo, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { useApp, useWin, WinContext } from '../context.ts'
+import { useApp, useShownTab, useWin, WinContext } from '../context.ts'
 import { forwardedChord, where } from '../keys.ts'
 import { palette, resolvedScheme } from '../look.ts'
 import { useOwn } from '../own.ts'
@@ -263,13 +263,22 @@ function connectionKey(c: object): number {
   return n
 }
 
+/** Whether the plugin was granted this right of the protocol, as the daemon says. */
+const mayDo = (p: PluginInfo | undefined, right: string): boolean => p?.permissions.some((x) => x.key === `p:${right}`) === true
+
+/** Which tab the window shows, as a view's page hears it: `undefined`, nothing at all, without the right to the terminals
+ * and in a guest's window; null while it is not one of the page's own project. */
+export function toldTab(shownTab: number | null, v: ViewInfo | undefined, p: PluginInfo | undefined, project: string | undefined, guest: boolean): number | null | undefined {
+  if (guest || !mayDo(p, 'terminals.read')) return undefined
+  return v?.project !== undefined && v.project === project ? shownTab : null
+}
+
 /** Whether a click in a plugin's page is for its backend alone. A link needs the browser's word of the click later on, and so
  * do the desktop app's own doors for files, and a sign-in page: the plugin's own, or that of one whose service it calls, which
  * it may hand the click on to; one file for one click is counted best without waiting for them. */
 export function clickEnds(p: PluginInfo | undefined): boolean {
-  const may = (right: string) => p?.permissions.some((x) => x.key === `p:${right}`) === true
   const signsIn = p?.permissions.some((x) => x.key.startsWith('oauth:') || x.key.startsWith('su:')) === true
-  return openInSystem === null && reveal === null && may('files.open') && !may('links.open') && !signsIn
+  return openInSystem === null && reveal === null && mayDo(p, 'files.open') && !mayDo(p, 'links.open') && !signsIn
 }
 
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
@@ -382,6 +391,9 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
     if (!shown) page.current?.send({ t: 'flush', id: 0 })
   }, [attached, shown])
 
+  const plugin = v ? model.plugins?.find((p) => p.id === v.plugin) : undefined
+  const told = toldTab(useShownTab(), v, plugin, win?.project?.id, guest)
+
   /** Into the project of the view, or of the window for one that is every project's. */
   const into = model.projects.find((p) => p.id === (v?.project ?? win?.project?.id))
   const onUpload =
@@ -426,7 +438,8 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
-      clickEnds={clickEnds(v ? model.plugins?.find((p) => p.id === v.plugin) : undefined)}
+      clickEnds={clickEnds(plugin)}
+      {...(told === undefined ? {} : { shownTab: told })}
       {...(file ? { file } : {})}
       {...(takes ? { notes: takes } : {})}
       {...(onEscape ? { onEscape } : {})}

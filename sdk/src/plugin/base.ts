@@ -29,3 +29,6 @@ export interface BlobRef {
  * @open
  */
 export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file'
+
+/** A terminal's id, for a backend and for a page. Opaque: compare it, store it, pass it back; never parse or build one. */
+export type TerminalId = number & { readonly __brand: 'TerminalId' }

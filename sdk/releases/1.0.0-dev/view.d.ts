@@ -28,6 +28,10 @@ export interface BlobRef {
  * @open
  */
 export type ViewHost = 'zone' | 'slot' | 'tab' | 'overlay' | 'settings' | 'file';
+/** A terminal's id, for a backend and for a page. Opaque: compare it, store it, pass it back; never parse or build one. */
+export type TerminalId = number & {
+    readonly __brand: 'TerminalId';
+};
 
 /**
  * Closed within a major: a new code would be a breaking change.
@@ -305,6 +309,13 @@ export interface View {
     onBackend(handler: (state: BackendState) => void): Registration;
     /** The backend is back after it stopped: the page was not reloaded, its state is the page's own. */
     onReconnect(handler: () => void): Registration;
+    /**
+     * Which terminal's tab this window shows now: called once with the current one, then on every change. With several
+     * terminals side by side it is the one the person chose last, also while they are in a panel or in your page; `null`
+     * when no terminal of your view's own project is on show. Each window has its own answer. It needs the right
+     * `terminals.read`: without it, and in a guest's window, the handler is never called.
+     */
+    onShownTab(handler: (terminal: TerminalId | null) => void): Registration;
     /** Unsaved work: closing the tab asks the person first. The page cannot stop the close. */
     setDirty(dirty: boolean): void;
     /** The chords the manifest declares for this view, while it has focus. */

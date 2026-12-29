@@ -93,6 +93,8 @@ export interface ViewFrameProps {
    * asked: they are told why. */
   onNoUpload?: (why: string) => void
   handle?: (h: FrameHandle | null) => void
+  /** The terminal whose tab the window shows, for a page that may know it; absent for any other. */
+  shownTab?: number | null
   /** Nothing its plugin may do with a click asks the browser for it. */
   clickEnds?: boolean
   /** The client's reading of the person's activation (tests replace it). */
@@ -476,6 +478,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
   }, [ready, down])
+
+  const { shownTab } = p
+  useEffect(() => {
+    if (ready && shownTab !== undefined) channel.current?.send({ t: 'shownTab', terminal: shownTab })
+  }, [ready, shownTab])
 
   const line = p.file?.line
   useEffect(() => {

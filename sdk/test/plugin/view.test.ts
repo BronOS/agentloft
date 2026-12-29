@@ -449,6 +449,34 @@ describe('the page module', () => {
     h.close()
   })
 
+  it('the tab the window shows: told once with the current one, then on every change, and never by a window that says nothing', async () => {
+    const h = harness()
+    const early: unknown[] = []
+    h.view.onShownTab((t) => void early.push(t))
+    await ready(h)
+    await settle()
+    // An older window, or a page that may not know: no word of it.
+    assert.deepEqual(early, [])
+    for (const terminal of [null, null, 4]) h.send({ t: 'shownTab', terminal })
+    await settle()
+    assert.deepEqual(early, [null, 4])
+    const late: unknown[] = []
+    const r = h.view.onShownTab((t) => void late.push(t))
+    assert.deepEqual(late, [4])
+    for (const terminal of [4, 'x', undefined, 5]) h.send({ t: 'shownTab', terminal })
+    await settle()
+    r.dispose()
+    h.send({ t: 'shownTab', terminal: null })
+    await settle()
+    assert.deepEqual([early, late], [[null, 4, 5, null], [4, 5]])
+    // What a module does not know it lets pass: a newer window and an older module.
+    h.send({ t: 'notYet', terminal: 1 })
+    h.send({ t: 'shownTab', terminal: 6 })
+    await settle()
+    assert.equal(early.at(-1), 6)
+    h.close()
+  })
+
   it('the backend going down refuses posts, and coming back reconnects', async () => {
     const h = harness()
     await ready(h)

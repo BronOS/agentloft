@@ -67,7 +67,7 @@ The plugins never log a child's output: a child that printed its environment wou
 ## The panel page
 
 `test.runtime`'s view `panel` shows what the page knows (host, size, access, client, params, backend state, greeting,
-reconnects, the last key, the theme) and has buttons a test clicks: Count (a counter only the page holds), Ping
+reconnects, the last key, the theme, and each tab it was told this window shows) and has buttons a test clicks: Count (a counter only the page holds), Ping
 backend, Open link and Copy text (gestures), Open mail A and B (the made-up mail over the window), Provider to the front,
 Provider’s order A and B (its page over the window) and Provider that does nothing with it (the click handed on to
 `test.provider`), Load a 5 MiB blob, Upload a blob, Probe the sandbox (each line says `open` or `blocked`), Leave this page (a second load of the

@@ -1,8 +1,8 @@
 // The page module's public types: what `import { view } from "/sdk/1/view.js"` gives a plugin's page.
 
-import type { BlobRef, CallOptions, Json, Registration, ViewHost } from '../../src/plugin/base.ts'
+import type { BlobRef, CallOptions, Json, Registration, TerminalId, ViewHost } from '../../src/plugin/base.ts'
 
-export type { BlobRef, CallOptions, Json, Registration, ViewHost }
+export type { BlobRef, CallOptions, Json, Registration, TerminalId, ViewHost }
 
 /** A key chord, by its place on the keyboard (`code`, e.g. `KeyD`) and its modifiers. */
 export interface Chord {
@@ -261,6 +261,13 @@ export interface View {
   onBackend(handler: (state: BackendState) => void): Registration
   /** The backend is back after it stopped: the page was not reloaded, its state is the page's own. */
   onReconnect(handler: () => void): Registration
+  /**
+   * Which terminal's tab this window shows now: called once with the current one, then on every change. With several
+   * terminals side by side it is the one the person chose last, also while they are in a panel or in your page; `null`
+   * when no terminal of your view's own project is on show. Each window has its own answer. It needs the right
+   * `terminals.read`: without it, and in a guest's window, the handler is never called.
+   */
+  onShownTab(handler: (terminal: TerminalId | null) => void): Registration
   /** Unsaved work: closing the tab asks the person first. The page cannot stop the close. */
   setDirty(dirty: boolean): void
   /** The chords the manifest declares for this view, while it has focus. */

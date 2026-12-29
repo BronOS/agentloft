@@ -7474,6 +7474,12 @@
         }
       }
     },
+    "TerminalId": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "number & { readonly __brand: \"TerminalId\" }",
+      "open": false
+    },
     "TextNote": {
       "kind": "interface",
       "typeParams": "",
@@ -7942,6 +7948,24 @@
                 {
                   "text": "handler: (size: ViewSize) => void",
                   "type": "(size: ViewSize) => void",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
+        "onShownTab": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: (terminal: TerminalId | null) => void",
+                  "type": "(terminal: TerminalId | null) => void",
                   "optional": false,
                   "rest": false
                 }

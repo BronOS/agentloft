@@ -372,6 +372,8 @@ function createView(env) {
   const reconnects = new Listeners();
   const keyHandlers = new Listeners();
   const escapes = new Listeners();
+  let shownTab;
+  const shownTabs = new Listeners();
   let targets = [];
   let ready;
   const readyPromise = new Promise((r) => ready = r);
@@ -478,6 +480,13 @@ function createView(env) {
       }
       case "esc": {
         send({ t: "esc", handled: escape() });
+        return;
+      }
+      case "shownTab": {
+        const terminal = m["terminal"];
+        if (terminal !== null && typeof terminal !== "number" || terminal === shownTab) return;
+        shownTab = terminal;
+        shownTabs.emit(shownTab);
         return;
       }
       case "file": {
@@ -764,6 +773,11 @@ function createView(env) {
     setDirty(dirty) {
       void out({ t: "dirty", dirty: dirty === true }, 0).catch(() => {
       });
+    },
+    onShownTab(handler) {
+      const r = shownTabs.add(handler);
+      if (shownTab !== void 0) handler(shownTab);
+      return r;
     },
     onKey: (h) => keyHandlers.add(h),
     onEscape: (h) => escapes.add(h),
