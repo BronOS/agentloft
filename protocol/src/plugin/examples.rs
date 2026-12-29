@@ -42,6 +42,7 @@ pub fn example_params(method: &str) -> Option<Value> {
         "plugin.visibility" => json!({"plugin": "a", "project": "p1", "guests": true}),
         "plugin.pick" => json!({"project": "p1", "service": "x", "provider": null}),
         "plugin.uninstall" => json!({"plugin": "a", "deleteData": false}),
+        "plugin.picture" => json!({"plugin": "a", "kind": "card"}),
         "plugin.restart" | "plugin.status" | "plugin.log" | "plugin.settings.get" | "plugin.check" => {
             json!({"plugin": "a"})
         }
