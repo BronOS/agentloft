@@ -28,6 +28,18 @@ Oleg saw and approved the looks of all of it on 2026-12-29, and asked for the re
   Gmail, Inbox, Team and Vault, screenshots of Inbox and Gmail. Discover makes its cards from the icons
   (`docs/backlog/pictures-in-the-plugin-index.md`).
 
+The suites on the Mac: `cargo test` 2,207; the client 1,320; the SDK 296; the desktop's own 148 and 66 of its windows; Chromium 603, plugin
+pages in a process of their own 64, WebKit 441 (all of it once before the review's fixes, then the 299 they touch). One Chromium test failed
+once after the fixes and passed 50 times when repeated (`docs/backlog/the-tree-of-files-was-empty-once-in-a-test.md`). The bench is well
+inside its budgets. A review (codex, sol) found twelve things: ten are fixed, two are left with their reasons (a size taken after a
+reconnect is what ADR 0071 wants; a picture's short-lived token).
+
+Released on 2026-12-29, on GitHub and Homebrew. The release job built and checked the two Linux packages; the Mac's package and the app were
+built on the owner's Mac at the tag, and the app checked from its `.dmg`. The real install and update (`--service`) was not run.
+The plugins' own browser tests: Gmail's pass. Those of Inbox and Vault need a change for this version, and Vault's repository does not have
+it yet: a panel comes on the strip as new instead of opening, switching a plugin off and on puts it back, and a plugin's part of Settings
+starts lower, so that a test scrolls before it clicks there. Team's click on a member failed once in a full run and passed three times.
+
 ## 0.5.0: what the plugins of Step 4 need
 
 The owner gave his yes to the release on 2026-12-29, before the last tests ended, and before he had tried Inbox.
