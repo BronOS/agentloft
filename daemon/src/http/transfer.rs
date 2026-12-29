@@ -1,13 +1,14 @@
 //! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, or a piece
 //! of an upload, below. `GET /d/<token>`: the bytes of one file,
 //! or a download, once. Every refusal is the same empty 204, so it tells a stranger nothing; only a good token's holder
-//! can hear that too many files are read at once (429, and the token is spent). The bytes are anybody's (a web page in
+//! can hear that too many files are read at once (429, and the token is spent). A plugin's picture goes the same way, to
+//! an `<img>` of the window. The bytes are anybody's (a web page in
 //! a project, say) on the client's own origin, so they never run there: their headers (`front_door::token_headers`)
 //! make them a download, and only the window's own `fetch` reads them.
 
 use std::sync::Arc;
 
-use agentloft_protocol::{ErrorCode, FileReadOnly, UPLOAD_PIECE_MAX, WireError};
+use agentloft_protocol::{Capability, ErrorCode, FileReadOnly, Target, UPLOAD_PIECE_MAX, WireError};
 use axum::body::Bytes;
 use axum::extract::Request;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -18,6 +19,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::{Asker, Front, empty, plugin};
 use crate::files::EDIT_MAX;
 use crate::outbox::Outbox;
+use crate::plugins::pictures::PictureFile;
 use crate::transfers::Transfers;
 use crate::transfers::download::Sending;
 use crate::transfers::read::guarded;
@@ -35,6 +37,9 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         return nothing();
     };
     let token = req.uri().path().strip_prefix("/d/").unwrap_or_default();
+    if let Some(held) = transfers.pictures.take(token, asker.place, tokio::time::Instant::now()) {
+        return picture(front, held).await.unwrap_or_else(nothing);
+    }
     // Taken in one step, before anything is waited for: of two requests with one token, one reads.
     let Some(held) = transfers.take(token, asker.place) else {
         // The window hears on its socket how a download goes, and why it does not.
@@ -63,6 +68,27 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
     ];
     (headers, body).into_response()
+}
+
+/// The pictures read at once, across every window: each is held whole, 2 MiB at most.
+pub(super) const PICTURES_AT_ONCE: usize = 4;
+
+/// A plugin's picture (ADR 0074), for an `<img>` of the window that asked. They wait for each other rather than be
+/// refused: a page asks for one of each plugin at once.
+async fn picture(front: &Front, held: Held<PictureFile>) -> Option<Response> {
+    let _slot = tokio::select! {
+        biased;
+        () = held.outbox.closed() => return None,
+        slot = front.pictures.acquire() => slot.ok()?,
+    };
+    // A device removed while it waited.
+    let may = held.outbox.may(Capability::PluginRead, &Target::None);
+    let bytes = tokio::task::spawn_blocking(move || may.then(|| held.of.bytes()).flatten()).await.ok()??;
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static("image/png")),
+        (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
+    ];
+    Some((headers, bytes).into_response())
 }
 
 /// A download's answer.

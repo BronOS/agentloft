@@ -2936,7 +2936,21 @@ secrets: number,
  */
 signIns: number, };
 
-export type PluginInfo = { id: PluginId, name: string, version: string, author?: string, icon?: CoreIcon, description?: string, scope: PluginScope, source: PluginSource, 
+export type PictureKind = "card" | "screenshot";
+
+export type Picture = { width: number, height: number, 
+/**
+ * Changes with the picture's bytes.
+ */
+revision: string, };
+
+export type Pictures = { card?: Picture, screenshot?: Picture, };
+
+export type PluginInfo = { id: PluginId, name: string, version: string, author?: string, icon?: CoreIcon, 
+/**
+ * Its preview images; absent when it has none.
+ */
+pictures?: Pictures, description?: string, scope: PluginScope, source: PluginSource, 
 /**
  * RFC 3339.
  */
@@ -3011,7 +3025,23 @@ export type PluginBundledParams = Record<symbol, never>;
 
 export type PluginBundledResult = { plugins: Array<BundledPlugin>, };
 
-export type BundledPlugin = { id: PluginId, name: string, version: string, icon?: CoreIcon, };
+export type BundledPlugin = { id: PluginId, name: string, version: string, icon?: CoreIcon, 
+/**
+ * Its preview images; absent when it has none.
+ */
+pictures?: Pictures, };
+
+export type PluginPictureParams = { 
+/**
+ * An installed plugin, or one that comes with agentloft and waits for its approval.
+ */
+plugin: PluginId, kind: PictureKind, };
+
+export type PluginPictureResult = { 
+/**
+ * For one `GET /d/<token>`, within 60 s, while this connection lives. Never shown, never kept.
+ */
+token: string, };
 
 export type PluginLinkParams = { 
 /**
@@ -3789,6 +3819,8 @@ export type Methods = {
   "plugin.list": { params: PluginListParams; result: PluginListResult };
   /** The plugins that come with agentloft and are not approved yet. Requires `plugin.read`. */
   "plugin.bundled": { params: PluginBundledParams; result: PluginBundledResult };
+  /** A token for the bytes of one of a plugin's pictures, checked again as they are sent. Requires `plugin.read`. */
+  "plugin.picture": { params: PluginPictureParams; result: PluginPictureResult };
   /** Stage a plugin from a folder on this machine (the trusted device and the local shell only). Requires `plugin.link`. */
   "plugin.link": { params: PluginLinkParams; result: Staged };
   /** Fetch and check a plugin from git or the index, ready for approval; installs nothing. Requires `plugin.install`. */

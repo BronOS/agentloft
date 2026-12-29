@@ -1,6 +1,6 @@
 //! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
 //! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save or a piece of
-//! an upload.
+//! an upload. A plugin's picture (ADR 0074) goes by `/d/` as well.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +11,7 @@ use tokio::time::Instant;
 use crate::auth::front_door::Place;
 use crate::files::watch::Watching;
 use crate::outbox::Outbox;
+use crate::plugins::pictures::PictureFile;
 use crate::plugins::ports::Fence;
 use crate::ports::{Fanout, FilePanes, SaveTemps};
 use crate::router::ConnectionId;
@@ -28,6 +29,9 @@ use read::Reading;
 use tokens::{Held, Tokens};
 use write::Writing;
 
+/// The pictures one window may be about to fetch: a page that lists every plugin asks for all of them at once.
+const PICTURES_PER_CONNECTION: usize = 512;
+
 /// A sign in a name that nobody sees, or that turns the text around it: never shown, written or typed as it is.
 fn unseen(c: char) -> bool {
     c.is_control() || is_invisible(c)
@@ -40,6 +44,8 @@ pub struct Transfers {
     pub watching: Watching,
     reads: Tokens<Reading>,
     writes: Tokens<Writing>,
+    /// Each a file that is read whole, and only when its request comes.
+    pub pictures: Tokens<PictureFile>,
     pub downloads: download::Downloads,
     pub uploads: upload::Uploads,
     pub drops: drops::Drops,
@@ -64,6 +70,7 @@ impl Transfers {
             watching,
             reads: Tokens::default(),
             writes: Tokens::default(),
+            pictures: Tokens::at_most(PICTURES_PER_CONNECTION),
             downloads: Default::default(),
             uploads,
             drops: Default::default(),
@@ -138,6 +145,7 @@ impl Transfers {
     pub fn disconnected(&self, connection: ConnectionId) {
         self.reads.forget(connection);
         self.writes.forget(connection);
+        self.pictures.forget(connection);
         self.downloads.disconnected(connection);
         self.uploads.disconnected(connection);
     }
