@@ -90,8 +90,13 @@ async function started(kept: Record<string, string> = {}) {
     set: (more: object) => onSettings(settings = { ...settings, ...more }),
   }
 }
+const listed = (p: { call: (method: string) => Promise<{ total: number; state: { state: string; text: string } }> }) => p.call('snapshot')
 const KEPT = { account: JSON.stringify({ clientId: ID, grant: 'G-1' }) }
-const settle = () => new Promise((go) => setTimeout(go, 20))
+/** Until it is so. The stand-in reads a file for each answer, and how long that takes is this computer's business. */
+async function until(what: string, so: () => boolean | Promise<boolean>) {
+  for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((go) => setTimeout(go, 2))) if (await so()) return
+  throw new Error(`never: ${what}`)
+}
 
 Deno.test('the stand-in has the exports of the real one', async () => {
   assertEquals([API, AUTH_URL.startsWith('http://accounts.google.com/')], ['https://gmail.googleapis.com', true])
@@ -107,7 +112,7 @@ Deno.test('Sign in answers at once, and the page is told when it is done', async
   const { account } = await p.ask({ do: 'signIn' })
   assertEquals([account.state, p.asked.length], ['waiting', 1])
   p.asked[0]!.done(token('AT-1'))
-  await settle()
+  await until('signed in, with a list', async () => (await listed(p)).state.state === 'ok' && (await listed(p)).total > 0)
   assertEquals(p.posted.at(-1), { account: { state: 'signedIn', email: 'sam@harbor.example', hasClient: true, problem: null } })
   assertEquals((await p.ask({ do: 'signOut' })).account.state, 'signedOut')
   assertEquals(p.secrets.size, 0)
@@ -115,8 +120,7 @@ Deno.test('Sign in answers at once, and the page is told when it is done', async
 
 Deno.test('a sign-in kept from before is looked at when the backend starts', async () => {
   const p = await started({ account: JSON.stringify({ clientId: ID, grant: 'G-1' }) })
-  await settle()
-  assertEquals((await p.ask({ do: 'look' })).account.email, 'sam@harbor.example')
+  await until('the address is known', async () => (await p.ask({ do: 'look' })).account.email === 'sam@harbor.example')
 })
 
 Deno.test('a message that asks nothing it knows changes nothing', async () => {
@@ -144,7 +148,7 @@ Deno.test('the read mark goes to the thread, and a thread that is gone says so',
 
 Deno.test('Inbox takes the list, marks and reads a mail, and hears of it in every project', async () => {
   const p = await started(KEPT)
-  await settle()
+  await until('the list is read', async () => (await listed(p)).total === 3 && (await listed(p)).state.text === '')
   const page = await p.call('snapshot')
   assertEquals(page.items.map((i: { title: string }) => i.title), ['Your invoice for December', 'Re: The deploy is off until Monday', 'Lunch'])
   assertEquals([page.total, page.state.state], [3, 'ok'])
@@ -154,32 +158,29 @@ Deno.test('Inbox takes the list, marks and reads a mail, and hears of it in ever
   assertEquals((await p.call('content', { id, rev })).parts.length, 2)
   const told = p.events.length
   assertEquals(await p.call('setRead', { ids: [id], read: !page.items[1].read }), { done: [id], refused: [] })
-  await settle()
+  await until('both projects heard', () => p.events.length >= told + 2)
   assertEquals(p.events.slice(told).map((e) => e.event), ['items', 'items'])
   await plugin.deactivate?.()
   // What is kept has no text of a mail.
   assertEquals([p.marks.has('list'), JSON.stringify([...p.marks.values()]).includes('look at the retry')], [true, false])
   assertEquals(p.logged, [])
   assertEquals((await p.ask({ do: 'signOut' })).account.state, 'signedOut')
-  await settle()
-  assertEquals([[...p.marks.keys()].filter((k) => k === 'list' || k.startsWith('part/')), (await p.call('snapshot')).total], [[], 0])
+  assertEquals((await p.call('snapshot')).total, 0)
+  await until('nothing is kept', () => ![...p.marks.keys()].some((k) => k === 'list' || k.startsWith('part/')))
 })
 
 Deno.test('a label that is missing is on the settings page and in the state', async () => {
   const p = await started(KEPT)
-  await settle()
   p.set({ from: 'label', label: 'Wrok' })
-  await settle()
-  assertEquals((await p.ask({ do: 'look' })).account.problem.title, 'Gmail has no label “Wrok”')
+  await until('it is said', async () => (await p.ask({ do: 'look' })).account.problem?.title === 'Gmail has no label “Wrok”')
   assertEquals((await p.call('snapshot')).state.text, 'Gmail has no label “Wrok”')
   p.set({ label: 'work/clients' })
-  await settle()
+  await until('its list', async () => (await listed(p)).total === 1)
   assertEquals([(await p.ask({ do: 'look' })).account.problem, (await p.call('snapshot')).total], [null, 1])
 })
 
 Deno.test('a guest gets nothing, whichever plugin the call came through; open is not there yet', async () => {
   const p = await started(KEPT)
-  await settle()
   for (const from of [{ principal: { kind: 'plugin', plugin: 'agentloft.inbox' }, guest: 'read' }, { principal: { kind: 'guest' } }]) {
     for (const method of ['describe', 'snapshot', 'setRead', 'content', 'signIn', 'open']) {
       assertEquals((await p.call(method, {}, from).catch((e) => e)).code, 'refused')
@@ -191,11 +192,9 @@ Deno.test('a guest gets nothing, whichever plugin the call came through; open is
 
 Deno.test('Inbox starts the sign-in, and a sync says how it ended', async () => {
   const p = await started()
-  await settle()
   const told = p.events.length
   assertEquals((await p.call('signIn')).started, true)
   assertEquals(p.asked.length, 1)
   p.asked[0]!.done(token('AT-1'))
-  await settle()
-  assertEquals(p.events.slice(told).filter((e) => e.event === 'sync').at(-1)!.data.state!.state, 'ok')
+  await until('a sync', () => p.events.slice(told).filter((e) => e.event === 'sync').at(-1)?.data.state?.state === 'ok')
 })

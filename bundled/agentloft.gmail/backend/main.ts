@@ -25,6 +25,7 @@ export default definePlugin({
         source.accountChanged()
         tell()
       },
+      held: (ms: number) => source.hold(ms),
     })
     const refusal = (code: string, message: string, more?: object) => new AgentloftError(code as ErrorCode, message, more)
     const source = new Source({
@@ -36,10 +37,11 @@ export default definePlugin({
       changed: () => tell(),
       refusal,
     })
-    /** What the page shows: the account, or else what is wrong with which mail is taken. */
+    /** What the page shows: the account's problem, or else why no mail comes. */
     const status = () => {
       const s = account.status()
-      return { ...s, problem: s.problem ?? (s.state === 'signedIn' ? source.problem : null) }
+      const here = s.state === 'signedIn' ? source.problem : null
+      return { ...s, problem: s.problem && s.problem.why !== here?.why ? s.problem : here }
     }
     const tell = () => {
       for (const p of pages) p.post({ account: status() }).catch(() => {})

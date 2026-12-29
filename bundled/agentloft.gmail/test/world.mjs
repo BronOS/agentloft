@@ -77,7 +77,7 @@ const worlds = new Map()
 globalThis.fetch = (url, init) => worlds.get(/AT-(\w+)/.exec(init.headers.authorization)[1])(url, init)
 
 let count = 0
-export function world({ mailbox = new Mailbox(), values = {}, store = new Store(), kept = { clientId: ID, grant: 'G-1', email: 'sam@harbor.example', owner: 'O-0' }, projects = ['p1'], clock = new Clock() } = {}) {
+export function world({ mailbox = new Mailbox(), values = {}, store = new Store(), kept = { clientId: ID, grant: 'G-1', email: 'sam@harbor.example', owner: 'O-0' }, projects = ['p1'], clock = new Clock(), quota = 6_000 } = {}) {
   const token = `w${++count}`
   const r = rig({ kept })
   const w = {
@@ -99,6 +99,8 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
   }
   mailbox.now = clock.now
   mailbox.email ||= 'sam@harbor.example'
+  // Google's own unless a test says otherwise.
+  mailbox.quota = quota
   Object.defineProperty(r, 'now', { get: clock.now })
   r.refresh = async () => r.token(`AT-${token}`)
   worlds.set(token, async (url, init) => {
@@ -106,10 +108,10 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     const [, id, modify] = /threads\/([^/]+)(\/modify)?$/.exec(u.pathname) ?? []
     const call = { name: modify ? 'modify' : id ? (u.searchParams.get('format') === 'full' ? 'whole' : 'thread') : u.pathname.split('/').at(-1), id, at: clock.run, body: init.body, page: u.searchParams.get('pageToken') }
     w.asked.push(call)
-    const instead = await w.before(call)
+    const instead = await w.before({ ...call, url, init })
     init.signal?.throwIfAborted()
     const answer = instead ?? mailbox.answer(url, init)
-    const later = await w.after(call)
+    const later = await w.after({ ...call, init, answer })
     init.signal?.throwIfAborted()
     return later ?? answer
   })
@@ -130,6 +132,7 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     random: () => 0,
   })
   r.changed = () => w.source.accountChanged()
+  r.held = (ms) => w.source.hold(ms)
   w.readers = Object.fromEntries(projects.map((p) => [p, new Reader(async (_, args) => JSON.parse(JSON.stringify(w.source.snapshot(args))))]))
   w.reader = w.readers[projects[0]]
   /** Until nothing moves any more without the clock. */
@@ -147,6 +150,8 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     await w.settle()
     while (clock.next(end)) await w.settle()
   }
+  /** Until the list is no longer in doubt after news: from here on only the regular looks are left. */
+  w.calm = () => w.pass(90_000)
   w.set = (more) => {
     Object.assign(w.values, more)
     w.source.settings(w.values)
@@ -165,7 +170,7 @@ export function world({ mailbox = new Mailbox(), values = {}, store = new Store(
     if (stop) await w.source.stop()
     const next = new Clock()
     next.wall = clock.wall
-    return world({ mailbox, store, values: w.values, kept: JSON.parse(r.kept), projects, clock: next })
+    return world({ mailbox, store, values: w.values, kept: JSON.parse(r.kept), projects, clock: next, quota })
   }
   w.names = () => w.asked.map((a) => a.name)
   w.count = (name) => w.asked.filter((a) => a.name === name).length

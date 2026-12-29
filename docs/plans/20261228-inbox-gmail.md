@@ -205,6 +205,11 @@ Calendar; the `aloft gmail` commands. The mock-up's groups Now, Today and so on 
 - [x] events go to each project where Gmail is on, only what changed, many items in one event; past 100 changed items one
       `sync` in their place; an event refused as `limited` ends in a `sync` too, never in a lost change
 - [x] tests: paging of 1,000 items, a mail that changes while it is marked, two marks at once
+- [x] ➕ from the review: what may be wrong is in doubt and is read again by itself, soon and then ever less often
+      (`backend/doubt.js`), for a thread as for the list; one thread Gmail never gives holds up no other; the state is never `ok`
+      while looks are held back, and has `until`; the pace knows of the minute before a restart; unread mail is read first;
+      `from.address` only when there is one and no other; `test/random.test.mjs` has events in any order and compares the list with
+      the mailbox
 - [x] suites green
 
 ### Task 7: Gmail: showing one mail [model: opus]

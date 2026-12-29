@@ -23,6 +23,9 @@ export class Keep {
   #parts = new Map()
   /** The head is one written or taken up here, not somebody else's. */
   #mine = false
+  /** Parts of a writing that failed. They go before the next one, so that however many fail, one lot is left. */
+  #stray = new Set()
+  #warned = false
   #line = Promise.resolve()
   /** Names of parts are never used again, whatever the clock and a restart do. */
   #run = crypto.randomUUID().slice(0, 13)
@@ -79,7 +82,13 @@ export class Keep {
       for (const e of entries) parts[partOf(e.id)].push(e)
       const next = new Map()
       const old = []
+      const written = []
       try {
+        for (const key of this.#stray) {
+          if (!still()) return false
+          await store.delete(key)
+          this.#stray.delete(key)
+        }
         for (const [n, list] of parts.entries()) {
           const had = this.#parts.get(n)
           const json = JSON.stringify(list)
@@ -89,6 +98,8 @@ export class Keep {
             if (!list.length) continue
             if (!still()) return false
             const key = `${PART}${n}/${this.#run}-${++this.#n}`
+            // Before it is there: a writing that fails may have got through.
+            written.push(key)
             await store.set(key, list)
             next.set(n, { key, json })
           }
@@ -96,9 +107,12 @@ export class Keep {
         if (!still()) return false
         await store.set(HEAD, { ...head, parts: Array.from({ length: PARTS }, (_, n) => next.get(n)?.key ?? null) })
       } catch {
-        this.#o.warn('The list cannot be kept. It is read again after a restart.')
+        for (const key of written) this.#stray.add(key)
+        if (!this.#warned) this.#o.warn('The list cannot be kept. It is read again after a restart.')
+        this.#warned = true
         return false
       }
+      this.#warned = false
       this.#parts = next
       this.#mine = true
       for (const key of old) await store.delete(key).catch(() => {})
@@ -142,6 +156,7 @@ export class Keep {
       for (const { key } of keys) if (!named.has(key)) await store.delete(key)
       after = next
     } while (after)
+    this.#stray.clear()
   }
 
   #inLine(work) {

@@ -25,7 +25,10 @@ export class Mailbox {
   pageSize = 500
   /** Every call: { name, units, … }. */
   asked = []
-  /** Units a minute, after which it is 403 `userRateLimitExceeded`; none by default. */
+  /**
+   * Units in any minute, by `now`, after which it is 403 `userRateLimitExceeded`: Google has 6,000. What is refused counts too
+   * (https://developers.google.com/workspace/gmail/api/reference/quota). None by default.
+   */
   quota = Infinity
   #threads = new Map()
   #labels = []
@@ -34,7 +37,8 @@ export class Mailbox {
   #at = 1000
   /** History ids below this are forgotten. */
   #oldest = 1000
-  #spent = 0
+  /** The last minute's calls: { at, units }. */
+  #spent = []
 
   /** Adds a thread, or puts another in its place: as `threads.get` answers it, without the history ids. */
   put(...threads) {
@@ -70,9 +74,16 @@ export class Mailbox {
     this.#history = []
   }
 
-  /** A new minute. */
-  minute() {
-    this.#spent = 0
+  /** The mailbox as it is now, which later changes do not touch: for an answer that is behind. */
+  copy() {
+    const old = new Mailbox()
+    Object.assign(old, { email: this.email, now: this.now, pageSize: this.pageSize })
+    old.#threads = new Map(this.#threads)
+    old.#labels = this.#labels
+    old.#history = [...this.#history]
+    old.#at = this.#at
+    old.#oldest = this.#oldest
+    return old
   }
 
   #change(id, thread) {
@@ -93,8 +104,10 @@ export class Mailbox {
     const units = UNITS[name]
     if (units === undefined || method !== (modify ? 'POST' : 'GET')) return no(404, 'notFound')
     this.asked.push({ name, units, ...(id ? { id } : {}), ...(q.size ? { q: q.toString() } : {}) })
-    this.#spent += units
-    if (this.#spent > this.quota) return no(403, 'userRateLimitExceeded')
+    const at = this.now()
+    this.#spent = this.#spent.filter((s) => at - s.at < 60_000)
+    this.#spent.push({ at, units })
+    if (this.#spent.reduce((n, s) => n + s.units, 0) > this.quota) return no(403, 'userRateLimitExceeded')
     if (modify) return this.#modify(id, JSON.parse(body))
     if (id) return this.#get(id, q)
     if (path === 'profile') return json(200, { emailAddress: this.email, messagesTotal: 9, threadsTotal: this.#threads.size, historyId: String(this.#at) })
@@ -117,14 +130,15 @@ export class Mailbox {
   #list(q) {
     const labels = q.getAll('labelIds')
     const words = (q.get('q') ?? '').split(' ').filter(Boolean)
+    const has = (m, l) => (m.labelIds ?? []).includes(l)
     const tests = words.map((w) => {
       const days = /^newer_than:(\d+)d$/.exec(w)?.[1]
       if (days) return (m) => Number(m.internalDate) > this.now() - Number(days) * DAY
       // The Primary tab: what is in none of the others.
       if (w === 'category:primary') return (m) => !(m.labelIds ?? []).some((l) => /^CATEGORY_(?!PERSONAL)/.test(l))
+      if (w === 'is:unread') return (m) => has(m, 'UNREAD')
       throw new Error(`the stand-in does not know ${w}`)
     })
-    const has = (m, l) => (m.labelIds ?? []).includes(l)
     const found = (m) => !has(m, 'SPAM') && !has(m, 'TRASH') && labels.every((l) => has(m, l)) && tests.every((t) => t(m))
     const newest = (t) => Math.max(...t.messages.map((m) => Number(m.internalDate) || 0))
     const all = [...this.#threads.values()].filter((t) => t.messages.some(found)).sort((a, b) => newest(b) - newest(a))

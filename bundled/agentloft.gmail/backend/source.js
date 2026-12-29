@@ -4,27 +4,36 @@
 //   waits for a sign-in, with no timer at all. What Gmail refuses makes it wait longer each time.
 // - What it holds belongs to one account (`account.owner`). When that changes the list is gone at once, here and then in the
 //   storage; what was asked for the old account ends as `cancelled`, and its answer goes nowhere.
+// - What may be wrong is in doubt (`#doubts`, doubt.js) and is read again by itself, soon and then ever less often: a thread that
+//   was marked, or whose answer failed or was old, and the list after any news. No single answer is the last word.
 // - What Gmail said last (`#box`) and the person's marks on their way (`readstate.js`) are two things: an item shows the mark,
 //   and a look changes what is under it.
 
+import { whyFailed } from './account.js'
+import { Doubts, LIST } from './doubt.js'
 import { Feed } from './feed.js'
 import { GmailError } from './http.js'
 import { Keep } from './keep.js'
-import { background, CEILING, lanes, Latch, Pace, UNITS } from './limit.js'
+import { background, CEILING, lanes, Latch, MINUTE, Pace, UNITS } from './limit.js'
 import { messageText } from './mime.js'
-import { cut, isKept, itemOf, keptOf, MAX } from './model.js'
+import { clean, cut, isKept, itemOf, keptOf, MAX } from './model.js'
 import { poll } from './poll.js'
 import { Marks } from './readstate.js'
 import { say } from './words.js'
 
-const MINUTE = 60_000
-/** Every so many looks the whole list, and at the first after a start: a thread leaves it by its age, without a change at Gmail. */
+/** The whole list at the first look, then every so many looks or so long after the last time: a thread leaves it by its age,
+ * without a change at Gmail, and this is the end of whatever else was missed. */
 const WHOLE_EVERY = 10
+const WHOLE_MS = 20 * MINUTE
+/** After news the list is taken again so often, the last time some 80 s later: a search may know of a change after the history. */
+const LIST_AGAIN = 4
+/** So often is an answer about a thread not taken because the list knows of a later change; then it is what Gmail has to say. */
+const OLD_ANSWERS = 3
 /** The first wait after a failure, doubled each time up to the last one. Google asks for a second at least, then more each time:
  * https://developers.google.com/workspace/gmail/api/guides/handle-errors#exponential-backoff */
 const RETRY = { network: 30_000, busy: MINUTE, other: 5 * MINUTE }
 const RETRY_MAX = { network: 10 * MINUTE, busy: 60 * MINUTE, other: 60 * MINUTE }
-/** A mark nobody knows the end of is looked up this soon. */
+/** After an answer that works again, so long after the failure at the earliest. */
 const SOON_MS = 10_000
 const KEEP_AFTER_MS = 2_000
 const SHOW_EVERY_MS = 500
@@ -51,7 +60,7 @@ const whyOf = (e) => {
 /** The settings that say which mail, from what is saved. */
 export function scopeOf(values) {
   const from = ['primary', 'label'].includes(values?.from) ? values.from : 'inbox'
-  const label = from === 'label' && typeof values.label === 'string' ? values.label.trim().slice(0, 300) : ''
+  const label = from === 'label' && typeof values.label === 'string' ? clean(values.label, 300) : ''
   return { from, label, days: [3, 7, 30].includes(Number(values?.days)) ? Number(values.days) : 7 }
 }
 const placeOf = (scope) => (scope.from === 'label' ? scope.label : 'Inbox')
@@ -91,18 +100,24 @@ export class Source {
   #filling = false
   /** `noLabel` or `pickLabel`. */
   #problem = null
+  /** Why no look is made just now, { why, until }: until the next one goes well. */
+  #trouble = null
 
   /** Rounds that make one look: where the first one began, and the threads read since. */
   #cycle = null
-  /** Threads whose read state came beside a mark, to be read again whatever the list says; and those that cannot be read, with
-   * the history that was read. */
-  #doubt = new Set()
-  #spoiled = new Map()
+  #doubts
+  /** What the last lists had no longer. A list may leave out a thread by mistake; when it is back, it is not read again. */
+  #aside = new Map()
   #looks = 0
+  #wholeAt = 0
   #force = true
   #due = 0
   #failed = 0
+  #failedAt = 0
+  /** The account's own problem stops all calls, by the last that was heard. */
+  #accountStops = false
   #looking = null
+  #stopped = false
   #unkept = false
   #wasSignedIn = false
 
@@ -116,6 +131,7 @@ export class Source {
     this.#o = { random: Math.random, ...o }
     const { time, emit, storage, warn } = this.#o
     this.#pace = new Pace(time)
+    this.#doubts = new Doubts(time)
     this.#latch = new Latch(time)
     this.#keepLatch = new Latch(time)
     this.#keep = new Keep({ store: storage, time, warn })
@@ -125,6 +141,8 @@ export class Source {
       done: (id, read) => {
         const kept = this.#box.get(id)
         if (kept) this.#box.set(id, { ...kept, read })
+        // A mail may have come in the thread since Gmail took the mark, and may have been read here already.
+        this.#recheck(id)
       },
       changed: () => this.#show(),
     })
@@ -146,10 +164,23 @@ export class Source {
     const { account } = this.#o
     if (this.#owner !== undefined && account.owner !== this.#owner) this.#clear()
     // What the last sign-in was refused is not held against a new one.
-    if (account.signedIn && !this.#wasSignedIn) this.#due = this.#failed = 0
+    if (account.signedIn && !this.#wasSignedIn) {
+      this.#due = this.#failed = 0
+      if (!this.#pace.held()) this.#trouble = null
+    }
     this.#wasSignedIn = account.signedIn
+    // Gmail answers again, whoever asked: no need to wait the failure out.
+    const stops = STOPS.has(account.status().problem?.why)
+    if (this.#accountStops && !stops && this.#failed) this.#due = Math.min(this.#due, this.#failedAt + SOON_MS)
+    this.#accountStops = stops
     this.#tell()
     this.#latch.wake()
+  }
+
+  /** Gmail asks to be left alone for so long, whatever it was asked for. */
+  hold(ms) {
+    this.#pace.hold(ms)
+    this.#heldUp('wait', this.#pace.held())
   }
 
   settings(values) {
@@ -184,12 +215,15 @@ export class Source {
 
   /** Keeps what is not kept yet: the plugin stops. */
   async stop() {
+    this.#stopped = true
     this.#looking?.abort()
+    this.#unkept = true
     await this.#keepNow()
   }
 
-  /** What is wrong with which mail is taken, in words for the settings page. */
+  /** Why no mail comes, in words for the settings page; `until`: when the next look is, if it is known. */
   get problem() {
+    if (this.#trouble) return { ...say(this.#trouble.why), until: this.#trouble.until }
     return this.#problem && say(this.#problem, { label: this.#settings?.scope.label })
   }
 
@@ -223,12 +257,14 @@ export class Source {
     const done = []
     const refused = []
     const one = async (id) => {
+      const there = this.#box.has(id)
       try {
-        if (!this.#box.has(id)) throw new GmailError('notFound', 'It is not in the list.')
+        if (!there) throw new GmailError('notFound', 'It is not in the list.')
         await this.#own(() => this.#marks.set(id, read))
         done.push(id)
       } catch (e) {
-        if (e?.kind === 'network' || e?.kind === 'busy' || e?.kind === 'notFound') this.#lookSoon()
+        // Gmail may have taken it all the same.
+        if (there && e?.kind !== 'cancelled') this.#recheck(id)
         const [reason, text] = whyOf(e)
         refused.push({ id, reason, text })
       }
@@ -292,11 +328,12 @@ export class Source {
       if (p) return line('signedOut', p.title, p.why)
       return s.hasClient ? line('signedOut', 'Not signed in to Google.') : line('signedOut', 'Your Google app is not set up yet.', 'setUp')
     }
-    if (p && STOPS.has(p.why)) return line('error', p.title, p.why)
+    const stop = p && STOPS.has(p.why) ? p : this.#trouble && say(this.#trouble.why)
+    if (stop) return { ...line('error', stop.title, stop.why), ...(this.#trouble ? { until: this.#trouble.until } : {}) }
     if (this.#problem) return line('error', this.problem.title, this.#problem)
     if (s.state === 'waiting') return line('ok', waiting, 'waiting')
     if (p) return line('ok', p.title, p.why)
-    return line('ok', this.#filling ? 'Reading your mail for the first time.' : this.#capped ? 'Only the newest 1,000 are here.' : '')
+    return line('ok', this.#filling || !at ? 'Reading your mail for the first time.' : this.#capped ? 'Only the newest 1,000 are here.' : '')
   }
 
   #setProblem(why) {
@@ -306,6 +343,31 @@ export class Source {
     this.#o.changed()
   }
 
+  /** No look for so long: it is said, with the time of the next one. */
+  #heldUp(why, ms) {
+    const { time, changed } = this.#o
+    this.#due = Math.min(this.#due, time.steady() + ms)
+    this.#trouble = { why, until: new Date(time.now() + ms).toISOString() }
+    this.#tell()
+    changed()
+  }
+
+  #heldNoMore() {
+    if (!this.#trouble) return
+    this.#trouble = null
+    this.#tell()
+    this.#o.changed()
+  }
+
+  /** What is here of a thread may be wrong by now: it is read again soon, also after a restart. */
+  #recheck(id) {
+    const kept = this.#box.get(id)
+    if (kept) this.#box.set(id, { ...kept, history: '' })
+    this.#aside.delete(id)
+    this.#doubts.raise(id)
+    this.#latch.wake()
+  }
+
   /** The account is another: nothing of the last one stays. */
   #clear() {
     this.#looking?.abort()
@@ -313,13 +375,14 @@ export class Source {
     this.#marks.clear()
     this.#box.clear()
     this.#names.clear()
-    this.#doubt.clear()
-    this.#spoiled.clear()
+    this.#doubts.clear()
+    this.#aside.clear()
     this.#scope = this.#since = this.#at = this.#cycle = null
     this.#capped = this.#filling = this.#unkept = false
     this.#force = true
     this.#failed = this.#due = 0
     this.#problem = null
+    if (!this.#pace.held()) this.#trouble = null
     this.#feed.set([])
     // In the storage too, whatever comes next.
     void this.#own(() => this.#keep.drop())
@@ -336,6 +399,11 @@ export class Source {
       if (this.#owner !== undefined) this.#clear()
       this.#owner = owner
       if (kept) this.#take(kept)
+      else {
+        // Before Gmail is asked: a stop from here on must leave word that this minute may be used up.
+        this.#unkept = true
+        void this.#keepNow()
+      }
       this.#tell()
       return
     }
@@ -343,7 +411,10 @@ export class Source {
 
   #take({ head, entries }) {
     this.#feed.after(head.list)
-    this.#scope = scopeOf(head.scope)
+    this.#scope = head.scope ? scopeOf(head.scope) : null
+    this.#filling = head.filling === true
+    const left = Math.min(Number(head.minute?.until) - this.#o.time.now(), MINUTE + KEEP_AFTER_MS)
+    if (left > 0 && head.minute.units > 0) this.#pace.before(Math.min(head.minute.units, CEILING.mark), left)
     this.#names = new Map(Array.isArray(head.names) ? head.names.filter((n) => Array.isArray(n) && n.every((x) => typeof x === 'string')) : [])
     this.#at = typeof head.at === 'string' ? head.at : null
     for (const k of entries.filter(isKept)) this.#box.set(k.id, k)
@@ -355,13 +426,15 @@ export class Source {
 
   async #lookOn() {
     const { account, time } = this.#o
-    for (;;) {
+    while (!this.#stopped) {
       await this.#adopt()
       if (this.#owner === undefined || !account.signedIn || !this.#settings) {
         await this.#latch.wait()
         continue
       }
-      const wait = Math.max(this.#due - time.steady(), this.#pace.held())
+      // While looks fail, what is in doubt waits as all does.
+      const due = this.#failed ? this.#due : Math.min(this.#due, this.#doubts.next())
+      const wait = Math.max(due - time.steady(), this.#pace.held())
       if (wait > 0) {
         await this.#latch.wait(wait)
         continue
@@ -375,14 +448,26 @@ export class Source {
     const { time } = this.#o
     const { scope, every } = this.#settings
     const mine = (this.#looking = new AbortController())
-    const force = this.#force || Boolean(this.#cycle) || this.#doubt.size > 0 || this.#looks + 1 >= WHOLE_EVERY || !same(scope, this.#scope)
+    const now = time.steady()
+    const force =
+      this.#force ||
+      Boolean(this.#cycle) ||
+      this.#doubts.next() <= now ||
+      this.#looks + 1 >= WHOLE_EVERY ||
+      now - this.#wholeAt >= WHOLE_MS ||
+      !same(scope, this.#scope)
     this.#force = false
     if (scope.from === 'label' && !scope.label) {
+      this.#failed = 0
+      this.#heldNoMore()
       this.#without('pickLabel', scope)
+      // Nobody else would find out that Gmail answers again.
+      if (this.#accountStops) void this.#own(() => this.#o.account.check())
       this.#due = time.steady() + every
       return
     }
-    const cycle = (this.#cycle ??= { since: undefined, seen: new Set() })
+    const cycle = (this.#cycle ??= { since: undefined, news: false, seen: new Set() })
+    const read = cycle.seen.size
     const here = () => {
       if (mine.signal.aborted) throw cancelled()
     }
@@ -400,6 +485,8 @@ export class Source {
       })
       here()
       this.#failed = 0
+      // Gmail may have asked a mark to wait meanwhile.
+      if (!this.#pace.held()) this.#heldNoMore()
       if (r.looked === 'noLabel') this.#without('noLabel', scope)
       else {
         this.#at = new Date(time.now()).toISOString()
@@ -409,8 +496,9 @@ export class Source {
           this.#looks++
           this.#since = r.since
         } else {
-          // A thread is read once in all the rounds, so what changed since the first one is for the next look.
+          // From where the first round began: what changed in between is looked for again.
           cycle.since ??= r.since
+          cycle.news ||= r.news
           this.#capped = r.capped
           if (r.more) {
             this.#tell()
@@ -421,25 +509,45 @@ export class Source {
           this.#cycle = null
           this.#filling = false
           this.#looks = 0
+          this.#wholeAt = time.steady()
           this.#force = !r.whole
+          this.#listTaken(cycle.news)
           this.#marks.forget()
         }
         this.#tell()
         this.#unkept = true
         this.#keepLatch.wake()
       }
-      this.#due = Math.min(this.#due > time.steady() ? this.#due : Infinity, time.steady() + every)
+      // As it is set by now, and no later than Gmail lets it.
+      this.#due = time.steady() + Math.min(this.#settings.every, this.#pace.held() || Infinity)
+      this.#doubts.putOff()
     } catch (e) {
       // A look given up for another one, or for another account.
       if (mine.signal.aborted) return
       // What was read is kept, and the list tells the rest.
       this.#cycle = null
       this.#force ||= force
-      this.#due = time.steady() + this.#waitAfter(e)
+      // It got further than the last one: the next wait is a first one again.
+      if (cycle.seen.size > read) this.#failed = 0
+      const wait = this.#waitAfter(e)
+      this.#failedAt = time.steady()
+      this.#due = this.#failedAt + wait
+      this.#doubts.putOff()
+      if (e?.kind !== 'cancelled') this.#heldUp(whyFailed(e) ?? 'odd', Math.max(wait, this.#pace.held()))
     } finally {
       if (this.#looking === mine) this.#looking = null
       this.#show()
     }
+  }
+
+  /** After news the list is in doubt for a while; without any it settles. */
+  #listTaken(news) {
+    if (news) {
+      this.#doubts.settle(LIST)
+      this.#doubts.raise(LIST)
+    } else if (this.#doubts.tries(LIST) >= LIST_AGAIN - 1) this.#doubts.settle(LIST)
+    else if (this.#doubts.has(LIST)) this.#doubts.failed(LIST)
+    if (!this.#doubts.has(LIST)) this.#aside.clear()
   }
 
   /** How long to leave Gmail alone after a failure: longer each time, a little different on each computer. */
@@ -453,11 +561,13 @@ export class Source {
   /** What a look finds, as it comes. */
   #listener(scope, cycle, signal) {
     const needs = (id, history) => {
-      if (cycle.seen.has(id)) return false
-      if (this.#doubt.has(id)) return true
-      if (this.#spoiled.has(id) && this.#spoiled.get(id) === history) return false
+      if (this.#doubts.has(id)) return this.#doubts.wants(id, history)
       const kept = this.#box.get(id)
-      return !kept || !history || kept.history !== history
+      if (!kept || kept.history !== history) return true
+      // Without a history nothing tells a change: once in all the rounds of a look.
+      if (!history) return !cycle.seen.has(id)
+      // Read before it was known whose mailbox it is.
+      return !kept.to && Boolean(this.#o.account.status().email)
     }
     // Not after each thread: a full inbox would be an event for every mail.
     let shown = this.#o.time.steady()
@@ -468,13 +578,25 @@ export class Source {
     }
     const found = {
       labels: (all) => (this.#names = new Map(all.filter((l) => l.own).map((l) => [l.id, l.name]))),
-      listed: (ids, whole) => {
-        const there = new Set(ids)
+      listed: (threads, whole) => {
         const moved = !same(scope, this.#scope)
-        if (whole || moved) for (const id of this.#box.keys()) if (!there.has(id)) this.#box.delete(id)
-        for (const set of [this.#doubt, this.#spoiled]) for (const id of set.keys()) if (!there.has(id)) set.delete(id)
+        for (const [id, history] of threads) {
+          const kept = this.#aside.get(id)
+          if (kept && kept.history === history && !this.#box.has(id)) this.#box.set(id, kept)
+          this.#aside.delete(id)
+        }
+        if (whole || moved) {
+          for (const [id, kept] of this.#box) {
+            if (threads.has(id)) continue
+            this.#box.delete(id)
+            this.#aside.set(id, kept)
+            // Too old by now, or left out by mistake: the next lists tell.
+            cycle.news = true
+          }
+          this.#doubts.only(threads)
+        }
         this.#scope = scope
-        this.#filling ||= !this.#box.size && ids.length > 0
+        this.#filling ||= !this.#box.size && threads.size > 0
         this.#setProblem(null)
         this.#show()
         this.#tell()
@@ -488,36 +610,31 @@ export class Source {
           // As one that cannot be read.
         }
         cycle.seen.add(id)
-        this.#doubt.delete(id)
-        if (!kept) {
-          this.#box.delete(id)
-          this.#spoiled.set(id, history)
-          return showNow()
-        }
-        this.#spoiled.delete(id)
+        const had = this.#box.get(id)
+        if (!kept) return this.#doubts.failed(id, history)
         if (!this.#marks.believes(id, beat)) {
-          kept.read = this.#box.get(id)?.read ?? kept.read
-          kept.history = ''
-          this.#doubt.add(id)
+          this.#box.set(id, { ...kept, read: had?.read ?? kept.read })
+          this.#recheck(id)
+        } else if (isOlder(thread.historyId, history) && this.#doubts.tries(id) < OLD_ANSWERS) {
+          this.#box.set(id, { ...(had ?? kept), history: '' })
+          this.#doubts.failed(id, history)
+        } else {
+          this.#box.set(id, kept)
+          this.#doubts.settle(id)
         }
-        this.#box.set(id, kept)
         showNow()
       },
-      lost: (id) => {
-        cycle.seen.add(id)
-        this.#doubt.delete(id)
+      // Gone, or not there yet: the list tells.
+      lost: (id, history) => {
         this.#box.delete(id)
+        this.#doubts.failed(id, history)
         showNow()
       },
-      spoiled: (id, history) => {
-        cycle.seen.add(id)
-        this.#doubt.delete(id)
-        this.#spoiled.set(id, history)
-      },
+      failed: (id, history) => this.#doubts.failed(id, history),
     }
     // An answer that came just before the look was given up is dropped with it: it may be about another account.
     const live = Object.entries(found).map(([name, take]) => [name, (...args) => (signal.aborted ? undefined : take(...args))])
-    return { needs, beat: () => this.#marks.beat(), ...Object.fromEntries(live) }
+    return { needs, tries: (id) => this.#doubts.tries(id), beat: () => this.#marks.beat(), ...Object.fromEntries(live) }
   }
 
   /** Which mail is meant cannot be said: a list of it that is there stays, one of other mail goes. */
@@ -530,13 +647,9 @@ export class Source {
       this.#feed.sync()
     }
     this.#cycle = this.#since = null
+    // Nothing is read until there is a list again, and then all that differs.
+    this.#doubts.clear()
     this.#setProblem(why)
-  }
-
-  /** After a mark nobody knows the end of: Gmail's history has it, if it was taken. Never sooner than a failure lets it. */
-  #lookSoon() {
-    if (!this.#failed) this.#due = Math.min(this.#due, this.#o.time.steady() + SOON_MS)
-    this.#latch.wake()
   }
 
   /** One call to Gmail for this account, when the pace has room for it. */
@@ -554,33 +667,41 @@ export class Source {
       if (!owner || account.owner !== owner || this.#owner !== owner) throw cancelled()
     }
     here()
-    try {
-      const alone = name === 'thread' || name === 'setUnread'
-      const answer = await account.call(name, args, { ...options, ...(signal ? { signal } : {}), alone })
-      here()
-      return answer
-    } catch (e) {
-      if (e?.kind === 'busy' && e.retryMs) this.#pace.hold(e.retryMs)
-      throw e
-    }
+    // For the word about this minute that is kept.
+    this.#unkept = true
+    this.#keepLatch.wake()
+    const alone = name === 'thread' || name === 'setUnread'
+    const answer = await account.call(name, args, { ...options, ...(signal ? { signal } : {}), alone })
+    here()
+    return answer
   }
 
   // Keeping
 
   async #keepOn() {
     const { time } = this.#o
-    for (;;) {
+    while (!this.#stopped) {
       await this.#keepLatch.wait()
       // Many changes are one writing.
       const until = time.steady() + KEEP_AFTER_MS
       while (time.steady() < until) await new Promise((go) => time.after(until - time.steady(), go))
-      await this.#keepNow()
+      if (!this.#stopped) await this.#keepNow()
     }
+  }
+
+  /**
+   * What the next start has to know of Google's minute. After a stop it is what was used. While the plugin runs it is all that a
+   * look may use: after a crash nobody knows what was asked since this was written.
+   */
+  #minute() {
+    const used = this.#pace.used()
+    const until = this.#o.time.now() + MINUTE
+    return this.#stopped ? { until, units: used } : { until: until + KEEP_AFTER_MS, units: Math.max(used, CEILING.list) }
   }
 
   async #keepNow() {
     const owner = this.#owner
-    if (!owner || !this.#unkept || !this.#scope) return
+    if (!owner || !this.#unkept) return
     this.#unkept = false
     const still = () => this.#owner === owner && this.#o.account.owner === owner
     const used = new Set([...this.#box.values()].flatMap((k) => k.labels))
@@ -590,10 +711,15 @@ export class Source {
       scope: this.#scope,
       names: [...this.#names].filter(([id]) => used.has(id)),
       at: this.#at,
+      filling: this.#filling,
+      minute: this.#minute(),
     }
     if (!(await this.#keep.save(head, [...this.#box.values()], still)) && still()) this.#unkept = true
   }
 }
+
+/** Whether one history id of Gmail's is from before another; no when either is missing. */
+const isOlder = (a, b) => /^[0-9]+$/.test(a) && b !== '' && (a.length === b.length ? a < b : a.length < b.length)
 
 /** A thread's messages as text, oldest first. When it is too long the first one and the newest stay, and `cut` says so. */
 function textsOf(thread) {

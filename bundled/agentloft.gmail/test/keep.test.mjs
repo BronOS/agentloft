@@ -82,3 +82,27 @@ test('a storage that does not let go: tried again, and the new account’s list 
   assert.ok(old.every((key) => !r.store.data.has(key)))
   assert.equal((await keep(r).load('P')).entries.length, 3)
 })
+
+test('writings that fail leave no more behind than one of them, are said once, and what goes through is whole', async () => {
+  const r = rig()
+  const k = keep(r)
+  await k.save({ owner: 'O' }, entries(64), always)
+  const kept = r.store.data.size
+  r.store.fail = (op, key) => {
+    if (op === 'set' && key === 'list') throw new Error('full')
+  }
+  for (let n = 0; n < 50; n++) assert.equal(await k.save({ owner: 'O' }, entries(64, { n }), always), false)
+  assert.ok(r.store.data.size <= kept + 16, String(r.store.data.size))
+  assert.equal(r.warned.length, 1)
+  // It lets go of nothing either: then nothing more is written.
+  r.store.fail = (op, key) => {
+    if (op === 'delete' || key === 'list') throw new Error('shut')
+  }
+  for (let n = 0; n < 50; n++) await k.save({ owner: 'O' }, entries(64, { n: -n }), always)
+  assert.ok(r.store.data.size <= kept + 32)
+  // The last whole list is what a start finds meanwhile.
+  r.store.fail = () => {}
+  assert.equal(await k.save({ owner: 'O' }, entries(64, { n: 'last' }), always), true)
+  assert.equal(r.store.data.size, kept)
+  assert.ok((await keep(r).load('O')).entries.every((e) => e.n === 'last'))
+})

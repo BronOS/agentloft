@@ -12,7 +12,7 @@
 // - A call to Gmail belongs to the account it began with (`#over`): once that one is gone, nothing more is sent for it, and
 //   nobody gets its answer.
 
-import { call, GmailError } from './http.js'
+import { call, GmailError, ofOne } from './http.js'
 import { AUTH_URL, TOKEN_URL } from './google.js'
 import { say } from './words.js'
 
@@ -58,6 +58,9 @@ export class AccountError extends Error {
   }
 }
 
+/** Why a call failed, as one of words.js; none for one that was given up. */
+export const whyFailed = (e) => (e instanceof AccountError ? e.why : AT_GMAIL[e?.kind])
+
 /** Google's client IDs all end so: a wrong one shows an error on Google's own page, which never comes back here. */
 const isClientId = (id) => /^[\w.-]+\.apps\.googleusercontent\.com$/.test(id)
 const text = (v) => (typeof v === 'string' ? v.trim() : '')
@@ -96,11 +99,11 @@ export class Account {
   #o
 
   /**
-   * @param {{ oauth: object, secrets: object, storage: object, settings: object, changed: () => void, call?: typeof call,
-   *   now?: () => number, wait?: (ms: number) => Promise<void>, mark?: () => string }} o
+   * @param {{ oauth: object, secrets: object, storage: object, settings: object, changed: () => void, held?: (ms: number) => void, call?: typeof call,
+   *   now?: () => number, wait?: (ms: number) => Promise<void>, mark?: () => string }} o `held` is told how long Gmail asks to be left alone
    */
   constructor(o) {
-    this.#o = { call, now: Date.now, mark: () => crypto.randomUUID(), wait: (ms) => new Promise((go) => setTimeout(go, ms)), ...o }
+    this.#o = { call, held: () => {}, now: Date.now, mark: () => crypto.randomUUID(), wait: (ms) => new Promise((go) => setTimeout(go, ms)), ...o }
   }
 
   /** Whether there is a sign-in to call Gmail with, also while the person makes another. */
@@ -370,17 +373,12 @@ export class Account {
       await this.start()
       if (!this.#settled) return
     }
-    const record = this.#record
     const problem = this.#problem
-    if (!record?.grant) return
+    if (!this.signedIn) return
     try {
-      const email = emailOf(await this.call('profile', {}))
+      await this.call('profile', {})
       // Somebody looks, and it works: how the last sign-in went is old news.
       if (this.#problem === problem) this.#problem = null
-      if (email && email !== record.email) {
-        record.email = email
-        await this.#inLine(() => this.#write())
-      }
       this.#o.changed()
     } catch {
       // `call` has said what is wrong.
@@ -390,13 +388,15 @@ export class Account {
   /**
    * Calls Gmail (http.js) with a live token, once more with a new one when Gmail does not take it. A failure the person
    * should know of becomes the account's problem, and is thrown all the same; an answer ends the problem. When the account
-   * changes meanwhile it fails as `cancelled`: nothing is sent with the new one's token. `alone` is for a call about one mail:
-   * an answer nobody can use is then that mail's problem.
+   * changes meanwhile it fails as `cancelled`: nothing is sent with the new one's token. `alone` is for a call about one thread:
+   * what may be about that thread alone (`ofOne`) is the caller's to judge.
    */
   async call(name, args, { alone = false, ...options } = {}) {
     const account = { record: this.#record, signal: this.#over.signal }
     try {
       const answer = await this.#ask(account, name, args, options)
+      stillThere(account.signal)
+      if (name === 'profile') await this.#met(account.record, answer)
       stillThere(account.signal)
       if (OVER_BY_ANSWER.has(this.#problem)) {
         this.#problem = null
@@ -405,13 +405,23 @@ export class Account {
       return answer
     } catch (e) {
       stillThere(account.signal)
-      const why = e instanceof AccountError ? e.why : alone && e?.kind === 'bad' ? null : AT_GMAIL[e?.kind]
+      if (e?.kind === 'busy' && e.retryMs) this.#o.held(e.retryMs)
+      const why = alone && ofOne(e) ? null : whyFailed(e)
       if (why && account.record?.grant) {
         if (ENDS.has(why)) await this.#end(why)
         else this.#fail(why)
       }
       throw e
     }
+  }
+
+  /** Whose mailbox it is, when the sign-in could not say it, or it has another address by now. */
+  async #met(record, profile) {
+    const email = emailOf(profile)
+    if (!email || email === record.email) return
+    record.email = email
+    this.#o.changed()
+    await this.#inLine(() => this.#write())
   }
 
   async #ask(account, name, args, options) {

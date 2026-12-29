@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { itemFrom, LIMITS } from '../../../testkit/inbox-feed/reader.js'
 import { json, Mailbox, no } from '../../../testkit/google/mailbox.js'
+import { ID } from './rig.mjs'
 import { DAY, gate, message, MINUTE, START, Store, thread, unread, world } from './world.mjs'
 
 const limit = { timeout: 60_000 }
@@ -52,16 +53,16 @@ test('the first list: what an item says, and one sync', limit, async () => {
 test('nothing new is one call; a new mail reads that thread alone and sends that item alone', limit, async () => {
   const w = world({ mailbox: three() })
   await w.begin()
-  await w.pass(MINUTE * 1.9)
+  await w.calm()
   const before = w.asked.length
   const told = w.events.length
-  await w.pass(MINUTE * 0.2)
+  await w.pass(MINUTE * 2)
   assert.deepEqual(w.names().slice(before), ['history'])
   assert.equal(w.events.length, told, 'the time of the look is no news')
 
   w.mailbox.put(thread('d', { ago: 0 }))
   const at = w.asked.length
-  await w.pass(MINUTE * 2)
+  await w.pass(MINUTE * 1.9)
   assert.deepEqual(w.names().slice(at), ['history', 'labels', 'threads', 'thread'])
   assert.deepEqual(w.events.slice(told).map((e) => [e.event, e.data.items?.map((i) => i.id)]), [['items', ['d']]])
   agrees(w)
@@ -75,24 +76,37 @@ test('nothing new is one call; a new mail reads that thread alone and sends that
 test('every tenth look takes the whole list: a mail leaves it by its age, with no change at Gmail', limit, async () => {
   const w = world({ mailbox: box(thread('a'), thread('b', { ago: 7 * 24 * 60 - 5 })) })
   await w.begin()
+  await w.calm()
+  const lists = w.count('threads')
   await w.pass(MINUTE * 17)
-  assert.deepEqual([w.count('threads'), ids(w)], [1, ['a', 'b']])
+  assert.deepEqual([w.count('threads'), ids(w)], [lists, ['a', 'b']])
   await w.pass(MINUTE * 5)
-  assert.deepEqual([w.count('threads'), ids(w)], [2, ['a']])
+  // And a few times more, for it may have been left out by mistake.
+  assert.deepEqual([w.count('threads'), ids(w), w.count('thread')], [lists + 5, ['a'], 2])
   agrees(w)
+
+  // With an hour between two looks, each one takes it.
+  const slow = world({ mailbox: three(), values: { minutes: 60 } })
+  await slow.begin()
+  await slow.calm()
+  const before = slow.count('threads')
+  await slow.pass(MINUTE * 181)
+  assert.equal(slow.count('threads'), before + 3)
 })
 
 test('a history Gmail no longer has: the whole list, and only what differs is read and told', limit, async () => {
   const w = world({ mailbox: three() })
   await w.begin()
+  await w.calm()
   w.mailbox.put(thread('d', { ago: 1 }))
   w.mailbox.remove('c')
   w.mailbox.forgetHistory()
   const at = w.asked.length
-  await w.pass(MINUTE * 2)
+  await w.pass(MINUTE * 1.9)
   assert.deepEqual(w.names().slice(at), ['history', 'profile', 'labels', 'threads', 'thread'])
   assert.deepEqual(ids(w).sort(), ['a', 'b', 'd'])
   // And the next look goes by the history again.
+  await w.calm()
   const then = w.asked.length
   await w.pass(MINUTE * 2)
   assert.deepEqual(w.names().slice(then), ['history'])
@@ -242,6 +256,224 @@ test('marked again on the phone while the answer to a mark is on its way: found 
   agrees(w)
 })
 
+test('a mail that comes after a mark was taken and before its answer: it is unread in the end, whichever answer comes first', limit, async () => {
+  for (const lookFirst of [true, false]) {
+    const w = world({ mailbox: three() })
+    await w.begin()
+    await w.calm()
+    const [mark, look] = [gate(), gate()]
+    w.after = ({ name }) => (name === 'modify' ? mark : name === 'thread' ? look : undefined)
+    const answer = w.source.setRead({ ids: ['a'], read: true })
+    await w.settle()
+    w.mailbox.put({ id: 'a', messages: [message('a', { ago: 10 }), message('a2', { ago: 0, labels: unread })] })
+    await w.pass(MINUTE * 2)
+    for (const g of lookFirst ? [look, mark] : [mark, look]) {
+      g.open()
+      await w.settle()
+    }
+    assert.deepEqual((await answer).done, ['a'])
+    await w.pass(11_000)
+    assert.deepEqual([w.item('a').rev, w.item('a').read], ['a2', false])
+    agrees(w)
+  }
+})
+
+test('one wrong answer costs seconds, not the mail', limit, async () => {
+  let old
+  const wrong = {
+    'a 404 about a thread that is there': ['thread', () => no(404, 'notFound')],
+    'a 400': ['thread', () => no(400, 'failedPrecondition')],
+    'a 403 about it alone': ['thread', () => no(403, 'domainPolicy')],
+    'a cut answer': ['thread', () => new Response('{"id":', { status: 200 })],
+    'an answer with nothing in it': ['thread', () => json(200, {})],
+    'a fault of Google’s': ['thread', () => no(500, 'backendError')],
+    'no answer': ['thread', () => { throw new TypeError('down') }],
+    'an old thread': ['thread', (url, init) => old.answer(url, init)],
+    'an old list': ['threads', (url, init) => old.answer(url, init)],
+    'an empty list': ['threads', () => json(200, { resultSizeEstimate: 0 })],
+    'an old history': ['history', (url, init) => old.answer(url, init)],
+  }
+  for (const [what, [name, answer]] of Object.entries(wrong)) {
+    const w = world({ mailbox: three() })
+    await w.begin()
+    await w.calm()
+    old = w.mailbox.copy()
+    let once = true
+    w.before = async (call) => {
+      if (!once || call.name !== name) return
+      once = false
+      return answer(call.url, call.init)
+    }
+    w.mailbox.put({ id: 'a', messages: [message('a', { ago: 10 }), message('a2', { ago: 0, labels: unread })] }, thread('new', { ago: 0, labels: unread }))
+    const reads = w.count('thread')
+    // To the next look, and the one that puts it right.
+    await w.pass(110_000 + (name === 'history' ? 2 * MINUTE : 11_000))
+    assert.equal(once, false)
+    assert.deepEqual([ids(w).sort(), w.item('a').rev, state(w).state], [['a', 'b', 'c', 'new'], 'a2', 'ok'], what)
+    assert.ok(w.count('thread') - reads <= 3, `${what}: b and c are not read again`)
+    agrees(w)
+  }
+  // An empty list when Gmail has told of no change at all.
+  const w = world({ mailbox: three() })
+  await w.begin()
+  await w.calm()
+  let once = true
+  w.before = async ({ name }) => (name === 'threads' && once ? ((once = false), json(200, {})) : undefined)
+  w.source.again()
+  await w.settle()
+  assert.equal(ids(w).length, 0)
+  await w.pass(11_000)
+  assert.deepEqual([ids(w).length, w.count('thread')], [3, 3])
+  agrees(w)
+})
+
+test('a thread Gmail never gives holds up nothing, is asked for ever less often, and is there once Gmail gives it', limit, async () => {
+  for (const [what, answer] of [['500', () => no(500, 'backendError')], ['no answer', () => { throw new TypeError('late') }], ['400', () => no(400, 'x')]]) {
+    // Three of them, among the newest.
+    const never = new Set(['t5', 't6', 't7'])
+    const w = world({ mailbox: box(...Array.from({ length: 50 }, (_, n) => thread(`t${n}`, { ago: n + 1 }))) })
+    let on = true
+    w.before = async ({ name, id }) => (on && name === 'thread' && never.has(id) ? answer() : undefined)
+    await w.begin()
+    await w.pass(1_000)
+    assert.deepEqual([ids(w).length, state(w).state], [47, 'ok'], what)
+    await w.pass(3 * 60 * MINUTE)
+    for (let n = 0; n < 3; n++) {
+      w.mailbox.put(thread(`late${n}`, { ago: 0 }))
+      await w.pass(2 * MINUTE)
+      assert.ok(w.item(`late${n}`), what)
+    }
+    const [asked, units] = [w.asked.filter((a) => a.id === 't5').length, w.mailbox.asked.length]
+    await w.pass(3 * 60 * MINUTE)
+    assert.ok(w.asked.filter((a) => a.id === 't5').length - asked <= 6, what)
+    assert.ok(w.mailbox.asked.length - units < 400)
+    assert.equal(state(w).state, 'ok')
+    on = false
+    await w.pass(32 * MINUTE)
+    assert.equal(ids(w).length, 53, what)
+    agrees(w)
+  }
+})
+
+test('no thread is answered at all: that is Gmail’s trouble, and it is said', limit, async () => {
+  const w = world({ mailbox: box(...Array.from({ length: 50 }, (_, n) => thread(`t${n}`, { ago: n + 1 }))) })
+  let on = true
+  w.before = async ({ name }) => (on && name === 'thread' ? no(500, 'backendError') : undefined)
+  await w.begin()
+  assert.deepEqual([state(w).state, state(w).why, Date.parse(state(w).until)], ['error', 'wait', START + MINUTE])
+  assert.ok(w.count('thread') < 10)
+  await w.pass(60 * MINUTE)
+  assert.ok(w.count('thread') < 60, String(w.count('thread')))
+  on = false
+  await w.pass(60 * MINUTE)
+  assert.deepEqual([ids(w).length, state(w).state, 'until' in state(w)], [50, 'ok', false])
+  agrees(w)
+})
+
+test('looks that are held back are never “ok”, and the state says until when', limit, async () => {
+  const w = world({ mailbox: three() })
+  await w.begin()
+  await w.calm()
+  let on = true
+  w.before = async () => (on ? no(429, 'rateLimitExceeded', { 'retry-after': '36000' }) : undefined)
+  await w.pass(2 * MINUTE)
+  on = false
+  const until = new Date(START + 200_000 + 36_000_000).toISOString()
+  // The settings page is opened, Check again is pressed: Gmail answers, but it asked for ten hours.
+  await w.r.account.check()
+  w.source.again()
+  w.mailbox.put(thread('new', { ago: 0 }))
+  await w.pass(9 * 60 * MINUTE)
+  assert.deepEqual([state(w).state, state(w).why, state(w).until], ['error', 'wait', until])
+  assert.deepEqual([w.source.problem.why, w.source.problem.until, w.r.account.status().problem], ['wait', until, null])
+  await w.pass(61 * MINUTE)
+  assert.deepEqual([state(w).state, 'until' in state(w), w.source.problem, Boolean(w.item('new'))], ['ok', false, null, true])
+  agrees(w)
+
+  // A mark is asked to wait: that holds the looks too.
+  w.before = async ({ name }) => (name === 'modify' ? no(429, 'rateLimitExceeded', { 'retry-after': '600' }) : undefined)
+  await w.source.setRead({ ids: ['a'], read: true })
+  await w.settle()
+  assert.deepEqual([state(w).state, Date.parse(state(w).until) - w.clock.wall], ['error', 600_000])
+  await w.pass(601_000)
+  assert.equal(state(w).state, 'ok')
+
+  // With no time from Gmail, an answer to anybody ends the wait.
+  on = true
+  w.before = async () => (on ? no(503, 'backendError') : undefined)
+  await w.pass(6 * 60 * MINUTE)
+  on = false
+  w.mailbox.put(thread('late', { ago: 0 }))
+  assert.equal(state(w).state, 'error')
+  await w.r.account.check()
+  await w.pass(11_000)
+  assert.deepEqual([state(w).state, Boolean(w.item('late'))], ['ok', true])
+  agrees(w)
+})
+
+test('a restart at any time of the first look: never more than Google’s minute, and the state says that it goes on', limit, async () => {
+  for (const stop of [true, false]) {
+    for (const ms of [0, 100, 1_500, 5_000, 30_000, 61_000]) {
+      const mailbox = box(...Array.from({ length: 300 }, (_, n) => thread(`t${n}`, { ago: n + 1 })))
+      const w = world({ mailbox })
+      let on = true
+      const answers = []
+      const slowly = (x) => {
+        x.after = async () => {
+          await new Promise((go) => x.clock.after(150, go))
+          if (!on && x === w) throw new TypeError('stopped')
+        }
+      }
+      slowly(w)
+      await w.begin()
+      await w.pass(ms)
+      const next = await w.again({ stop })
+      on = false
+      slowly(next)
+      const answer = mailbox.answer.bind(mailbox)
+      mailbox.answer = (...a) => {
+        const r = answer(...a)
+        answers.push(r.status)
+        return r
+      }
+      await next.begin()
+      await next.pass(3_000)
+      const at = `${stop ? 'stop' : 'crash'} after ${ms} ms`
+      assert.deepEqual([state(next).state, state(next).text], ['ok', next.reader.items.size < 300 ? 'Reading your mail for the first time.' : ''], at)
+      await next.pass(5 * MINUTE)
+      assert.deepEqual([next.reader.items.size, state(next).text, answers.filter((s) => s !== 200)], [300, '', []], at)
+      agrees(next)
+    }
+  }
+})
+
+test('a first look at much mail: the unread first, then the newest', limit, async () => {
+  const mailbox = box(...Array.from({ length: 400 }, (_, n) => thread(`t${n}`, { ago: n + 1, labels: n % 40 === 39 ? unread : ['INBOX'] })))
+  const w = world({ mailbox })
+  await w.begin()
+  const order = w.asked.filter((a) => a.name === 'thread').map((a) => a.id)
+  assert.deepEqual(order.slice(0, 12), [...Array.from({ length: 10 }, (_, n) => `t${n * 40 + 39}`), 't0', 't1'])
+  await w.pass(5 * MINUTE)
+  assert.deepEqual([ids(w).length, w.count('thread')], [400, 400])
+  agrees(w)
+})
+
+test('a sign-in that could not say whose mailbox it is: to whom a mail went is put right once it is known', limit, async () => {
+  const w = world({ mailbox: three(), kept: { clientId: ID, grant: 'G-1', owner: 'O-0' } })
+  let on = true
+  w.after = async ({ name }) => (on && name === 'profile' ? json(200, { historyId: '1009' }) : undefined)
+  await w.begin()
+  assert.deepEqual([w.item('a').to, w.r.account.status().email], [undefined, null])
+  on = false
+  await w.pass(11_000)
+  assert.deepEqual(['a', 'b', 'c'].map((id) => w.item(id).to), ['direct', 'direct', 'direct'])
+  assert.equal(JSON.parse(w.r.kept).email, 'sam@harbor.example')
+  const reads = w.count('thread')
+  await w.pass(60 * MINUTE)
+  assert.equal(w.count('thread'), reads)
+  agrees(w)
+})
+
 test('two marks at once on one mail go in their order, and the last one stands', limit, async () => {
   const w = world({ mailbox: three() })
   await w.begin()
@@ -307,14 +539,16 @@ test('a mark whose answer never came is looked up soon, whichever way it went', 
 })
 
 test('Retry-After in both forms: nothing at all is asked until then, a mark is refused with the time', limit, async () => {
-  for (const [header, ms] of [['600', 600_000], [new Date(START + 2 * MINUTE + 900_000).toUTCString(), 900_000]]) {
+  // The look after the calm is 200 s from the start.
+  for (const [header, ms] of [['600', 600_000], [new Date(START + 200_000 + 900_000).toUTCString(), 900_000]]) {
     const w = world({ mailbox: three() })
     await w.begin()
+    await w.calm()
     let on = true
     w.before = async () => (on ? no(429, 'rateLimitExceeded', { 'retry-after': header, date: new Date(w.clock.wall).toUTCString() }) : undefined)
     await w.pass(MINUTE * 2)
     const at = w.asked.length
-    assert.deepEqual([state(w).state, state(w).why], ['error', 'wait'])
+    assert.deepEqual([state(w).state, state(w).why, Date.parse(state(w).until)], ['error', 'wait', START + 200_000 + ms])
     assert.deepEqual(ids(w).length, 3, 'the last list stays')
     assert.deepEqual((await w.source.setRead({ ids: ['a'], read: true })).refused.map((x) => x.reason), ['busy'])
     await assert.rejects(w.source.content({ id: 'a', rev: 'a' }), (e) => e.code === 'unavailable' && e.reason === 'busy' && e.retryMs > 0)
@@ -353,6 +587,7 @@ test('waiting grows on limits, on Google’s faults and out of reach, up to its 
   // Slower than the time between two looks: the next one waits for it.
   const w = world({ mailbox: three() })
   await w.begin()
+  await w.calm()
   const slow = gate()
   w.before = () => slow
   await w.pass(MINUTE * 30)
@@ -526,8 +761,9 @@ test('a restart: the list is there before Gmail answers, marks included, and onl
 })
 
 test('a stop anywhere while the list is stored: the next start has a whole list, and then the right one', limit, async () => {
+  // The clocks all start at one time, so no minute ever ends for the mailbox.
   const mailbox = box(...Array.from({ length: 40 }, (_, n) => thread(`t${n}`, { ago: n + 1 })))
-  const start = world({ mailbox })
+  const start = world({ mailbox, quota: Infinity })
   await start.begin()
   await start.pass(5_000)
   const kept = new Map(start.store.data)
@@ -535,7 +771,7 @@ test('a stop anywhere while the list is stored: the next start has a whole list,
   for (let stopAt = 0; stopAt < 40; stopAt += 3) {
     const store = new Store()
     store.data = new Map(kept)
-    const w = world({ mailbox, store })
+    const w = world({ mailbox, store, quota: Infinity })
     let writes = 0
     await w.begin()
     // From this write on nothing reaches the disk.
@@ -544,14 +780,15 @@ test('a stop anywhere while the list is stored: the next start has a whole list,
     }
     await w.pass(5_000)
     store.fail = () => {}
-    const next = world({ mailbox, store })
+    const next = world({ mailbox, store, quota: Infinity })
     const slow = gate()
     next.before = () => slow
     await next.begin()
     const read = new Set([...next.reader.items.values()].map((i) => i.read))
     assert.deepEqual([next.reader.items.size, read.size], [40, 1], `stopped at ${stopAt}: one list, the old or the new`)
     slow.open()
-    await next.pass(5_000)
+    // After a crash the minute counts as used up.
+    await next.pass(65_000)
     assert.ok([...next.reader.items.values()].every((i) => i.read === false))
     const head = JSON.parse(store.data.get('list'))
     assert.deepEqual([...store.data.keys()].filter((k) => k.startsWith('part/')).sort(), head.parts.filter(Boolean).sort(), 'no part is left over')
@@ -562,6 +799,7 @@ test('a stop anywhere while the list is stored: the next start has a whole list,
 test('a clock that is set back or ahead, and a computer that slept', limit, async () => {
   const w = world({ mailbox: three() })
   await w.begin()
+  await w.calm()
   const { list } = w.source.snapshot({})
   w.clock.wall -= 3 * DAY
   w.mailbox.now = () => START
@@ -570,6 +808,7 @@ test('a clock that is set back or ahead, and a computer that slept', limit, asyn
   assert.equal(w.item('b').read, false)
   assert.ok(w.source.snapshot({}).list > list, 'the numbers only grow')
   w.clock.wall += 400 * DAY
+  await w.calm()
   const at = w.asked.length
   await w.pass(MINUTE * 2)
   assert.deepEqual(w.names().slice(at), ['history'], 'no rush, and no pause')
@@ -579,7 +818,7 @@ test('a clock that is set back or ahead, and a computer that slept', limit, asyn
   w.clock.wall += DAY / 3
   const slept = w.asked.length
   await w.pass(1_000)
-  assert.equal(w.count('history'), w.asked.filter((x, n) => x.name === 'history' && n < slept).length + 1)
+  assert.deepEqual(w.names().slice(slept), ['profile', 'labels', 'threads'])
 })
 
 test('projects where the plugin is switched on and off, and events that are refused', limit, async () => {
@@ -606,7 +845,7 @@ test('projects where the plugin is switched on and off, and events that are refu
   }
   w.mailbox.mark('c', true)
   await w.pass(MINUTE * 2)
-  assert.deepEqual(w.events.slice(told).map((e) => [e.project, e.event]), [['p2', 'items']])
+  assert.deepEqual(w.events.slice(told).filter((e) => e.project === 'p2').map((e) => e.event), ['items'])
   await w.pass(10_000)
   assert.deepEqual(w.events.slice(told).map((e) => [e.project, e.event]), [['p2', 'items'], ['p1', 'sync']])
   agrees(w)
@@ -647,6 +886,15 @@ test('From: Primary, a label in any case, one that is missing, and a name that i
   w.set({ label: '' })
   await w.pass(1_000)
   assert.deepEqual([ids(w), state(w).why, w.source.problem.title], [[], 'pickLabel', 'Which label?'])
+  // Also after looks that failed.
+  w.set({ label: 'Other' })
+  w.before = async () => no(503, 'backendError')
+  await w.pass(5 * MINUTE)
+  assert.equal(state(w).why, 'wait')
+  w.set({ label: '' })
+  w.before = async () => {}
+  await w.pass(1_000)
+  assert.deepEqual([state(w).why, 'until' in state(w), w.source.problem.why], ['pickLabel', false, 'pickLabel'])
   // A system label is none of the person's.
   w.set({ label: 'INBOX' })
   await w.pass(1_000)
@@ -733,14 +981,17 @@ test('a mail that is broken, hostile or huge costs itself alone', limit, async (
   assert.deepEqual([ids(w).sort(), state(w).state], [['good', 'long', 'noparts', 'odd'], 'ok'])
   assert.equal(w.item('noparts').title, 'No subject')
   assert.equal(w.item('long').title.length, LIMITS.title)
-  // It is not read again and again, but once it is another.
+  // It is read again, but ever less often; and at once when it is another.
   const reads = () => w.asked.filter((a) => a.id === 'html').length
   await w.pass(60 * MINUTE)
-  assert.equal(reads(), 1)
+  assert.ok(reads() < 11)
+  await w.pass(DAY)
+  assert.ok(reads() < 60, String(reads()))
   w.after = async () => {}
   w.mailbox.mark('html', true)
+  const before = reads()
   await w.pass(2 * MINUTE)
-  assert.deepEqual([reads(), w.item('html').title], [2, '<img src=x onerror=alert(1)>'])
+  assert.deepEqual([reads(), w.item('html').title], [before + 1, '<img src=x onerror=alert(1)>'])
   agrees(w)
 })
 

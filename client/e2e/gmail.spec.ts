@@ -258,6 +258,23 @@ test('a sign-in that ends at Google, and an API that is off', async ({ context, 
   await expect(card(page).locator('#problem')).toBeHidden()
 })
 
+test('Gmail asks to wait: the page says until when, also once Gmail answers it again', async ({ context, page }) => {
+  await start(context, page)
+  await signedIn(context, page)
+  g.gmail({ fail: { status: 429, reason: 'rateLimitExceeded', retryAfter: '36000' } })
+  await page.reload()
+  await expect(problem(page)).toContainText('Gmail asks to wait')
+  await expect(problem(page)).toContainText(/agentloft looks again at .*\d\d:\d\d/)
+  await shots(page, 'held-back')
+  const { violations } = await new AxeBuilder({ page }).include('.sv').analyze()
+  expect(violations).toEqual([])
+  g.gmail({})
+  await button(page, 'Check again').click()
+  await page.reload()
+  await expect(who(page)).toHaveText('sam@harbor.example')
+  await expect(problem(page)).toContainText('agentloft looks again at')
+})
+
 test('From: Inbox, Primary only, or a label by its name; one that Gmail does not have is said, and put right', async ({ context, page }) => {
   await start(context, page)
   await signedIn(context, page)

@@ -8,7 +8,7 @@
 export const UNITS = { profile: 1, labels: 1, history: 2, threads: 10, thread: 40, wholeThread: 120, setUnread: 10 }
 /** Up to where each kind of work may fill the minute: reading the list leaves room for a mail's text, and that for a mark. */
 export const CEILING = { list: 4_800, text: 5_400, mark: 5_900 }
-const MINUTE = 60_000
+export const MINUTE = 60_000
 /** A wait is never one long timer: a computer that slept looks again this soon after it woke. */
 const SLICE_MS = 15_000
 
@@ -74,7 +74,7 @@ export class Latch {
 
 /** Keeps the calls of any minute under their ceiling, and holds all of them back for as long as Gmail asks. */
 export class Pace {
-  /** The last minute's calls: { at, units }. */
+  /** The last minute's calls: { at, units }, the earliest first. */
   #spent = []
   #heldUntil = 0
   #time
@@ -93,11 +93,22 @@ export class Pace {
     return Math.max(0, this.#heldUntil - this.#time.steady())
   }
 
-  /** How long until `units` more fit under `ceiling`; counted as spent when they do now. */
-  take(units, ceiling) {
+  /** An earlier run of the plugin used so much of a minute that is over in `ms`. */
+  before(units, ms) {
+    this.#spent.unshift({ at: this.#time.steady() + ms - MINUTE, units })
+  }
+
+  /** What the last minute has used. */
+  used() {
     const now = this.#time.steady()
     while (this.#spent.length && now - this.#spent[0].at >= MINUTE) this.#spent.shift()
-    let sum = this.#spent.reduce((n, s) => n + s.units, 0) + units
+    return this.#spent.reduce((n, s) => n + s.units, 0)
+  }
+
+  /** How long until `units` more fit under `ceiling`; counted as spent when they do now. */
+  take(units, ceiling) {
+    let sum = this.used() + units
+    const now = this.#time.steady()
     if (sum <= ceiling) {
       this.#spent.push({ at: now, units })
       return 0

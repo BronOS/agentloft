@@ -75,6 +75,7 @@ export function rig({ kept = null, marks = new Map(), clientId = ID, secret = SE
       refresh: (grant, { signal }) => ((r.refreshSignal = signal), r.refreshed.push(grant), r.refresh(grant)),
       forget: (grant) => (r.toForget.push(grant), store(() => (r.did.push(`forget ${grant}`), void r.forgotten.push(grant)))()),
     },
+    held: (ms) => r.held?.(ms),
     changed: () => (r.said.push(r.account.status()), r.changed?.()),
     call: (name, args, o) => (r.called.push({ name, args, token: o.token }), r.gmail(o.token, name, o.signal, args, o)),
     now: () => r.now,

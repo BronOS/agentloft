@@ -129,3 +129,13 @@ test('no words ask for a button that is not there, whatever the state', () => {
   }
   assert.ok(Object.values(PAGES).every((p) => p.label.startsWith('Open ')))
 })
+
+test('while looks are held back the page says when the next one is, and nothing once that is past', () => {
+  const at = new Date(2026, 11, 28, 21, 0)
+  const text = (until) => shown({ state: 'signedIn', email: 'sam@harbor.example', hasClient: true, problem: { ...say('wait'), until } }, at).problem.text
+  assert.ok(text(new Date(2026, 11, 28, 22, 40).toISOString()).startsWith(`${say('wait').text} agentloft looks again at `))
+  assert.match(text(new Date(2026, 11, 28, 22, 40).toISOString()), /:40/)
+  const [today, tomorrow] = [new Date(2026, 11, 28, 22, 40), new Date(2026, 11, 29, 22, 40)].map((d) => text(d.toISOString()))
+  assert.ok(tomorrow.length > today.length, 'another day is named')
+  for (const none of [undefined, at.toISOString(), 'soon']) assert.equal(text(none), say('wait').text)
+})

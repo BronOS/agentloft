@@ -35,6 +35,13 @@ export class GmailError extends Error {
   }
 }
 
+/**
+ * Whether a failed call about one thread may say something about that thread alone. A limit, a wait Google asks for and a
+ * sign-in that is not taken are about all calls.
+ */
+export const ofOne = (e) =>
+  e instanceof GmailError && (['bad', 'refused', 'network'].includes(e.kind) || (e.kind === 'busy' && e.status >= 500 && e.retryMs === undefined))
+
 const unsafe = (what) => new GmailError('unsafe', `${what}: nothing was sent`)
 
 function idOf(id) {

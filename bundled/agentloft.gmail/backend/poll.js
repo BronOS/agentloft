@@ -7,14 +7,21 @@
 //   between two of them moves the others: so the history is asked again after, and a list that changed under way is taken anew.
 //   Nothing counts as gone by a list that may have a hole.
 // - A thread costs 40 of the 6,000 units a person has a minute, so the first look at a full inbox takes minutes. It goes in
-//   rounds of ROUND threads: each starts with the list again, so mail that comes meanwhile is not left to the end.
+//   rounds of ROUND threads: each starts with the list again, so mail that comes meanwhile is not left to the end. Unread mail
+//   comes first, then the newest, and last what could not be read before.
+// - One thread that Gmail does not give costs itself. Only IN_A_ROW of them, with no answer in between, are a fault of the whole.
 
+import { GmailError, ofOne } from './http.js'
 import { isId } from './model.js'
 
 /** Items of one source, as the feed has it. */
 export const MOST = 1_000
 const ROUND = 100
 const AT_ONCE = 4
+/** One more than are asked at once: so many in a row are no accident. */
+const IN_A_ROW = 5
+/** From so many threads on, the unread ones are asked for first. */
+const MANY = 25
 /** Google may give fewer threads a page than asked for. */
 const PAGES = 30
 /** How often a list that changed under way is taken anew before it is used as it is. */
@@ -41,29 +48,36 @@ function labelNamed(name, labels) {
   return (own.find((l) => l.name === name) ?? own.find((l) => sameName(l.name) === sameName(name)))?.id
 }
 
-/** `labels.list`'s answer, without what is no label. */
-const labelsOf = (answer) =>
-  (Array.isArray(answer?.labels) ? answer.labels : [])
+/** An answer that is none must not pass for an empty list: all that is here would go. */
+const bad = () => new GmailError('bad', 'Gmail’s answer is no list.')
+
+/** `labels.list`'s answer, without what is no label. Gmail's own are always in it. */
+const labelsOf = (answer) => {
+  if (!Array.isArray(answer?.labels)) throw bad()
+  return answer.labels
     .filter((l) => typeof l?.id === 'string' && l.id.length <= 200 && typeof l.name === 'string')
     .map(({ id, name, type }) => ({ id, name, own: type === 'user' }))
+}
 
 /**
  * @param {{
  *   ask: (name: string, args?: object) => Promise<any>,
  *   scope: { from: string, label: string, days: number },
  *   since: string | null, force: boolean,
- *   box: { needs(id: string, history: string): boolean, labels(all: object[]): void, listed(ids: string[], whole: boolean): void,
- *     beat(): number, got(id: string, thread: any, history: string, beat: number): void, lost(id: string): void,
- *     spoiled(id: string, history: string): void },
+ *   box: { needs(id: string, history: string): boolean, tries(id: string): number, labels(all: object[]): void,
+ *     listed(threads: Map<string, string>, whole: boolean): void, beat(): number,
+ *     got(id: string, thread: any, history: string, beat: number): void, lost(id: string, history: string): void,
+ *     failed(id: string, history: string): void },
  * }} o `since`: where the last look ended; `force` looks at everything
- * @returns {Promise<{ since: string | null, looked: 'history' | 'list' | 'noLabel', whole?: boolean, more?: boolean, capped?: boolean }>}
- *   `whole`: the list had no hole; `more`: some threads are still to be read
+ * @returns {Promise<{ since: string | null, looked: 'history' | 'list' | 'noLabel', news?: boolean, whole?: boolean, more?: boolean, capped?: boolean }>}
+ *   `news`: something may have changed since the last look; `whole`: the list had no hole; `more`: some threads are still to be read
  */
 export async function poll({ ask, scope, since, force, box }) {
   let now = null
   if (since && !force) {
     const h = await historySince(since)
-    if (h && !changedIn(h)) return { since: historyOf(h) ?? since, looked: 'history' }
+    // From the same place again the next time: a change that Gmail's history had not yet is not stepped over.
+    if (h && !changedIn(h)) return { since, looked: 'history' }
     now = historyOf(h)
   }
   // Before the list, so that what changes from here on shows at the next look.
@@ -85,11 +99,16 @@ export async function poll({ ask, scope, since, force, box }) {
     }
     now = historyOf(h) ?? historyOf(await ask('profile'))
   }
-  box.listed([...list.threads.keys()], list.whole)
+  box.listed(list.threads, list.whole)
 
   const stale = [...list.threads].filter(([id, history]) => box.needs(id, history))
-  await readAll(stale.slice(0, ROUND))
-  return { since: now, looked: 'list', whole: list.whole, more: stale.length > ROUND, capped: list.capped }
+  if (stale.length > MANY) {
+    const { threads: unread } = await everyPage({ ...search, q: `${search.q} is:unread` })
+    stale.sort(([a], [b]) => unread.has(b) - unread.has(a))
+  }
+  stale.sort(([a], [b]) => box.tries(a) - box.tries(b))
+  const onward = await readAll(stale.slice(0, ROUND))
+  return { since: now, looked: 'list', news: now !== since, whole: list.whole, more: onward && stale.length > ROUND, capped: list.capped }
 
   /** What changed since a history id, or `null` when Gmail no longer knows. */
   async function historySince(start) {
@@ -108,7 +127,9 @@ export async function poll({ ask, scope, since, force, box }) {
     let over = false
     do {
       const answer = await ask('threads', { ...search, page })
-      for (const t of Array.isArray(answer?.threads) ? answer.threads : []) {
+      // Of an empty list Gmail leaves `threads` out.
+      if (typeof answer !== 'object' || answer === null || !Array.isArray(answer.threads ?? [])) throw bad()
+      for (const t of answer.threads ?? []) {
         if (!isId(t?.id) || threads.has(t.id)) continue
         if (threads.size < MOST) threads.set(t.id, historyOf(t) ?? '')
         else over = true
@@ -121,24 +142,40 @@ export async function poll({ ask, scope, since, force, box }) {
     return { threads, pages, capped: over || (full && Boolean(page)), whole: full || !page }
   }
 
-  /** One thread that is gone or cannot be read costs itself; anything else ends the look, and what was read is kept. */
+  /**
+   * What fails for one thread is told to the box; what is about all of them ends the look, and what was read is kept. Answers
+   * whether there is a point in going on with more.
+   */
   async function readAll(threads) {
-    let failed = null
+    let stop = null
+    let row = 0
+    let fresh = false
     const next = threads.values()
     const one = async () => {
       for (const [id, history] of next) {
-        if (failed) return
+        if (stop) return
         const beat = box.beat()
+        const known = box.tries(id) > 0
         try {
           box.got(id, await ask('thread', { thread: id }), history, beat)
+          row = 0
+          fresh = false
         } catch (e) {
-          if (e?.kind === 'notFound') box.lost(id)
-          else if (e?.kind === 'bad') box.spoiled(id, history)
-          else failed ??= e
+          if (e?.kind === 'notFound') {
+            box.lost(id, history)
+            row = 0
+          } else if (!ofOne(e)) stop ??= e
+          else {
+            box.failed(id, history)
+            fresh ||= !known
+            // Of threads that failed before it says nothing new: the others wait for their next turn.
+            if (++row >= IN_A_ROW) stop ??= fresh ? e : 'later'
+          }
         }
       }
     }
     await Promise.all(Array.from({ length: AT_ONCE }, one))
-    if (failed) throw failed
+    if (stop && stop !== 'later') throw stop
+    return !stop
   }
 }

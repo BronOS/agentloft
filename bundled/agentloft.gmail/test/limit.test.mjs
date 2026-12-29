@@ -63,6 +63,15 @@ test('the pace: no minute above the ceiling, room for a mark, and a hold that on
   assert.equal(clock.timers.size, 0)
 })
 
+test('the pace goes on from what an earlier run used, until that minute is over', () => {
+  const clock = new Clock()
+  const pace = new Pace(clock)
+  pace.before(4_800, 45_000)
+  assert.deepEqual([pace.used(), pace.take(1, 4_800), pace.take(100, 5_900)], [4_800, 45_000, 0])
+  clock.run = 45_000
+  assert.deepEqual([pace.used(), pace.take(4_700, 4_800)], [100, 0])
+})
+
 test('lanes: so many at once, in order, and a failure frees its lane', async () => {
   const lane = lanes(2)
   const gates = [gate(), gate(), gate()]

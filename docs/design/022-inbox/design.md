@@ -42,8 +42,8 @@ A source provides it, Inbox and Secretary collect it.
 Events: `items` (new or changed, always whole), `gone` (ids), `sync` (its state; the reader takes the
 list again: 1,000 items do not fit in one message).
 
-- **State**: `ok`, `signedOut` or `error`, with one line of text and the time of the data. When it is not `ok` the last list
-  stays, and Inbox says so above it.
+- **State**: `ok`, `signedOut` or `error`, with one line of text, the time of the data, and until when a source holds back.
+  When it is not `ok` the last list stays, and Inbox says so above it.
 - **An item**: `id`, `rev` (changes when something new happens, not when it is read), `title`, `preview`, `time`, `from`,
   `to`, `mentionsMe`, `read` (true, false, or null for none), `place`, `labels`.
 - **An event** of the day: `id`, `title`, `start`, `end`, `people`. Calendar sends these in place of items.
