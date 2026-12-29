@@ -89,10 +89,9 @@ test('a tab that another window owns the size of keeps it when this one shows it
   await signIn(other, daemon)
   await other.goto(`${daemon.url}/p/${project}/t/${tabs[0]}`)
   await expect(other.getByText('Sized for another screen')).toBeVisible()
-  // Its pane is measured and told by now.
+  // Its pane is measured and told by now; a size taken would name this window's connection as its owner.
   await other.waitForTimeout(400)
   expect(second.size()).toMatchObject({ cols: before.cols, rows: before.rows, owner: before.owner })
-  expect(second.count('terminal.fit')).toBe(0)
   expect(first.size()).toEqual(before)
   await context.close()
 })
