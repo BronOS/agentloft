@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use agentloft_protocol::{
     Approve, CallPayload, DataInfo, Empty, ErrorCode, GrantInfo, HiddenEntry, IndexEntry, InstalledVersion, Manifest,
-    OldData, OldDataChoice, PluginApprove, PluginApproveParams, PluginApproveResult, PluginChanged, PluginChangedData,
-    PluginCheck, PluginCheckResult, PluginDiscard, PluginEnable, PluginId, PluginIndexList, PluginIndexListResult,
-    PluginInfo, PluginLink, PluginList, PluginListResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope,
-    PluginSetup, PluginSource, PluginStage, PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId,
-    SecretBackend, SecretState, SecretsInfo, SetupInfo, StageId, StageSource, Staged, StagedPlugin, StopReason,
-    TagMoved, ViewHost, WireError,
+    OldData, OldDataChoice, PanelInfo, PluginApprove, PluginApproveParams, PluginApproveResult, PluginChanged,
+    PluginChangedData, PluginCheck, PluginCheckResult, PluginDiscard, PluginEnable, PluginId, PluginIndexList,
+    PluginIndexListResult, PluginInfo, PluginLink, PluginList, PluginListResult, PluginPanelOpen,
+    PluginPanelOpenResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope, PluginSetup, PluginSource,
+    PluginStage, PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId, SecretBackend, SecretState,
+    SecretsInfo, SetupInfo, StageId, StageSource, Staged, StagedPlugin, StopReason, TagMoved, ViewHost, WireError,
 };
 use futures_util::FutureExt;
 
@@ -83,7 +83,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
                 }
             }
             if p.on {
-                place_panels(&s, &m, &p.plugin, &changed);
+                place_panels(&s, &p.plugin, &changed);
             }
             changed_info(&s, &m, &p.plugin);
             crate::agents::detect::ask(&s, &p.plugin);
@@ -93,6 +93,10 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             change.await.unwrap_or_else(|_| Err(HandlerError(WireError::new(ErrorCode::Failed, "the change stopped"))))
         }
         .boxed()
+    });
+    r.add::<PluginPanelOpen>(|s, _, p| {
+        let placement = s.plugins.views.panel(&p.plugin, &p.project, &p.view).map_err(HandlerError)?;
+        Ok(PluginPanelOpenResult { placement })
     });
     let l = links.clone();
     r.add::<PluginVisibility>(move |s, caller, p| {
@@ -533,6 +537,8 @@ async fn approve(
         )));
     }
     let was = m.row(&staged.plugin.id).filter(|r| r.state != RowState::Removed);
+    // Revoked, it was on nowhere: its views closed then.
+    let was_on = was.as_ref().filter(|r| r.state != RowState::Revoked).map(|r| r.on.clone()).unwrap_or_default();
     // An update stops the old version first and waits for it (up to the stop grace): its stop hook runs under the
     // grants it was given, and no package is swapped under a running backend.
     // Until the new version is recorded, nothing starts the old one again.
@@ -576,10 +582,12 @@ async fn approve(
     if was.is_some() {
         // A backend a call started while the stop ran runs the old code: it ends too, and before `_off` is let go: a
         // plugin that keeps running starts then, with the new code. Every placement of the old version closes, in every
-        // project it is still on in: the new code's views start afresh.
+        // project it is still on in, but its panels: the new code's views start afresh.
         s.plugins.hosts.stop(&row.id, None, StopReason::Update).await;
         s.plugins.views.updated(&row.id);
     }
+    let came_on: Vec<ProjectId> = row.on.difference(&was_on).cloned().collect();
+    place_panels(s, &row.id, &came_on);
     crate::audit::plugin(
         Some(&call.identity),
         crate::audit::PluginEvent::Approved,
@@ -880,7 +888,7 @@ pub(crate) fn project_added(s: &State, project: &ProjectId, before: &[ProjectId]
         return;
     }
     for plugin in m.project_added(project) {
-        place_panels(s, &m, &plugin, std::slice::from_ref(project));
+        place_panels(s, &plugin, std::slice::from_ref(project));
         changed_info(s, &m, &plugin);
     }
 }
@@ -891,16 +899,14 @@ pub(crate) fn place_fresh(s: &State) {
     let Ok(m) = manager(s) else { return };
     for plugin in m.take_fresh() {
         let on: Vec<ProjectId> = m.row(&plugin).map(|r| r.on.into_iter().collect()).unwrap_or_default();
-        place_panels(s, &m, &plugin, &on);
+        place_panels(s, &plugin, &on);
     }
 }
 
-/// A plugin that is on from the start puts its panels where it comes on: nobody opened it by hand, and its backend does
-/// not run before a view of it is seen. Any other plugin opens its own.
-fn place_panels(s: &State, m: &Plugins, plugin: &PluginId, projects: &[ProjectId]) {
-    if m.row(plugin).is_none_or(|row| m.on_in_new_projects(&row).is_none()) {
-        return;
-    }
+/// A plugin puts its panels where it comes on (ADR 0072): who switches one on need not know that it has a panel. Its
+/// backend does not run before a page of one is seen. `projects`: only those it was off in, so a panel the person closed
+/// or moved where the plugin is on stays so.
+fn place_panels(s: &State, plugin: &PluginId, projects: &[ProjectId]) {
     for project in projects {
         s.plugins.views.place_panels(plugin, project);
     }
@@ -993,6 +999,9 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
     let mut hosts: Vec<ViewHost> = manifest.contributes.views.iter().flat_map(|v| v.hosts.iter().copied()).collect();
     hosts.sort();
     hosts.dedup();
+    let panels: Vec<PanelInfo> = crate::plugins::views::live::panels(manifest)
+        .map(|d| PanelInfo { view: d.id.clone(), title: d.title.clone() })
+        .collect();
     let fields = manifest.contributes.settings.as_ref().map_or(&[][..], |d| d.fields.as_slice());
     let mut grants: Vec<GrantInfo> = Vec::new();
     for (scope, key, _) in m.settings.all_granted(&row.id.0).unwrap_or_default() {
@@ -1049,6 +1058,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         tag_moved: row.tag_moved.clone().map(|commit| TagMoved { commit }),
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         hosts,
+        panels: Some(panels).filter(|p| !p.is_empty()),
         permissions,
         update_types: Some(m.brought(&row.id, manifest)).filter(|kinds| !kinds.is_empty()),
         grants,

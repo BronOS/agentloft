@@ -344,6 +344,25 @@ fn an_update_closes_all_of_a_plugins_placements() {
     }
 }
 
+/// A side has no cap: a plugin's panel goes last on a crowded strip, and once. One that cannot be placed fails nothing.
+#[test]
+fn a_plugin_s_panels_are_placed_last_and_once() {
+    let w = world();
+    let mut others = Vec::new();
+    for _ in 0..super::super::PLACEMENTS_PER_HOST {
+        others.push(w.views.open(&key(), open(&w, ViewHost::Zone, None)).unwrap().placement);
+    }
+    w.views.place_panels(&a(), &w.p);
+    w.views.place_panels(&a(), &w.p);
+    let right = crate::layout::placements(&w.d.layout(&w.p).unwrap().1);
+    assert_eq!(right[..others.len()], others);
+    assert_eq!(right.len(), others.len() + 1, "its one view for a panel, though its manifest names no side");
+    assert_eq!(w.views.panel(&a(), &w.p, "v").unwrap(), right[others.len()]);
+    assert_eq!(calls(&w), [], "its backend was asked nothing");
+    w.views.place_panels(&a(), &ProjectId("gone".into()));
+    assert_eq!(w.views.panel(&a(), &ProjectId("gone".into()), "v").unwrap_err().code, ErrorCode::Refused);
+}
+
 fn host_status(state: agentloft_protocol::HostState, restarts: u32) -> agentloft_protocol::HostStatus {
     agentloft_protocol::HostStatus {
         project: None,

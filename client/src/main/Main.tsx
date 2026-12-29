@@ -37,6 +37,7 @@ import { Bar, tabCommands } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { paletteActions, pressParams, type Shown } from '../plugins/actions.ts'
 import { download, reveal as revealFile, saveCopy } from '../files/system.ts'
+import { takeWanted } from '../plugins/wanted.ts'
 import { noticeHere, PluginNoticeList, PluginNotices, runEffect, type FileEffects, type Reveal } from '../plugins/notices.tsx'
 import { coreRows, pluginRows } from '../plugins/Palette.tsx'
 import { Hosts } from '../plugins/frames.ts'
@@ -278,12 +279,26 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     }
     return () => void (held.show = null)
   })
+  /** As `waitingPage`, for a plugin's view asked for in Settings. */
+  const waitingView = useRef<number | null>(null)
+  const viewPlaced = (l: Layout) => {
+    const p = now.current.project
+    if (!p || guest) return
+    const at = (waitingView.current = takeWanted(p.id) ?? waitingView.current)
+    if (at === null) return
+    if (topOfView(l, at)) now.current.pick(p.id, { view: at })
+    else if ([...l.left, ...l.right, ...l.bottom].some((d) => 'placement' in d && d.placement === at)) panelStore.current?.show(`v${at}`)
+    else if (l.overlays.some((o) => 'placement' in o && o.placement === at)) showView(at, true)
+    else return
+    waitingView.current = null
+  }
   // Every drawing: cheap, and a no-op once the terminal or the page is placed.
   useEffect(() => {
     placedNow(layout)
     pagePlaced(layout)
     roomPlaced(layout)
     filePlaced(layout)
+    viewPlaced(layout)
   })
 
   // A page or a room someone else opened into a panel (an agent, mostly) shows there; the keys stay where they are, and so

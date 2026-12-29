@@ -101,6 +101,8 @@ type Kept = PanelState & { lists: Lists; rev: number; moves: readonly Move[]; de
 const ROOMY: Size = { width: 1e5, height: 1e5, head: 0 }
 
 const EMPTY: Lists = { left: [], bottom: [], right: [] }
+/** Whether a key names a plugin's view. */
+const isView = (key: string) => key.startsWith('v')
 const listed = (p: Panels): Lists => ({ left: p.left.keys, bottom: p.bottom.keys, right: p.right.keys })
 
 /** `focused`: the thing with the keys as the window opened, shown first where nothing is remembered. */
@@ -108,6 +110,8 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
   const storage = o.store === undefined ? browserStore() : o.store
   const saved = loadPanels(o.project, storage)
   const lines = sizesFor(o.project, storage)
+  /** The plugins' views this browser has seen in the panels, or on a button marked as new; null: it never looked. */
+  let known = saved.known === undefined ? null : new Set(saved.known)
   let size = o.size ?? ROOMY
   let least = o.least ?? { on: true, width: 0, height: 0 }
   /** Where a line sits: where the person put it, else where it starts in a window of this width. */
@@ -163,7 +167,7 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
     if (seen.some((k) => next.news.has(k))) next = { ...next, news: new Set([...next.news].filter((k) => !seen.includes(k))) }
     const was = now
     now = next
-    if (was.sides !== now.sides || was.shares !== now.shares || was.pins !== now.pins) save()
+    if (was.sides !== now.sides || was.shares !== now.shares || was.pins !== now.pins || was.news !== now.news) save()
     for (const l of listeners) l()
   }
   const save = () => {
@@ -178,6 +182,8 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
         on: Object.fromEntries(SIDES.map((s) => [s, [...now.sides[s].on]])),
         shares: Object.fromEntries(Object.entries(now.shares).filter(([k]) => all.includes(k))),
         pinned: [...now.pins],
+        // One still marked is as new at the next start.
+        known: all.filter((k) => isView(k) && !now.news.has(k)),
       },
       storage,
     )
@@ -188,16 +194,21 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
     const moves = k.moves.filter((m) => m.rev === undefined || rev < m.rev)
     const l = moves.reduce(moved, lists)
     if (!k.decided && SIDES.some((s) => l[s].length)) {
-      // The first layout that holds something decides which panels show: all that do, but those hidden here last time.
+      // The first layout that holds something decides which panels show: all that do, but those hidden here last time. A
+      // plugin's view that came since this browser last looked (switched on in Settings, mostly) opens nothing (ADR 0072).
+      const news = new Set(known === null ? [] : SIDES.flatMap((s) => l[s]).filter((x) => isView(x) && x !== o.focused && !known!.has(x)))
       const first = (s: Zone): Panel => {
         if (k.sides[s].open || !l[s].length) return settle(s, k.sides[s], l[s])
         const kept = (saved.on[s] ?? []).filter((x) => l[s].includes(x))
         const was: Panel = { open: true, on: kept, keys: l[s] }
         // The window's address names what it was opened for: that shows too, whatever was shown here last time.
         const on = o.focused !== null && l[s].includes(o.focused) && !kept.includes(o.focused) ? show(s, was, o.focused).panel.on : kept
-        return { open: !saved.hidden.includes(s), on: on.length ? on : [l[s][0]!], keys: l[s] }
+        const one = on.length ? on : l[s].filter((x) => !news.has(x)).slice(0, 1)
+        return { open: one.length > 0 && !saved.hidden.includes(s), on: one, keys: l[s] }
       }
-      return placed({ ...k, lists, rev, moves, decided: true, sides: { left: first('left'), bottom: first('bottom'), right: first('right') } })
+      const next = placed({ ...k, lists, rev, moves, decided: true, sides: { left: first('left'), bottom: first('bottom'), right: first('right') } })
+      const seen = SIDES.flatMap((s) => inSight(next, s))
+      return { ...next, news: new Set([...k.news, ...news].filter((x) => !seen.includes(x))) }
     }
     const sides = { left: settle('left', k.sides.left, l.left), bottom: settle('bottom', k.sides.bottom, l.bottom), right: settle('right', k.sides.right, l.right) }
     const same = SIDES.every((s) => sides[s] === k.sides[s])
@@ -237,9 +248,14 @@ export function createPanelStore(o: { project: ProjectId; focused: string | null
       const next = follow(now, lists, rev)
       if (next.sides !== now.sides || next.moves !== now.moves || next.decided !== now.decided) set(next)
       else now = next
+      // Nothing in any panel, in a project that has been in use: what comes from here on is new.
+      if (!now.decided && known === null && rev > 0) {
+        known = new Set()
+        savePanels(o.project, { known: [] }, storage)
+      }
       if (wanted !== null && showNow(wanted)) wanted = null
       // A plugin's view that came by itself and is not in sight; one a person opened is shown right after, and says so.
-      const quiet = was.decided ? SIDES.flatMap((s) => now.sides[s].keys.filter((k) => k.startsWith('v') && sideOf(was.sides, k) === null && !inSight(now, s).includes(k))) : []
+      const quiet = was.decided ? SIDES.flatMap((s) => now.sides[s].keys.filter((k) => isView(k) && sideOf(was.sides, k) === null && !inSight(now, s).includes(k))) : []
       if (quiet.length) set({ ...now, news: new Set([...now.news, ...quiet]) })
     },
     room(to, keep) {

@@ -183,6 +183,10 @@ its program: ADR 0025). A view may also be a page of its plugin's settings. A vi
 field and its size, and can be moved between the hosts its manifest lists without a reload. Of the rest of its window it may
 know one thing: which terminal's tab is on show, with the right `terminals.read` (ADR 0073).
 
+**A plugin's panels show up when it comes on in a project** (ADR 0072): the daemon places each of its views with a zone there,
+quietly, as a button marked "new". Not again after a restart or an update: what the person closed or moved stays so, and the
+plugin's page in Settings has Show for each.
+
 **Instances:** every client view gets its own instance of a view. The backend sees each connection with
 `from: { principal, client }`; shared state lives in the backend.
 

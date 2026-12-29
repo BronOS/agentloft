@@ -34,7 +34,6 @@
 
 pub mod fake;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{
@@ -800,9 +799,9 @@ pub trait Placements: Send + Sync {
     fn open_placement(&self, new: NewPlacement) -> Result<Opened, LayoutError>;
     /// Closes one: its row and its leaf.
     fn close_placement(&self, id: PlacementId) -> Result<PlacementRecord, DomainError>;
-    /// Closes the plugin's placements in every project not in `keep` (its settings placements there too; an app
-    /// settings placement stays while the plugin is installed).
-    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>) -> Vec<PlacementRecord>;
+    /// Closes the plugin's placements but those `keep` names (it is asked under the domain's lock: plain data only). An
+    /// app plugin's settings placement stays while the plugin is installed.
+    fn close_plugin(&self, plugin: &PluginId, keep: &dyn Fn(&PlacementRecord) -> bool) -> Vec<PlacementRecord>;
     /// The plugin's standing settings placement of `view` (in `project` for a project plugin), minted once.
     fn settings_placement(
         &self,

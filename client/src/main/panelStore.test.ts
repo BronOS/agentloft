@@ -58,6 +58,48 @@ describe('a window’s panels at its start', () => {
     p.settle(lists({ right: ['a', 'b'] }), 2)
     expect(shows(p, 'right')).toEqual(['b'])
   })
+
+  // The person switches a plugin on in Settings, which is another screen: its panel is there when they come back (ADR 0072).
+  it('a plugin’s view that came while the window was away opens nothing, and is marked until it is shown', () => {
+    const store = memory()
+    started({ left: ['v1'] }, store)
+    const p = started({ left: ['v1', 'v2'], right: ['v3'] }, store)
+    expect([shows(p, 'left'), shows(p, 'right')]).toEqual([['v1'], []])
+    expect([...p.state.news].toSorted()).toEqual(['v2', 'v3'])
+    p.show('v2')
+    expect([...p.state.news]).toEqual(['v3'])
+    // Still not seen at the next start, it is still new; the one that was shown is not.
+    const again = started({ left: ['v1', 'v2'], right: ['v3'] }, store)
+    expect(shows(again, 'left')).toEqual(['v1', 'v2'])
+    expect([...again.state.news]).toEqual(['v3'])
+    expect(shows(again, 'right')).toEqual([])
+    again.panel('right')
+    expect(shows(again, 'right')).toEqual(['v3'])
+    expect([...started({ left: ['v1', 'v2'], right: ['v3'] }, store).state.news]).toEqual([])
+  })
+
+  it('the same in a project that had nothing in its panels; one this browser never showed opens with what it holds', () => {
+    const store = memory()
+    started({}, store)
+    const p = started({ right: ['v3'] }, store)
+    expect([shows(p, 'right'), [...p.state.news]]).toEqual([[], ['v3']])
+    const first = started({ right: ['v3'] })
+    expect([shows(first, 'right'), [...first.state.news]]).toEqual([['v3'], []])
+    // Not laid out yet: a new project's own panels come a moment after it, and are no news.
+    const fresh = createPanelStore({ project: 'p1', focused: null, store: memory() })
+    fresh.settle(lists({}), 0)
+    fresh.settle(lists({ left: ['v1'] }), 1)
+    expect([shows(fresh, 'left'), [...fresh.state.news]]).toEqual([['v1'], []])
+  })
+
+  it('a terminal or a page that came meanwhile shows, and so does what is asked for', () => {
+    const store = memory()
+    started({}, store)
+    const p = createPanelStore({ project: 'p1', focused: null, store })
+    p.show('v3')
+    p.settle(lists({ right: ['v3'], bottom: ['t1'] }), 1)
+    expect([shows(p, 'right'), shows(p, 'bottom'), [...p.state.news]]).toEqual([['v3'], ['t1'], []])
+  })
 })
 
 describe('showing', () => {

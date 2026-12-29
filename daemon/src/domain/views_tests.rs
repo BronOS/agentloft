@@ -224,7 +224,7 @@ fn a_placement_resolves_while_its_plugin_is_installed() {
 }
 
 #[test]
-fn closing_a_plugins_placements_keeps_the_projects_named() {
+fn closing_a_plugins_placements_keeps_those_named() {
     let root = tempfile::tempdir().unwrap();
     let d = SqlDomains::memory(clock()).unwrap();
     let p = d.add(folder(&root, "a")).unwrap().id;
@@ -232,11 +232,11 @@ fn closing_a_plugins_placements_keeps_the_projects_named() {
     install(&d, &[&p, &q], &["tab"]);
     let in_p = opened(d.open_placement(new(&p, None, Spot::Tab)));
     let in_q = opened(d.open_placement(new(&q, None, Spot::Tab)));
-    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::from([p.clone()]));
+    let closed = d.close_plugin(&PluginId("a".into()), &|r| r.project.as_ref() == Some(&p));
     assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_q]);
     assert!(layout::placements(&d.layout(&q).unwrap().1).is_empty());
     assert_eq!(layout::placements(&d.layout(&p).unwrap().1), vec![in_p]);
-    let closed = d.close_plugin(&PluginId("a".into()), &BTreeSet::new());
+    let closed = d.close_plugin(&PluginId("a".into()), &|_| false);
     assert_eq!(closed.iter().map(|r| r.id).collect::<Vec<_>>(), vec![in_p]);
     assert!(d.placements_of(&PluginId("a".into())).is_empty());
     assert!(matches!(d.close_placement(in_p), Err(DomainError::NotFound)));

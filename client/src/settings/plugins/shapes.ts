@@ -8,6 +8,7 @@ import type {
   JsonValue,
   Permission,
   PictureKind,
+  PlacementId,
   PluginIndexListResult,
   PluginInfo,
   PluginListResult,
@@ -38,6 +39,8 @@ export interface PluginApi {
   discard(stage: string): Promise<void>
   /** `project` null: an app-wide plugin, on or off everywhere. */
   enable(plugin: PluginId, project: ProjectId | null, on: boolean): Promise<void>
+  /** Puts one of its panels back in a project it is on in, or finds it there. */
+  openPanel(plugin: PluginId, project: ProjectId, view: string): Promise<PlacementId>
   uninstall(plugin: PluginId, deleteData: boolean): Promise<void>
   restart(plugin: PluginId, project?: ProjectId): Promise<void>
   status(plugin: PluginId): Promise<HostStatus[]>

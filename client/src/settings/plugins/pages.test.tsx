@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../../test/app.tsx'
-import { currentRoute, resetRouter } from '../../router.ts'
+import { takeWanted } from '../../plugins/wanted.ts'
+import { currentRoute, navigate, resetRouter } from '../../router.ts'
 import { Discover, DiscoverDetail } from './Discover.tsx'
 import { fakeApi, plugin } from './fixtures.ts'
 import { Installed } from './Installed.tsx'
@@ -472,5 +473,55 @@ describe('a bundled plugin not approved yet', () => {
     render(<Installed plugins={[plugin()]} env={envOf(f.api)} trusted />)
     await settle()
     expect(screen.queryByText('Bundled, not approved yet')).toBeNull()
+  })
+})
+
+/** The part of a plugin's page that lists its panels. */
+const page = () => document.querySelector<HTMLElement>('section[aria-label="Panels"]')
+
+describe('a plugin’s panels', () => {
+  const panels = [
+    { view: 'board', title: 'Team dashboard' },
+    { view: 'side', title: 'Notes' },
+  ]
+
+  it('each is listed with where it is, and Show opens it in this project’s window', async () => {
+    navigate({ page: 'main', project: 'p1', terminal: 4 })
+    navigate({ page: 'settings', section: 'plugin', sub: 'reviewer' })
+    const f = fakeApi({ openPanel: async () => 12 })
+    render(<PluginPage p={plugin({ panels })} env={envOf(f.api)} panelAt={(v) => (v === 'board' ? 'bottom' : null)} />)
+    await settle()
+    expect(page()!.textContent).toContain('Its button is at the bottom of harbor’s window.')
+    expect(page()!.textContent).toContain('Closed in harbor. Show brings it back.')
+    fireEvent.click(screen.getByRole('button', { name: 'Show Notes' }))
+    await settle()
+    expect(f.calls).toContainEqual(['openPanel', 'reviewer', 'p1', 'side'])
+    // Back on the tab the person came from, and the window shows it once.
+    expect(currentRoute()).toEqual({ page: 'main', project: 'p1', terminal: 4 })
+    expect([takeWanted('p2'), takeWanted('p1'), takeWanted('p1')]).toEqual([null, 12, null])
+  })
+
+  it('refused, the page stays', async () => {
+    navigate({ page: 'settings', section: 'plugin', sub: 'reviewer' })
+    const f = fakeApi({ openPanel: async () => Promise.reject(new Error('the plugin is off in this project')) })
+    render(<PluginPage p={plugin({ panels })} env={envOf(f.api)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show Notes' }))
+    await settle()
+    expect(currentRoute().page).toBe('settings')
+    expect(takeWanted('p1')).toBeNull()
+  })
+
+  it('none are listed where the plugin is off or revoked, with no project, or for a plugin without a panel', () => {
+    const f = fakeApi()
+    const { rerender } = render(<PluginPage p={plugin({ panels, on: ['p2'] })} env={envOf(f.api)} />)
+    expect(page()).toBeNull()
+    rerender(<PluginPage p={plugin({ panels, state: 'revoked' })} env={envOf(f.api)} />)
+    expect(page()).toBeNull()
+    rerender(<PluginPage p={plugin({ panels })} env={{ ...envOf(f.api), project: null }} />)
+    expect(page()).toBeNull()
+    rerender(<PluginPage p={plugin()} env={envOf(f.api)} />)
+    expect(page()).toBeNull()
+    rerender(<PluginPage p={plugin({ panels })} env={envOf(f.api)} />)
+    expect(page()).not.toBeNull()
   })
 })

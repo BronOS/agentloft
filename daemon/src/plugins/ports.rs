@@ -526,14 +526,20 @@ pub trait Views: Send + Sync {
     /// with the same manifest (a disable in one project closes that project's).
     fn removed(&self, plugin: &PluginId);
     /// A plugin was updated: every placement of it closes (`closed { how: "plugin" }`), settings pages too, in every
-    /// project it is still on in, so the new code's views start afresh.
+    /// project it is still on in, so the new code's views start afresh. Its panels alone stay where the person has them
+    /// (ADR 0072), with a new page and nothing of what the old code said of them; one they closed stays closed.
     fn updated(&self, _plugin: &PluginId) {}
     /// A project is being removed: every placement in it closes (`closed { how: "project" }`), while its layout is
     /// still there.
     fn project_removed(&self, _project: &ProjectId) {}
-    /// Puts each of the plugin's views that has a panel in it, last on its strip, in a project the plugin just came on in.
-    /// One that is there already stays where it is.
+    /// Puts each of the plugin's panels (its views with the host `zone`) last on its strip, in a project the plugin just came
+    /// on in (ADR 0072). One that is there already stays where it is; one that cannot be placed is left out.
     fn place_panels(&self, _plugin: &PluginId, _project: &ProjectId) {}
+    /// One panel of a plugin that is on in the project, for the person who asks for it: where it is, else placed as
+    /// [`Views::place_panels`] does.
+    fn panel(&self, _plugin: &PluginId, _project: &ProjectId, _view: &str) -> Result<PlacementId, WireError> {
+        Err(not_built())
+    }
     /// `host.views.open` from a backend.
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError>;
     /// Closes a placement; `how` is what its backend's `closed` outcome says (`person`, `plugin`).

@@ -118,6 +118,7 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `plugin.approve` | `plugin.install` | Install or update a staged plugin, as the person approved it. |
 | `plugin.discard` | `plugin.install` | Drop a stage. |
 | `plugin.enable` | `plugin.manage` | Turn a plugin on or off in a project, or in every current project. |
+| `plugin.panel.open` | `plugin.manage` | Put a plugin's panel back in a project; where it is, when it is there. |
 | `plugin.visibility` | `plugin.manage` | Let a project's guests see a guest-aware plugin, or stop them. |
 | `plugin.pick` | `plugin.manage` | Pick which plugin provides a service in a project. |
 | `plugin.uninstall` | `plugin.manage` | Uninstall a plugin; its data and sign-ins stay unless asked. |

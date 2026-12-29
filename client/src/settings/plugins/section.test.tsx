@@ -6,6 +6,7 @@ import { currentRoute, navigate } from '../../router.ts'
 import { ICONS } from '../../ui/icons.ts'
 import { Settings } from '../Settings.tsx'
 import { plugin } from './fixtures.ts'
+import { panelPlace } from './Section.tsx'
 
 const settle = () => act(async () => {})
 /** A plugin's settings view's place, on its page. */
@@ -198,4 +199,16 @@ describe('Settings › Plugins', () => {
       expect(drawn()).toBeNull()
     })
   })
+})
+
+/** A view in the model, by its placement. */
+const v = (placement: number, view: string, place: string, project = 'p1') => [placement, { placement, plugin: 'reviewer', view, place, project }]
+
+it('where a plugin’s panel is in a project: on a strip, a tab, over the window, or closed', () => {
+  const model = {
+    views: Object.fromEntries([v(1, 'a', 'zone'), v(2, 'b', 'tab'), v(3, 'c', 'overlay'), v(4, 'd', 'zone', 'p2'), v(5, 'e', 'settings')]),
+    layouts: { p1: { layout: { main: [{ kind: 'view', placement: 2 }], left: [{ terminal: 9 }], right: [], bottom: [{ placement: 1 }], overlays: [{ placement: 3 }] } } },
+  } as never
+  expect(['a', 'b', 'c', 'd', 'e'].map((view) => panelPlace(model, 'reviewer', view, 'p1'))).toEqual(['bottom', 'tab', 'window', null, null])
+  expect(panelPlace(model, 'dev.x.other', 'a', 'p1')).toBeNull()
 })

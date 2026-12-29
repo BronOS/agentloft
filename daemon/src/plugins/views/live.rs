@@ -14,11 +14,11 @@ use crate::handlers::overlay::SIZES;
 use agentloft_protocol::HostViewsPostParams;
 use agentloft_protocol::{
     CallPayload, Effect, ErrorCode, FileInfo, FileOpener, HandleOutcome, HostChangedData, HostState, HostStatus,
-    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, OpenerDecl, PlacementId, PlacementInfo,
-    PluginId, PluginScope, ProjectId, ProtocolRight, SendTarget, SendTo, SubId, Target, ViewAct, ViewAnswerCloseParams,
-    ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData, ViewDirtyParams, ViewFile,
-    ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewNotes, ViewPostParams, ViewRemoved, ViewRemovedData,
-    ViewShownParams, WireError, Zone, reason,
+    HostViewsOpenParams, HostViewsOpenResult, HostViewsSetParams, InstanceId, Manifest, OpenerDecl, PlacementId,
+    PlacementInfo, PluginId, PluginScope, ProjectId, ProtocolRight, SendTarget, SendTo, SubId, Target, ViewAct,
+    ViewAnswerCloseParams, ViewAskClose, ViewAskCloseData, ViewAttachResult, ViewChanged, ViewChangedData, ViewDecl,
+    ViewDirtyParams, ViewFile, ViewHost, ViewInfo, ViewMessage, ViewMessageData, ViewNotes, ViewPostParams,
+    ViewRemoved, ViewRemovedData, ViewShownParams, WireError, Zone, reason,
 };
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -31,7 +31,8 @@ use crate::plugins::ports::{Attacher, Effects, HoldKind, HostKey, Hosts, PluginR
 use crate::plugins::record::PluginRecord;
 use crate::plugins::tickets::Tickets;
 use crate::ports::{
-    Clock, Fanout, InFile, Model, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements, broadcast,
+    Clock, Fanout, InFile, LayoutError, Model, NewPlacement, Opened, PlacementChange, PlacementRecord, Placements,
+    broadcast,
 };
 use crate::router::{ConnectionId, HandlerError};
 
@@ -186,6 +187,12 @@ fn offered(to: Option<&SendTo>, notes: bool, may_send: bool) -> Option<SendTo> {
 }
 
 /// The backend a placement's view talks to: the app host, or its project's.
+/// A plugin's panels: its views with the host `zone`, whatever other hosts they have (ADR 0072). Each is placed under its
+/// own id as the key, so the plugin that opens it with that key gets the same one.
+pub fn panels(m: &Manifest) -> impl Iterator<Item = &ViewDecl> {
+    m.contributes.views.iter().filter(|d| d.hosts.contains(&ViewHost::Zone))
+}
+
 fn host_key(record: &PluginRecord, project: Option<&ProjectId>) -> HostKey {
     let project = match record.scope() {
         PluginScope::App => None,
@@ -636,9 +643,9 @@ impl Live {
         }
     }
 
-    /// Closes `plugin`'s placements outside `keep` (its settings pages too with `settings`); its backend hears
+    /// Closes `plugin`'s placements but those `keep` names (its settings pages too with `settings`); its backend hears
     /// `closed { how: "plugin" }`, and the guests who saw one hear it go.
-    fn close_plugin(&self, plugin: &PluginId, keep: &BTreeSet<ProjectId>, settings: bool) {
+    fn close_plugin(&self, plugin: &PluginId, keep: &dyn Fn(&PlacementRecord) -> bool, settings: bool) {
         let saw: BTreeSet<PlacementId> =
             self.placements.placements_of(plugin).iter().filter(|r| self.guests_see(r)).map(|r| r.id).collect();
         let mut closed = self.placements.close_plugin(plugin, keep);
@@ -649,6 +656,44 @@ impl Live {
             self.gone(&r, "plugin", saw.contains(&r.id));
         }
         self.prune_tickets();
+    }
+
+    /// The plugin's panel in the project: the one that is there, wherever the person moved it, else a new one, last on the
+    /// strip of the panel its manifest names. Nothing starts its backend before a page of it is attached.
+    fn place_panel(&self, plugin: &PluginId, project: &ProjectId, decl: &ViewDecl) -> Result<PlacementId, LayoutError> {
+        let opened = self.placements.open_placement(NewPlacement {
+            project: project.clone(),
+            plugin: plugin.clone(),
+            view: decl.id.clone(),
+            key: Some(decl.id.clone()),
+            params: None,
+            title: None,
+            hosts: decl.hosts.clone(),
+            spot: Spot::Zone(decl.zone.unwrap_or(DEFAULT_ZONE)),
+            overlay: None,
+            send_to: None,
+        })?;
+        Ok(match opened {
+            Opened::New(id) => {
+                self.changed(id);
+                id
+            }
+            Opened::Existing(id) => id,
+        })
+    }
+
+    /// Of an updated plugin's placements, its panels that the new manifest still has, and still lets be where they are.
+    fn panels_that_stay(&self, plugin: &PluginId) -> Vec<PlacementRecord> {
+        let Some(record) = self.records.plugin(plugin) else { return Vec::new() };
+        let mut placements = self.placements.placements_of(plugin);
+        placements.retain(|r| {
+            r.kept()
+                && r.key.as_ref() == Some(&r.view)
+                && r.project.as_ref().is_some_and(|p| record.on.contains(p))
+                && panels(&record.manifest)
+                    .any(|d| d.id == r.view && self.host_of(r).is_some_and(|at| d.hosts.contains(&at)))
+        });
+        placements
     }
 
     fn key_of(&self, id: PlacementId) -> Option<HostKey> {
@@ -849,14 +894,12 @@ impl Views for Live {
 
     fn project_removed(&self, project: &ProjectId) {
         for record in self.records.plugins() {
-            let placements = self.placements.placements_of(&record.id);
-            if !placements.iter().any(|r| r.project.as_ref() == Some(project)) {
+            let elsewhere = |r: &PlacementRecord| r.project.as_ref() != Some(project);
+            if self.placements.placements_of(&record.id).iter().all(elsewhere) {
                 continue;
             }
-            let keep: BTreeSet<ProjectId> =
-                placements.iter().filter_map(|r| r.project.clone()).filter(|p| p != project).collect();
             // Its guests are ended already: none hears these.
-            for r in self.placements.close_plugin(&record.id, &keep) {
+            for r in self.placements.close_plugin(&record.id, &elsewhere) {
                 self.gone(&r, "project", false);
             }
         }
@@ -865,36 +908,46 @@ impl Views for Live {
 
     fn removed(&self, plugin: &PluginId) {
         let record = self.records.plugin(plugin);
-        let keep = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
-        self.close_plugin(plugin, &keep, record.is_none());
+        let on = record.as_ref().map(|r| r.on.clone()).unwrap_or_default();
+        self.close_plugin(plugin, &|r| r.project.as_ref().is_some_and(|p| on.contains(p)), record.is_none());
     }
 
     fn updated(&self, plugin: &PluginId) {
-        self.close_plugin(plugin, &BTreeSet::new(), true);
+        let stay = self.panels_that_stay(plugin);
+        let ids: BTreeSet<PlacementId> = stay.iter().map(|r| r.id).collect();
+        self.close_plugin(plugin, &|r| ids.contains(&r.id), true);
+        for r in stay {
+            // To its pages and the old backend it closed, as every other view did; the windows are told it is there again,
+            // and attach its new page.
+            self.gone(&r, "plugin", self.guests_see(&r));
+            let blank = PlacementChange {
+                title: Some(String::new()),
+                badge: Some(String::new()),
+                meta: Some(String::new()),
+                send_to: Some(None),
+            };
+            if self.placements.set_placement(r.id, blank).is_ok() {
+                self.changed(r.id);
+            }
+        }
     }
 
     fn place_panels(&self, plugin: &PluginId, project: &ProjectId) {
         let Some(record) = self.records.plugin(plugin) else { return };
-        for decl in record.manifest.contributes.views.iter().filter(|d| d.zone.is_some()) {
-            let new = NewPlacement {
-                project: project.clone(),
-                plugin: plugin.clone(),
-                view: decl.id.clone(),
-                key: Some(decl.id.clone()),
-                params: None,
-                title: None,
-                hosts: decl.hosts.clone(),
-                spot: Spot::Zone(decl.zone.unwrap_or(DEFAULT_ZONE)),
-                overlay: None,
-                send_to: None,
-            };
-            match self.placements.open_placement(new) {
-                Ok(Opened::New(id)) => self.changed(id),
-                Ok(Opened::Existing(_)) => {}
-                // A full panel: the plugin's own command opens it later.
-                Err(e) => eprintln!("agentloft-daemon: {} has no panel in {}: {e:?}", plugin.0, project.0),
+        for decl in panels(&record.manifest) {
+            // No reason to fail what the plugin came on by (an install, a switch): its page in Settings can show it later.
+            if let Err(e) = self.place_panel(plugin, project, decl) {
+                eprintln!("agentloft-daemon: {} has no panel in {}: {e:?}", plugin.0, project.0);
             }
         }
+    }
+
+    fn panel(&self, plugin: &PluginId, project: &ProjectId, view: &str) -> Result<PlacementId, WireError> {
+        let record = self.records.plugin(plugin).filter(|r| r.on.contains(project));
+        let record = record.ok_or_else(|| refused("the plugin is off in this project"))?;
+        let decl = panels(&record.manifest).find(|d| d.id == view);
+        let decl = decl.ok_or_else(|| bad(format!("the plugin has no panel {view}")))?;
+        self.place_panel(plugin, project, decl).map_err(|e| HandlerError::from(e).0)
     }
 
     fn open(&self, by: &HostKey, p: HostViewsOpenParams) -> Result<HostViewsOpenResult, WireError> {

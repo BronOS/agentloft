@@ -14,15 +14,19 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## For the next release
 
-- The branch `shown-tab`: a room marks the member whose tab the window shows, and a plugin's page may know that tab
-  (`view.onShownTab`, ADR 0073). Oleg approved the look on 2026-12-29. Team's dashboard does not use it yet.
-
-## Pictures of plugins, on the branch `plugin-previews`
-
-Settings › Plugins shows each plugin's card, and its page a screenshot (ADR 0074; the owner approved the look, B in
-`docs/ux/screens/plugin-previews.html`, on 2026-12-29; he has not seen the built screens). The six bundled plugins have cards, and Editor,
-Files and Latest reply screenshots. Made and waiting for their own repositories: cards of Gmail, Inbox, Team and Vault, screenshots of
-Inbox and Gmail. Discover makes its cards from the icons (`docs/backlog/pictures-in-the-plugin-index.md`).
+Oleg saw and approved the looks of all of it on 2026-12-29. It is together on the branch `panel-badge`.
+- From his daily use: the number on a panel's icon is a filled badge; an overlay clicked for again comes up from under another one; a tab
+  shown takes the window's size when nobody owns it (ADR 0071); a web page's icon is a globe; Claude Code and Codex have drawn icons.
+- Files a plugin keeps itself open as any other (ADR 0070). Vault's half waits on its branch `open-files` for this release.
+- When a plugin comes on in a project, each of its panels is on the strip, marked "new"; its page in Settings lists them with Show. An
+  update leaves a plugin's panels where they are (ADR 0072). Vault and Team still open their panel themselves, once per project. It is the
+  same panel (their key is the view's id), but one closed before their backend first ran comes back once. Their own opening can go when
+  they need this version.
+- A room marks the member whose tab the window shows, and a plugin's page may know that tab (`view.onShownTab`, ADR 0073). Team's
+  dashboard does not use it yet.
+- Settings › Plugins shows each plugin's card, and its page a screenshot (ADR 0074). Made and waiting for their own repositories: cards of
+  Gmail, Inbox, Team and Vault, screenshots of Inbox and Gmail. Discover makes its cards from the icons
+  (`docs/backlog/pictures-in-the-plugin-index.md`).
 
 ## 0.5.0: what the plugins of Step 4 need
 

@@ -291,6 +291,23 @@ ctx.views.onMessage('inbox', async () => {
   `denied` at a `refresh` means that an administrator at the provider stopped it: the sign-in is kept, and may work again.
   `timeout` at the sign-in means that the person did not finish it in 5 min.
 
+### A panel shows up by itself
+
+A view with the host `zone` is a panel: `{ "id": "board", "title": "Board", "page": "view/board.html", "hosts": ["zone"], "zone":
+"left" }` (`zone` is the side it starts on; without it, the right). When the person switches the plugin on in a project, agentloft
+places each such view there: a button on the panel's strip, marked "new", which covers nothing and starts no backend. **Do not
+open it yourself** the first time. The person may close it, and it stays closed over a restart and an update; the plugin's page in
+Settings has Show, which brings it back.
+
+- The placement's key is the view's id. To get its handle, or to bring it forward at the person's click, open it with that key:
+  `ctx.views.open({ view: 'board', host: 'zone', key: 'board', focus: 'none' })` answers the panel that is there, or opens it when it
+  was closed. Another key, or none, opens a second panel beside it.
+- It has no `params`, and the title of the manifest until `setTitle`. Its page must work with neither.
+- After an update the panel stays where the person has it, and its page loads again from the new code. Its title and badge start
+  afresh.
+- A view that needs something to show (a document, a thread) is not a panel to have by itself: give it the hosts `tab` or
+  `overlay`.
+
 ### Buttons and menu entries for a view
 
 An action (`contributes.actions`) may sit on its view: `"place": "viewFrame"` with `"view": "<view id>"` is a button in
@@ -655,8 +672,10 @@ await ctx.rooms.send(room, 'all', 'The plan is in shared/plan.md.')
   what became of it for each member.
 - **`cwd` and `mode`** work for `agents.open` too: a folder in the project's folder, and one of the adapter's named modes
   (`code` for Claude Code's Code Mode). Another folder or mode is refused.
-- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab unless the person ever
-  typed there: `closed` in the answer says which. One that joined by an invite is the person's to take out (ADR 0069).
+- **`rooms.remove(room, name, { close: true })`** takes out a member you opened, and closes its tab. The tab stays when the
+  person ever typed there or sent its agent a text, when an agent asked and it is not a tab that agent reaches (one in a
+  panel, for example), and when the close failed: `closed` in the answer says which. One that joined by an invite is the
+  person's to take out (ADR 0069).
 - **The person holds the brakes.** They pause, resume, remove any member, turn its automatic delivery off and end the
   room; you have only `end` and `remove`. While a room is paused, messages are kept and nobody is told.
 - **Documents** are text, at `shared/…` (written by coordinators and your plugin) or `members/<name>/…` (written by that
