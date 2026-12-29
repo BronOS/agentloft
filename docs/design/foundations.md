@@ -190,7 +190,7 @@ per device or guest and plugin (ADR 0028). The desktop app uses the same iframe;
 a `<webview>`. Known limit: a page can send what it shows anywhere by navigating itself; the desktop app
 blocks that, a browser cannot, and the install words say so. A page never takes the keyboard by itself: focus enters
 its frame only by the person's press, Tab or the window's own move; any other entry is taken back, and the second in
-one load pauses the page until the person shows it again (ADR 0032).
+one load pauses the page until the person shows it again (ADR 0032; how a press is told: ADR 0067).
 
 **SDK and theme:** the daemon serves versioned, immutable SDK bundles (`/sdk/<version>/…`), the component stylesheet
 and theme variables. A plugin's page gets the newest release of the major its `sdk` range names, from `/sdk/<major>/…`;

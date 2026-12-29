@@ -6,8 +6,13 @@
 // and was followed by typing here is only resting there: a grab then is the page's. One left there before the person
 // next types still lets that page take the focus once. The desktop app reads the mouse itself (`pressedIn`), so there a
 // press inside the frame counts even where the window sees no pointer come over it.
+//
+// No pointer comes over it here for a finger, nor where a page's frame is in a process of its own (Chrome). There the browser
+// says who pressed (ADR 0067): it is active for a while after an act of the person's in the window or in a page. A page cannot
+// make that up. What is left of an earlier act is used up as soon as the keys are where the person types.
 
 import type { Bridge } from '@agentloft/sdk/bridge.ts'
+import { acts, gesture, type Activation } from './gesture.ts'
 
 const FRAME = '.vframe iframe, .vframe webview'
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn'])
@@ -86,7 +91,7 @@ const CROSSED_MS = 500
  * keys go back, once. Whether they did.
  */
 export function crossed(frame: unknown, at: number): boolean {
-  if (taken === null || taken.from !== frame || over !== frame || at - taken.at > CROSSED_MS) return false
+  if (taken === null || taken.from !== frame || (over !== frame && !blind()) || at - taken.at > CROSSED_MS) return false
   giveFrameFocus(taken.from)
   taken = null
   return true
@@ -94,6 +99,8 @@ export function crossed(frame: unknown, at: number): boolean {
 
 /** What the pointer came over last, as the guard sees it. */
 let over: EventTarget | null = null
+/** Whether the window may see no pointer over a page: for a finger, and where a page's frame is in a process of its own. */
+let blind = () => false
 
 /** A page's word that the keys came to it or left it. */
 export function saysHere(frame: HTMLElement, here: boolean): void {
@@ -123,7 +130,31 @@ export interface GuardOptions {
   /** Where the window may see no pointer (the desktop app): whether the person pressed inside this frame a moment ago,
    * by the app's own reading of the mouse. */
   pressedIn?: (frame: HTMLElement) => Promise<boolean>
+  /** The browser's word of an act, how to use it up, and whether it keeps pages from the focus (tests replace them). */
+  activation?: Activation
+  spend?: () => void
+  refuses?: boolean
+  /** Whether this browser may keep a page's frame in another process, and so the pointer over it from this window. */
+  hides?: boolean
 }
+
+/** For how long the browser's word of a press may come after the focus it moved. Where any page may take the focus, no longer: a key
+ * typed meanwhile would go to that page, and be its word. */
+const WORD_MS = 100
+const WORD_SOON_MS = 8
+/** For how long a press here may be held before the act of it is used up all the same, and how late a finger's click is. */
+const HELD_MS = 1000
+const TAP_MS = 50
+
+/** Whether this browser gives the focus to a page of another origin only right after a press in that very page. The policy came with
+ * that rule: Chrome 159 has both, 151 neither. */
+function refusesGrabs(doc: Document): boolean {
+  const d = doc as unknown as Partial<Record<'permissionsPolicy' | 'featurePolicy', { features(): string[] }>>
+  return (d.permissionsPolicy ?? d.featurePolicy)?.features().includes('focus-without-user-activation') ?? false
+}
+
+/** Where keys are typed: a terminal, a field. */
+const TYPED_IN = 'textarea, input:not([type=button], [type=submit], [type=checkbox], [type=radio], [type=file], [type=range], [type=color]), [contenteditable=true]'
 
 /** Whether the app's last press fell inside the frame's box. */
 export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLElement): Promise<boolean> {
@@ -146,7 +177,51 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   let entered: HTMLElement | null = null
   let was: HTMLElement | null = null
 
+  const refuses = o.refuses ?? refusesGrabs(doc)
+  const hides = o.hides ?? /\bChrome\//.test(win.navigator.userAgent)
+  const spend = o.spend ?? (() => acts.spend())
+  /** The person's last press here was a finger's, or there is nothing else to press with. */
+  let finger = win.matchMedia?.('(hover: none)').matches ?? false
+  /** The pointer was seen over a page's frame: it always is, then. */
+  let seen = false
+  const byWordHere = () => finger || (hides && !seen)
+  blind = byWordHere
+  /** A page had the keys since: an act made in it may still be good for taking them once more. */
+  let leftover = false
+  /** Whether the browser's word may be of something else than a press in a page: of the person's own acts here, or of one in a page
+   * that brought no focus (a tap beside its fields). The app reads the mouse itself. */
+  const doubtful = () => !o.pressedIn && (leftover || byWordHere())
+  /** The keys are where the person types, and the act that brought them there is not used up yet: a page's it is not. */
+  let due = 0
+  const settle = () => {
+    win.clearTimeout(due)
+    due = 0
+    leftover = false
+    spend()
+  }
+  /** Uses it up once the key or the press has done its work here, which may need the act (a link in a terminal). */
+  const typesHere = (ms: number) => {
+    win.clearTimeout(due)
+    due = win.setTimeout(settle, ms)
+  }
+  const typing = () => was?.matches(TYPED_IN) === true && doc.activeElement === was
+  let down = false
+  const onPress = (e: PointerEvent) => {
+    finger = e.pointerType === 'touch'
+    down = true
+    if (typing() && doubtful()) typesHere(HELD_MS)
+  }
+  // A finger's click comes after its pointer is gone.
+  const onUp = () => {
+    down = false
+    if (due !== 0) typesHere(finger ? TAP_MS : 0)
+  }
+  const onClick = () => {
+    if (due !== 0 || (typing() && doubtful())) typesHere(0)
+  }
+
   const onOver = (e: PointerEvent) => {
+    if (e.target instanceof win.Element && e.target.matches(FRAME)) seen = true
     if (e.target !== over) typed = false
     over = e.target
   }
@@ -155,7 +230,9 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   }
   const onDown = (e: KeyboardEvent) => {
     if (e.key !== 'Tab') {
-      if (!MODIFIERS.has(e.key)) typed = true
+      if (MODIFIERS.has(e.key)) return
+      typed = true
+      if (doubtful()) typesHere(0)
       return
     }
     // The move a Tab makes comes after its keydown, and the check of it a task later: this task runs between.
@@ -173,8 +250,9 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     entered = null
     given = null
     tab = false
+    if (t.matches(TYPED_IN) && doubtful()) typesHere(down ? HELD_MS : 0)
   }
-  const check = () => {
+  const check = (): void => {
     const a = doc.activeElement
     if (!(a instanceof win.HTMLElement) || !a.matches(FRAME) || a === entered) return
     const moved = given === a || tab
@@ -182,6 +260,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     tab = false
     if (moved) {
       entered = a
+      leftover = true
       return
     }
     if (over === a && !typed) return press(a)
@@ -192,10 +271,22 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
       )
       return
     }
+    if (refuses || byWordHere()) return byWord(a, performance.now())
     takeBack(a)
+  }
+  /** Whose move it was, by the browser's word, which may be on its way still. */
+  const byWord = (a: HTMLElement, at: number): void => {
+    if (doc.activeElement !== a || a === entered) return
+    // This window gave it the keys meanwhile.
+    if (given === a) return check()
+    if (due !== 0) return takeBack(a)
+    if (gesture(o.activation)) press(a)
+    else if (performance.now() - at < (refuses ? WORD_MS : WORD_SOON_MS)) win.setTimeout(byWord, 4, a, at)
+    else takeBack(a)
   }
   const press = (a: HTMLElement) => {
     entered = a
+    leftover = true
     for (const fn of pressed) fn(a)
   }
   const takeBack = (a: HTMLElement) => {
@@ -221,6 +312,10 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     win.setTimeout(check, 0)
   }
 
+  doc.addEventListener('pointerdown', onPress, true)
+  doc.addEventListener('pointerup', onUp, true)
+  doc.addEventListener('pointercancel', onUp, true)
+  doc.addEventListener('click', onClick, true)
   doc.addEventListener('pointerover', onOver, true)
   doc.addEventListener('pointerout', onOut, true)
   doc.addEventListener('keydown', onDown, true)
@@ -234,6 +329,11 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   return () => {
     if (look === looking) look = null
     if (back === wayBack) back = null
+    blind = () => false
+    doc.removeEventListener('pointerdown', onPress, true)
+    doc.removeEventListener('pointerup', onUp, true)
+    doc.removeEventListener('pointercancel', onUp, true)
+    doc.removeEventListener('click', onClick, true)
     doc.removeEventListener('pointerover', onOver, true)
     doc.removeEventListener('pointerout', onOut, true)
     doc.removeEventListener('keydown', onDown, true)

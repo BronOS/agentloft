@@ -140,7 +140,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `client/e2e/` runs it against a real daemon on throwaway data (`fixture.ts`); `client/e2e/goals/` holds one spec per
   goal of Steps 3.1 (1 to 6), 3.2 (7 to 12), 3.3 (13 to 20), 3.4 (21 to 27) the Browser (28), rooms (29), elsewhere (30)
   files (31, 32) and notes on a file (33), in Chromium and WebKit. `client/src/plugins/` shows views and actions (`frameFocus.ts` keeps a
-  page from taking the keyboard, ADR 0032); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
+  page from taking the keyboard, ADRs 0032 and 0067); `client/src/settings/plugins/` are the Plugins pages, `client/src/agents/`
   the agents' parts (the + menu's agents and the start dialog, Settings › Agents, the status marks and tab notices, the
   Send to agent popover), and `client/src/browser/` the Browser's pages, `client/src/rooms/` a room's pane and its sign
   on tabs.
@@ -288,6 +288,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - With a view that takes notes (`notes: true`, ADR 0065) goes one of core's two lines and no other, and the item stays between
   its two marks, whatever it, its page or its backend says (`an_item_goes_with_core_s_line_alone`,
   `daemon/tests/agents_deliver.rs`; `client/e2e/view-notes.spec.ts`).
+- A press in a plugin's page is the person's by mouse, finger and key, also where its frame is in a process of its own, and a page that
+  takes the keys by itself gets none typed in a terminal (`client/e2e/frame-press.spec.ts`; the Playwright project `isolated`, full
+  Chromium, since the headless shell cannot show it).
 - A `<webview>` attaches only for an address of a page of the window's project, with main's own preferences
   (`desktop/test/pages.test.ts`, `desktop/e2e/browser.spec.ts`).
 - A window on another computer's daemon gets the smaller bridge, and nothing of the app changes there without a click
