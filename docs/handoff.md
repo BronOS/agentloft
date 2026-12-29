@@ -4,8 +4,9 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## Next
 
-1. The owner uses Inbox and Gmail every day (`../agentloft-inbox`, `../agentloft-gmail`, linked). They go on GitHub as 1.0.0 with his
-   yes, with their pictures, the `mail` icon and a guide to setting up Gmail. Then Secretary, Google Chat and Jira, Calendar
+1. Inbox and Gmail are public since 2026-12-29: `BronOS/agentloft-inbox` and `BronOS/agentloft-gmail`, v1.0.0, both in the index. The
+   owner's own stay linked to `../agentloft-inbox` and `../agentloft-gmail`, so their `main` is live. Next is Secretary (it needs the
+   model server's address, a part of agentloft), then Google Chat and Jira, Calendar
    (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
 2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault's is `use-a-card` of `../agentloft-vault`. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
