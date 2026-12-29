@@ -2,6 +2,8 @@
 // strip, marked "new", with nothing covered and nothing started; closed, it stays closed over a reload; and its page in
 // Settings brings it back.
 
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
@@ -104,4 +106,40 @@ test('switched on while Settings is open, it comes back quiet to the same window
   await owner.call('plugin.enable', { plugin: RUNTIME, project, on: true })
   await expect(inStrip(page, 'right', 'Probe panel, new')).toBeVisible()
   await expect(page.locator('.panel.right')).toBeHidden()
+})
+
+test('the wheel over a plugin’s page scrolls Settings, and the page stays where it shows', async ({ context, page }) => {
+  await page.setViewportSize({ width: 1100, height: 500 })
+  await signInTrusted(context, page, daemon)
+  const dir = join(daemon.home, 'plugins', 'dev.test.set')
+  mkdirSync(dir, { recursive: true })
+  const views = [{ id: 'set', page: 'set.html', title: 'Set', hosts: ['settings'] }]
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ api: 2, id: 'dev.test.set', name: 'Set', version: '1.0.0', sdk: '^1.0', scope: 'app', main: 'main.ts', contributes: { views } }))
+  writeFileSync(join(dir, 'main.ts'), "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n")
+  writeFileSync(join(dir, 'set.html'), '<!doctype html><title>Set</title><script type="module" src="/sdk/1/view.js"></script><details><summary>Press</summary>Pressed</details><div style="height:300px"></div>')
+  const staged = await owner.call('plugin.link', { path: dir })
+  await owner.call('plugin.approve', { stage: staged.stage, enableIn: project })
+  await page.goto(`${daemon.url}/settings/plugin/dev.test.set`)
+  const main = page.locator('main.main')
+  const frame = page.locator('.sv-group .vframe')
+  const place = page.locator('.sv-group .vplace').first()
+  await expect(frame.locator('iframe')).toBeAttached()
+  await frame.scrollIntoViewIfNeeded()
+  const lies = async () => {
+    const [a, b] = [await frame.boundingBox(), await place.boundingBox()]
+    return [Math.round(a!.x - b!.x), Math.round(a!.y - b!.y), Math.round(a!.width - b!.width), Math.round(a!.height - b!.height)]
+  }
+  await expect.poll(lies).toEqual([0, 0, 0, 0])
+  await main.evaluate((e) => e.scrollBy(0, -60))
+  await expect.poll(lies).toEqual([0, 0, 0, 0])
+  const from = await main.evaluate((e) => e.scrollTop)
+  expect(from).toBeGreaterThan(0)
+  const box = (await frame.boundingBox())!
+  await page.mouse.move(box.x + 40, Math.max(box.y, 0) + 20)
+  await page.mouse.wheel(0, -40)
+  await expect.poll(() => main.evaluate((e) => e.scrollTop)).toBeLessThan(from)
+  await expect.poll(lies).toEqual([0, 0, 0, 0])
+  // A press reaches what is seen there.
+  await frame.locator('iframe').contentFrame().getByText('Press', { exact: true }).click()
+  await expect(frame.locator('iframe').contentFrame().getByText('Pressed')).toBeVisible()
 })

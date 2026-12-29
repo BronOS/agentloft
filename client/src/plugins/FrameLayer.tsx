@@ -51,15 +51,17 @@ function place(el: HTMLElement, host: HTMLElement | null): { width: number; heig
     return null
   }
   const r = host.getBoundingClientRect()
+  // None for a layer over the window. One that lies in an area that scrolls goes along with it, and is cut by it.
+  const within = el.offsetParent?.getBoundingClientRect()
   // A place in an area that scrolls is cut to that area: the page never covers what is around it.
-  const c = host.closest('[data-frame-clip]')?.getBoundingClientRect()
+  const c = within ? undefined : host.closest('[data-frame-clip]')?.getBoundingClientRect()
   el.style.clipPath = c
     ? `inset(${Math.max(0, c.top - r.top)}px ${Math.max(0, r.right - c.right)}px ${Math.max(0, r.bottom - c.bottom)}px ${Math.max(0, c.left - r.left)}px)`
     : ''
   el.hidden = false
   el.inert = false
-  el.style.left = `${r.left}px`
-  el.style.top = `${r.top}px`
+  el.style.left = `${r.left - (within?.left ?? 0)}px`
+  el.style.top = `${r.top - (within?.top ?? 0)}px`
   el.style.width = `${r.width}px`
   el.style.height = `${r.height}px`
   // A panel over the centre covers the centre's pages, and has its own over it.

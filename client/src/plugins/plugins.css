@@ -17,6 +17,8 @@
 .window > .frame-layer { display: contents; }
 .window > .frame-layer .vframe { z-index: 1; }
 .window > .frame-layer .vframe.over { z-index: 6; }
+.sv-group { position: relative; }
+.frame-layer.along, .frame-layer.along .vframe { position: absolute; }
 .frame-layer .vframe[hidden] { display: block; visibility: hidden; width: 0; height: 0; }
 
 /* A view's body: the page, and what core says over it. Backend down: the page stays where it is, dimmed and out of

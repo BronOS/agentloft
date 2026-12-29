@@ -478,7 +478,7 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
   const name = v?.title || 'Its own settings'
   return (
     <HostsContext.Provider value={hosts}>
-      <section className="al-set-group" aria-label={name}>
+      <section className="al-set-group sv-group" aria-label={name}>
         <div className="al-set-head">
           <div>
             <h2>{name}</h2>
@@ -488,8 +488,9 @@ export function SettingsView({ placement }: { placement: PlacementId }): ReactNo
         <div className="al-set-card sv" data-plugin={v?.plugin}>
           <ViewPlace placement={placement} {...(said === null ? {} : { height: Math.min(SETTINGS_VIEW_MAX, Math.max(SETTINGS_VIEW_MIN, said)) })} />
         </div>
-        {/* Inside the group (the layer is fixed), so the next group keeps its space after this one. */}
-        <ViewLayer placements={[placement]} />
+        {/* Inside the group, so the next group keeps its space after this one, and part of what scrolls, so that the wheel over the
+            page scrolls Settings once the page itself has nothing to scroll. */}
+        <ViewLayer placements={[placement]} className="along" />
       </section>
     </HostsContext.Provider>
   )
