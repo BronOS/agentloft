@@ -12,10 +12,10 @@ to index or query, must use a Google MCP server.
 and says such tools on the REST API stay at the standard quota. The one exception found is for internal use, certified by
 the organisation's administrator. An own OAuth client or personal use is not named as an exception.
 
-`agentloft.gmail` uses the REST API. As worded, Gmail with Inbox alone seems outside the rule: no model is involved.
-Secretary (a model sorts the mail), `aloft gmail` run by an agent, and perhaps "Discuss with Claude" may be inside it. This
-is a reading of the text, not legal advice. Google Chat and Calendar come under the same terms.
+Decided by the owner on 2026-12-28: this does not change the design. The Gmail plugin fetches mail for the app's own needs,
+to be read in Inbox, with no model involved and the same with Secretary off. Secretary only works on what is already on his
+computer, and what he does with that data there is his own matter. Google Chat and Calendar follow the same design.
 
-What settles it: the owner's decision before Secretary is planned, and whether Google's Gmail MCP server can do what the
-feed needs (what changed since the last look, marking a thread read; it is said to allow 5,000 requests a day per project).
-`backend/http.js` is the plugin's only way out, so another road would be changed behind it.
+What is left are the two places where a model causes a call to Google: Secretary marking mail read by itself (not in Test
+mode), and an agent running `aloft gmail` when that asks Gmail and not the kept list. Look at the terms again when those are
+planned. `backend/http.js` is the plugin's only way out, so another road would be changed behind it.
