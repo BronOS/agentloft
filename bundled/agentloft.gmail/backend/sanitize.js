@@ -259,7 +259,7 @@ const isGrey = (colour) => {
 /** A corner so round that a text in it would stand outside of its ground is less round. */
 function lessRound(s) {
   if (!s['border-radius'] || !s['background-color']) return
-  const wanted = s['border-radius'].endsWith('%') ? 40 : px(s['border-radius'])
+  const wanted = s['border-radius'].endsWith('%') ? 1_000 : px(s['border-radius'])
   const [across, down] = [Math.min(px(s['padding-left']), px(s['padding-right'])) + 3, Math.min(px(s['padding-top']), px(s['padding-bottom'])) + 3]
   let r = wanted
   while (r > across && r > down && (r - across) ** 2 + (r - down) ** 2 > r ** 2) r--
@@ -334,15 +334,20 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
         const under = x.at !== 'tr' && ['tr', 'thead', 'tbody', 'tfoot', 'caption'].includes(k.name)
         if (under) end()
         if (under || (k.text !== undefined && !k.text.trim())) return one(k, y)
-        row ??= { from: blank.down, lines: blank.lines, down: 0, empty: 0, seen: false }
-        Object.assign(blank, { down: row.from, lines: row.lines, along: 0 })
-        const { seen } = so
+        row ??= { from: blank.down, lines: blank.lines, down: 0, empty: 0, seen: false, before: 0, loose: false }
+        // What has no cell gets one with all that is loose beside it, one below the other.
+        if (isCell(k.name) || !row.loose) {
+          Object.assign(blank, { down: row.from, lines: row.lines, along: 0 })
+          row.before = so.seen
+        }
+        row.loose = !isCell(k.name)
         const made = one(k, y)
-        if (so.seen > seen) {
+        const seen = so.seen > row.before
+        if (seen) {
           row.seen = true
           row.down = Math.max(row.down, blank.down)
         } else row.empty = Math.max(row.empty, blank.down - row.from)
-        if (k.attrs?.has('rowspan')) x.hold.down = Math.max(x.hold.down, so.seen > seen ? blank.down : blank.down - row.from)
+        if (k.attrs?.has('rowspan')) x.hold.down = Math.max(x.hold.down, seen ? blank.down : blank.down - row.from)
         return made
       },
     }
@@ -426,7 +431,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
     if (name === 'ol' && whole(attr(n, 'start'), 99_999)) a.start = whole(attr(n, 'start'), 99_999)
     if (name === 'table') {
       const pad = attr(n, 'cellpadding')
-      Object.assign(inner, { hold: { down: 0 }, pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
+      Object.assign(inner, { hold: { down: 0 }, spacing: Math.min(px(s['border-spacing']), MAX_NEST), pad: /^\d{1,3}$/.test(pad) ? `${pad}px` : undefined, lined: Number(attr(n, 'border')) > 0 })
     }
     const dir = attr(n, 'dir').toLowerCase()
     inner.turned ||= dir === 'rtl' || dir === 'auto'
@@ -459,7 +464,7 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
       if (isCell(name)) for (const k of Object.keys(s)) if (/^padding-(left|right)$/.test(k)) delete s[k]
       if (caption) return []
       if (!isPart(name) && !(s['background-color'] && s['min-height']) && !Object.keys(s).some((k) => k.startsWith('border-') && /^border-(top|right|bottom|left)$/.test(k))) return []
-      if (name === 'tr' && !blank.room(4)) return []
+      if (name === 'tr' && !blank.room(4 + x.spacing)) return []
     }
     if (name === 'table' && !seen && !s['background-color']) return []
     below(s, name, seen)
@@ -551,12 +556,14 @@ export function sanitize(html, { cid = () => null, mark = 'p', work = new Work()
   }
 
   function above(s, name) {
+    if (name === 'table' && !blank.room(px(s['border-spacing']))) s['border-spacing'] = '0px'
     if (!s['margin-top'] && ABOVE[name] && !blank.room(ABOVE[name])) s['margin-top'] = '0px'
     vertical(s, ['margin-top', 'border-top', 'padding-top', 'height', 'min-height'])
   }
 
   function below(s, name, seen) {
     if (!s['margin-bottom'] && BELOW[name] && !blank.room(BELOW[name])) s['margin-bottom'] = '0px'
+    if (name === 'table' && !blank.room(px(s['border-spacing']))) s['border-spacing'] = '0px'
     // A height is a bound for what is empty above what is in it, and once more below.
     vertical(s, [...(seen ? ['height', 'min-height'] : []), 'padding-bottom', 'border-bottom', 'margin-bottom'])
   }
