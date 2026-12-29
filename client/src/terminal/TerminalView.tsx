@@ -292,7 +292,7 @@ export function TerminalView({
      * attach that is only a new connection's is nobody's act. */
     let acted = false
     /** Takes the shown terminal's size for this window, where that is the person's act: for a tab opened here, and for a
-     * size that nobody owns, when the window they are in shows the tab or gives it another place (ADR 0070). The daemon
+     * size that nobody owns, when the window they are in shows the tab or gives it another place (ADR 0071). The daemon
      * changes nothing of a terminal that has this size already. */
     const takeSize = () => {
       if (!owner || !sized || !attached || !sameRun(attached, visible.target)) return

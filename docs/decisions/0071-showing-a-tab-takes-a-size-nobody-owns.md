@@ -1,4 +1,4 @@
-# 0070. Showing a tab takes a size that nobody owns
+# 0071. Showing a tab takes a size that nobody owns
 
 Status: accepted (2026-12-29; Oleg found the bug in daily use). Widens foundations §4 "only a person's gesture takes it".
 

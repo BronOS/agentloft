@@ -6,7 +6,7 @@
 //!   reader, not the other viewers.
 //! - The size owner is the connection that last typed or asked for "fit"; a reported viewport never takes it. When the
 //!   owner detaches or disconnects, the size stays and nobody owns it until the next gesture. Whether a terminal that is
-//!   shown is one is for the client to say, which alone knows where the person is: it asks for "fit" then (ADR 0070).
+//!   shown is one is for the client to say, which alone knows where the person is: it asks for "fit" then (ADR 0071).
 //! - Size changes reach every viewer as `terminal.size` in order with its output frames: a resize is an item in the
 //!   terminal's subscription stream, so the forwarding task sends the event between the right chunks.
 
