@@ -9,7 +9,6 @@ import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
 import { TrashQuestion } from '../files/Trash.tsx'
 import { CloseRoom } from '../rooms/CloseRoom.tsx'
-import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
@@ -19,6 +18,7 @@ import { Palette } from '../plugins/Palette.tsx'
 import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { lineName } from './argv.ts'
+import { giveBack } from './covered.ts'
 import { isLone } from './tabs.ts'
 
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
@@ -59,13 +59,13 @@ const subscribe = (l: () => void) => {
 export function DialogHost() {
   const asked = useSyncExternalStore(subscribe, () => current)
   const { model, session } = useApp()
-  const { project, tabs, files, rooms, guest, actions, layout, notice } = useWin()
+  const { project, tabs, files, rooms, guest, actions, layout, notice, panelStore } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
   const back = () => {
     done()
-    if (here.tab) focusTerminal(here.tab.terminal)
+    if (here.tab) giveBack(panelStore, here.tab.terminal)
   }
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []

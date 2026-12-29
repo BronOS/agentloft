@@ -131,6 +131,20 @@ test('a click on the next file right after one has the keys opens it, without a 
   }
 })
 
+test('on a phone, where the tree covers the centre, a click on a file shows it, with the keys', async ({ page }) => {
+  const p = await project()
+  await page.setViewportSize({ width: 390, height: 760 })
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${p.id}`)
+  await inStrip(page, 'left', 'Files').click()
+  await row(page, 'src').click()
+  await row(page, 'a.ts').click()
+  await expect(page.locator('.panel')).toHaveCount(0)
+  await expect(topTab(page, 'a.ts')).toHaveAttribute('aria-selected', 'true')
+  await expect(text(page)).toContainText('// src/a.ts')
+  await expect(text(page)).toBeFocused()
+})
+
 test('a click in the tree just as a double click’s file gets the keys opens the next file, without a question', async ({ page }) => {
   const p = await project()
   await at(page, p)

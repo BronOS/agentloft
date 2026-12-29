@@ -40,6 +40,9 @@ export const isSeen = (p: PanelState, side: Zone) => p.where[side] === 'beside' 
 /** What a panel over the centre shows; nothing while there is none. */
 export const overCentre = (p: PanelState): string[] => SIDES.flatMap((s) => (p.where[s] === 'over' ? inSight(p, s) : []))
 
+/** Whether a panel covers all of the centre: on a phone. In a wide window one over it leaves a part in sight. */
+export const coversAll = (p: PanelState): boolean => p.phone && SIDES.some((s) => p.where[s] === 'over')
+
 /** Nothing in any panel: a guest's, or with no project. */
 export const NO_PANEL_STATE: PanelState = {
   sides: NO_PANELS,

@@ -84,6 +84,12 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
       version++
       act(() => listeners.forEach((cb) => cb()))
     },
+    /** The window becomes as narrow as a phone's, or wide again. */
+    phone(on: boolean) {
+      o = { ...o, phone: on }
+      version++
+      act(() => listeners.forEach((cb) => cb()))
+    },
   }
 }
 
@@ -239,16 +245,26 @@ describe('the bar and the head of the centre’s card', () => {
     expect(head.className).toBe('tabline')
     expect(head.querySelectorAll('[role="tab"]').length).toBe(2)
     expect(head.querySelector('.plus')).toBeTruthy()
-    expect(head.nextElementSibling?.getAttribute('role')).toBe('tabpanel')
+    expect(head.nextElementSibling?.firstElementChild?.getAttribute('role')).toBe('tabpanel')
     // Nothing of the title row is left in the tab row.
     expect(head.querySelector('.proj')).toBeNull()
   })
 
-  it('on a phone the tabs stay a row of the bar, over the card', () => {
-    const { title, card } = shown({ phone: true })
-    const row = title.nextElementSibling as HTMLElement
-    expect([row.className, row.querySelectorAll('[role="tab"]').length]).toEqual(['tabline', 2])
-    expect(card.querySelector('.tabline, [role="tab"]')).toBeNull()
+  it('on a phone the card is what is under the tabs; they are the same row, with what was being typed in it', () => {
+    const w = window(layoutOf(pane(1), pane(2)), tabs, { start: 1 })
+    const { container } = renderInApp(w.wrap(<><Bar /><Centre /></>), { projects, tabs })
+    const cards = () => [...container.querySelectorAll('.card')].map((e) => e.className)
+    const row = container.querySelector('.tabline')
+    expect(cards()).toEqual(['centre card'])
+    fireEvent.doubleClick(screen.getByRole('tab', { name: /^lead/ }))
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename lead' })
+    fireEvent.change(field, { target: { value: 'half' } })
+    for (const on of [true, false]) {
+      w.phone(on)
+      expect(cards()).toEqual([on ? 'cbody card' : 'centre card'])
+      expect(container.querySelector('.tabline')).toBe(row)
+      expect([screen.getByRole('textbox', { name: 'Rename lead' }) === field, field.value, document.activeElement === field]).toEqual([true, 'half', true])
+    }
   })
 
   it('a guest’s: the project and its chip in the bar, the shared tabs in the card; no +, no Share', () => {

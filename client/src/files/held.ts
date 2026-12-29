@@ -9,8 +9,9 @@ export interface Held {
   /** Before the file or the folder at `path` is read from the disk for the person: saves what is typed there, and answers the
    * files whose text is not saved all the same. */
   settled: ((project: ProjectId, path: string) => Promise<string[]>) | null
-  /** Shows a file as the person's own act, wherever the layout has it or puts it next: in the main window; null while another screen is on show. */
-  show: ((project: ProjectId, file: FileId) => void) | null
+  /** Shows a file, wherever the layout has it or puts it next: in the main window; null while another screen is on show. `act`: it
+   * is the person's own act; else the file came back for the text typed in it. */
+  show: ((project: ProjectId, file: FileId, act?: boolean) => void) | null
 }
 
 export const held: Held = { closing: null, settled: null, show: null }

@@ -1,12 +1,12 @@
 // The tabs are the head of the centre's card (ADR 0066; docs/ux/screens/tabs-centre.html, B): the title row is across the
 // window, and the centre, the side panels and their strips all start right under it. Measured, with the panels on and off,
 // since pages are drawn over places that move with all of this.
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Client } from '@agentloft/sdk/client.ts'
 import type { ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
-import { inStrip, panelButton, strip, tabRow, topTab, type Side } from './goals/layout-helpers.ts'
+import { catTo, inStrip, panelButton, strip, tabRow, topTab, type Side } from './goals/layout-helpers.ts'
 import { ctrlKeysEverywhere, joinAsGuest, signIn } from './pages.ts'
 
 let daemon: Daemon
@@ -95,7 +95,8 @@ test('the tabs are the head of the centre’s card, and all three zones start un
   await page.keyboard.press('ArrowLeft')
   await check('a wider right panel')
   await page.setViewportSize({ width: 1600, height: 700 })
-  await check('a smaller window')
+  // The panels follow the window's new size a moment later, between two measures at times.
+  await expect(() => check('a smaller window')).toPass({ timeout: 10_000 })
 })
 
 test('a page in a split has the card’s corner only where it is there', async ({ page }) => {
@@ -182,16 +183,171 @@ test('a guest’s tabs are the head of the card too', async ({ context, page }) 
   await expect(guest.getByRole('button', { name: 'New tab' })).toHaveCount(0)
 })
 
-test('on a phone the tabs stay a row of the bar over the card, and go into it once the window is wide', async ({ page }) => {
-  await open(page, { width: 390, height: 760 }, `t/${first}`)
-  const row = page.getByRole('banner').locator('.tabline')
-  await expect(row).toBeVisible()
-  await expect(line(page)).toHaveCount(0)
-  expect((await edges(card(page))).top).toBe((await edges(row)).bottom)
+const PHONE = { width: 390, height: 760 }
+
+test('on a phone the tabs are a row on the window’s ground over the card, and its head once the window is wide', async ({ page }) => {
+  await open(page, PHONE, `w/${mine}`)
+  const look = () => line(page).evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).borderBottomWidth])
+  const body = page.locator('.centre > .cbody')
+  const [title, l, b] = [await edges(page.locator('.titlerow')), await edges(line(page)), await edges(body)]
+  expect([l.left, l.right, l.top, l.bottom - l.top]).toEqual([0, 390, title.bottom, 36])
+  // The card is under the row, 6 px from the window's sides.
+  expect([b.left, b.right, b.top]).toEqual([6, 384, l.bottom])
+  expect(await look()).toEqual(['rgba(0, 0, 0, 0)', '0px'])
+  await exact(page, mine, card(page))
   await page.setViewportSize(WIDE)
-  await expect(line(page)).toBeVisible()
-  await expect(row).toHaveCount(0)
   await expect(page.locator('.panel')).toHaveCount(3)
+  expect((await edges(line(page))).left).toBe((await edges(card(page))).left + 1)
+  expect((await look())[1]).toBe('1px')
+  await exact(page, mine, card(page))
+})
+
+const typed = (name: string) => `${daemon.home}/${name}.keys`
+const over = (page: Page) => page.locator('.panel.over')
+const written = (name: string) => (existsSync(typed(name)) ? readFileSync(typed(name), 'utf8') : '')
+const program = async (name: string, where?: Side) =>
+  (await owner.call('terminal.open', { project, launch: catTo(typed(name)), title: name, cols: 80, rows: 24, ...(where ? { place: { kind: 'dock' as const, where } } : {}) })).terminal
+const input = (where: Locator) => where.getByRole('textbox', { name: 'Terminal input' })
+/** The terminal there gets the keys; types it, and waits until the program has it. */
+const types = async (page: Page, where: Locator, name: string, text: string) => {
+  await expect(input(where)).toBeFocused()
+  const was = written(name)
+  await page.keyboard.type(text)
+  await expect.poll(() => written(name)).toBe(was + text)
+}
+/** The panel comes over the centre by its icon, with the keys. */
+const cover = async (page: Page) => {
+  await inStrip(page, 'left', 'side').click()
+  await expect(over(page)).toBeVisible()
+  await expect(input(over(page))).toBeFocused()
+}
+
+test.describe('on a phone, with a panel over all of the centre', () => {
+  let one: TerminalId
+  let two: TerminalId
+  test.beforeEach(async () => {
+    one = await program('one')
+    two = await program('two')
+    await program('side', 'left')
+  })
+
+  test('a tab picked is seen and has the keys: in the row, the list of all, the switcher, by Back, and a new one', async ({ page }) => {
+    await open(page, PHONE, `t/${one}`)
+    const picked = async (name: string) => {
+      await expect(over(page), name).toHaveCount(0)
+      await expect(topTab(page, name)).toHaveAttribute('aria-selected', 'true')
+      await types(page, card(page), name, name)
+      // ⌃Tab in a browser types a Tab where the keys were, a fault of its own; nothing else came there.
+      expect(written('side').replaceAll('\t', '')).toBe('')
+    }
+    await cover(page)
+    await topTab(page, 'two').click()
+    await picked('two')
+    // The one on show already, too.
+    await cover(page)
+    await topTab(page, 'two').click()
+    await picked('two')
+
+    await cover(page)
+    await page.getByRole('button', { name: /^All \d+ tabs$/ }).click()
+    await page.getByRole('dialog').getByRole('combobox').fill('one')
+    await page.keyboard.press('Enter')
+    await picked('one')
+
+    await cover(page)
+    await page.keyboard.down('Control')
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('dialog', { name: 'Switch tab' })).toBeVisible()
+    await page.keyboard.up('Control')
+    await picked('two')
+
+    await cover(page)
+    await page.goBack()
+    await picked('one')
+
+    // The arrows go along the row and keep the keys there, as ever.
+    await cover(page)
+    await topTab(page, 'one').focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(over(page)).toHaveCount(0)
+    await expect(topTab(page, 'two')).toBeFocused()
+
+    // A page has the keys in its controls or in it.
+    await cover(page)
+    await topTab(page, 'mine').click()
+    await expect(over(page)).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest<HTMLElement>('.vframe')?.dataset.page)).toBe(String(mine))
+
+    await cover(page)
+    const before = await tabRow(page).getByRole('tab').count()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: /shell/i }).first().click()
+    await expect(tabRow(page).getByRole('tab')).toHaveCount(before + 1)
+    await expect(over(page)).toHaveCount(0)
+    await expect(card(page).getByRole('textbox', { name: 'Terminal input' })).toBeFocused()
+  })
+
+  test('a pane beside, by its key, is seen too', async ({ page }) => {
+    await owner.call('layout.move', { project, item: { kind: 'terminal', terminal: two }, to: { kind: 'beside', pane: one, side: 'right' } })
+    await open(page, PHONE, `t/${one}`)
+    await inStrip(page, 'right', 'beside.html').click()
+    await expect(over(page)).toBeFocused()
+    await page.keyboard.press('Control+Alt+ArrowRight')
+    await expect(over(page)).toHaveCount(0)
+    await types(page, page.locator(`.cpane[data-terminal="${two}"]`), 'two', 'x')
+  })
+
+  test('a tab that comes in front by itself leaves the panel, with the keys', async ({ page }) => {
+    const ends = await program('ends')
+    await open(page, PHONE, `t/${ends}`)
+    await cover(page)
+    await types(page, over(page), 'side', 'a')
+    // Closed elsewhere: the one beside it is on show now.
+    await owner.call('terminal.close', { terminal: ends })
+    await expect(topTab(page, 'ends')).toHaveCount(0)
+    await expect(topTab(page, 'two')).toHaveAttribute('aria-selected', 'true')
+    await expect(over(page)).toBeVisible()
+    await types(page, over(page), 'side', 'b')
+    // Closed here, the person picked none of the others: the keys do not go to one that is not seen.
+    await page.getByRole('button', { name: 'Close two' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close tab' }).click()
+    await expect(topTab(page, 'two')).toHaveCount(0)
+    await expect(tabRow(page).getByRole('tab', { selected: true })).toHaveCount(1)
+    await expect(over(page)).toBeVisible()
+    await types(page, over(page), 'side', 'c')
+    expect(written('one')).toBe('')
+  })
+})
+
+test('a window that becomes a phone’s and wide again keeps a rename, the focus on a tab and the row’s place', async ({ page }) => {
+  for (let i = 0; i < 18; i++) await shell(`more-${i}`)
+  await open(page, { width: 844, height: 700 }, `t/${first}`)
+  const across = async (check: () => Promise<void>) => {
+    for (const width of [390, 844]) {
+      await page.setViewportSize({ width, height: 700 })
+      if (width === 390) await expect(page.locator('.window[data-phone]')).toBeVisible()
+      else await expect(page.locator('.window[data-phone]')).toHaveCount(0)
+      await check()
+    }
+  }
+  await topTab(page, 't1').dblclick()
+  const field = tabRow(page).getByRole('textbox', { name: 'Rename t1' })
+  await expect(field).toBeFocused()
+  await page.keyboard.type('half')
+  await across(async () => {
+    await expect(field).toHaveValue(/^half/)
+    await expect(field).toBeFocused()
+    await page.keyboard.type('!')
+  })
+  await page.keyboard.press('Enter')
+  await expect(topTab(page, 'half!!')).toBeVisible()
+
+  await topTab(page, 'half!!').focus()
+  await across(() => expect(topTab(page, 'half!!')).toBeFocused())
+
+  const place = () => tabRow(page).evaluate((e) => e.scrollLeft)
+  await tabRow(page).evaluate((e) => (e.scrollLeft = 300))
+  await across(async () => expect(await place()).toBe(300))
 })
 
 test('Tab goes from the title row to the tabs, then to what they show', async ({ page, browserName }) => {

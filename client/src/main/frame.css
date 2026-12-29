@@ -185,10 +185,11 @@ body.resizing { -webkit-user-select: none; user-select: none; }
 body.resizing.h { cursor: col-resize; }
 body.resizing.v { cursor: row-resize; }
 
-/* ── A phone (room.ts says when): the tabs are a row of the bar, the centre has the window, the strips are one row under it,
-   and what a person opens covers the centre. ── */
-.window[data-phone] { --al-head-h: calc(var(--al-bar-h) + var(--head)); grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
-.window[data-phone] > .centre { grid-area: 2 / 1; margin: 0 6px; }
+/* ── A phone (room.ts says when): the centre has the window, its tabs a row over its card, the strips are one row under it,
+   and what a person opens covers the card. ── */
+.window[data-phone] { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--al-head-h) minmax(0, 1fr) auto; }
+.window[data-phone] > .centre { grid-area: 2 / 1; margin: 0; }
+.window[data-phone] > .centre > .cbody { margin: 0 6px; }
 .window[data-phone]:not(:has(.pstrip)) > .centre { margin-bottom: 6px; }
 .strips { grid-area: 3 / 1; min-width: 0; height: 48px; display: flex; align-items: center; justify-content: safe center; overflow: auto hidden; padding: 0 4px; scrollbar-width: none; }
 .strips::-webkit-scrollbar { display: none; }
@@ -200,11 +201,11 @@ body.resizing.v { cursor: row-resize; }
 .strips > .pstrip .psb.psb svg.al-i { width: 19px; height: 19px; }
 .strips > .pstrip .psb.psb[aria-pressed='true']::after { inset: auto 7px 0; width: auto; height: 3px; }
 .strips > .pstrip.bottom :is(.al-badge, .al-st) { position: absolute; }
-.window[data-phone] > .panel.over { grid-area: 2 / 1 / 3 / 2; inset: 0 6px; width: auto; height: auto; margin: 0; }
+.window[data-phone] > .panel.over { grid-area: 2 / 1 / 3 / 2; inset: var(--head) 6px 0; width: auto; height: auto; margin: 0; }
 .window[data-phone] > .panel.over > .psec { min-width: 0; box-shadow: none; }
 .window[data-phone] > .pzone { position: absolute; margin: 0; }
-.window[data-phone] > .pzone.left { inset: calc(var(--al-head-h) + 4px) auto 60px 4px; }
-.window[data-phone] > .pzone.right { inset: calc(var(--al-head-h) + 4px) 4px 60px auto; }
+.window[data-phone] > .pzone.left { inset: calc(var(--al-head-h) + var(--head) + 4px) auto 60px 4px; }
+.window[data-phone] > .pzone.right { inset: calc(var(--al-head-h) + var(--head) + 4px) 4px 60px auto; }
 .window[data-phone] > .pzone.bottom { inset: auto 90px 52px; }
 /* Hidden rooms, in the empty right panel: a list to click, above what else can go there. */
 .pempty .hrooms { display: grid; justify-items: center; gap: 8px; width: min(320px, 100%); padding-bottom: 20px; margin-bottom: 12px; border-bottom: 1px solid var(--al-border); }

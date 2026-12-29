@@ -38,8 +38,11 @@ body { margin: 0; overflow: hidden; }
 }
 .pd { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
 .card { background: var(--al-bg); border: 1px solid var(--al-border); border-radius: var(--al-radius-l); overflow: hidden; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 1px 2px var(--al-shadow); }
-/* Clipped, not hidden: nothing in it that comes into sight or gets the focus may scroll its tabs away. */
-.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap); position: relative; overflow: clip; background: var(--al-term-bg); }
+.centre { grid-column: 3; grid-row: 2; margin: 0 var(--gap) var(--gap); position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* What is under the tabs; on a phone it is the card. */
+.cbody { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* Clipped, not hidden: nothing in the card that comes into sight or gets the focus may scroll its tabs away. */
+:is(.centre, .cbody).card { overflow: clip; background: var(--al-term-bg); }
 .ch { flex: none; height: var(--head); display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--al-border); font-weight: 600; min-width: 0; }
 .ch .meta { font-weight: 400; color: var(--al-fg-subtle); font-size: var(--al-text-s); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ch .sp { flex: 1; }
@@ -51,7 +54,7 @@ body { margin: 0; overflow: hidden; }
 /* Files are held over it: over the canvas, which would cover the pane's own shadow. */
 .pane.drop::after { content: ''; position: absolute; inset: 0; z-index: 1; box-shadow: inset 0 0 0 2px var(--al-accent); pointer-events: none; }
 .term-host { position: absolute; inset: 6px 4px 6px 10px; }
-.centre > .al-empty { margin: auto; }
+.cbody > .al-empty { margin: auto; }
 .reconnecting { position: absolute; z-index: 30; left: 50%; bottom: 12px; translate: -50% 0; min-width: min(460px, calc(100vw - 32px)); }
 
 /* The tab finder (⇧⌘A) */

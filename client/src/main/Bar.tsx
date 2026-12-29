@@ -1,8 +1,7 @@
 // The window's bar, across the window: the title row. The project dropdown on the left; the plugins' bar slots, the overlay
 // mark, Share and the panels' buttons on the right. In the desktop app on macOS it is the window's title bar: the
 // system's is hidden, its window buttons sit at the row's left, and the row's empty part drags the window. A guest's bar:
-// the project's name and its chip; no Share, no panels. The tabs are the head of the centre's card (TabLine.tsx, ADR 0066);
-// only a phone has them in the bar, as a second row.
+// the project's name and its chip; no Share, no panels. The tabs are the centre's (TabLine.tsx, ADR 0066).
 
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import { keyOf as keyOfTop, topOf } from '@agentloft/sdk/layout.ts'
@@ -18,7 +17,6 @@ import { PanelButtons } from './Panels.tsx'
 import { ProjectMenu } from './ProjectMenu.tsx'
 import { openSwitcher } from './Switcher.tsx'
 import { GroupDialogs } from './TabMenu.tsx'
-import { TabLine } from './TabLine.tsx'
 import { openProjects } from './tabs.ts'
 import './bar.css'
 import { BarSlots } from '../plugins/BarSlot.tsx'
@@ -76,7 +74,7 @@ export function tabCommands(w: Win, m: Model): Pick<CommandHandlers, TabCommand 
 export function Bar() {
   const { model } = useApp()
   const w = useWin()
-  const { project, guest, ask, panels } = w
+  const { project, guest, ask } = w
   const watching = project && model.access ? model.access.guests.filter((g) => g.project === project.id && g.online) : []
 
   return (
@@ -110,7 +108,6 @@ export function Bar() {
         )}
         <PanelButtons />
       </div>
-      {panels.phone ? <TabLine /> : null}
       <GroupDialogs />
     </header>
   )

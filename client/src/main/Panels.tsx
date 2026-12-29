@@ -230,9 +230,8 @@ function useOverFocus(): (side: Zone, was: readonly string[], covered: boolean) 
     if (over === null || !panelStore) return
     const onDown = (e: PointerEvent) => {
       const at = e.target as Element
-      // The tabs over the centre stay in reach with the panel there: a press on them is theirs alone.
-      if (at.closest('.tabline')) return
-      if (at.closest('.centre') || (at.closest('.window > .frame-layer') && !inFrameOf(at, last.current.on))) panelStore.putAway()
+      // Not the tabs over it: they stay in reach with the panel there, and a press on them is theirs alone.
+      if (at.closest('.cbody') || (at.closest('.window > .frame-layer') && !inFrameOf(at, last.current.on))) panelStore.putAway()
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return

@@ -1,6 +1,7 @@
 // The row of tabs: the tabs, +, and the count of all of them when the row overflows. It is the head of the centre's card,
-// as every thing in a panel has a head (ADR 0066); on a phone it stays a row of the bar, over the card (Bar.tsx). A guest has
-// the shared tabs, and no +.
+// as every thing in a panel has a head (ADR 0066); on a phone it is drawn over the card. It is one place in the page at every
+// width, so a rename, the focus and the row's scroll outlast a window that becomes a phone's. A guest has the shared tabs, and
+// no +.
 
 import { useCallback, useState, type ReactNode } from 'react'
 import { useApp, useWin } from '../context.ts'

@@ -20,7 +20,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { HereContext, useApp, why, WinContext, type Ask, type Here, type Win } from '../context.ts'
 import { listen, setWhere, type PluginKeyRun } from '../keys.ts'
 import { own, useOwn } from '../own.ts'
-import { navigate } from '../router.ts'
+import { currentRoute, navigate } from '../router.ts'
 import { focus } from '../terminal/focus.ts'
 import { focusTerminal } from '../terminal/TerminalView.tsx'
 import { toast, Toasts } from '../ui/toast.tsx'
@@ -45,12 +45,13 @@ import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
 import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showFromMark, showTopFile } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
-import { createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
+import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
 import { loadRestore, type Restore } from './sizes.ts'
 import { openSwitcher } from './Switcher.tsx'
 import { useViewState } from './TabRow.tsx'
 import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
+import { giveBack, uncover } from './covered.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
 
@@ -126,12 +127,17 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
    * before the person goes anywhere else (a command that exits at once), the view goes back there. */
   const cameFrom = useRef<{ opened: number; from: number } | null>(null)
 
-  /** A tab picked by a person (the tab list, the finder): shown, with the keys going to it unless they stay where they are. */
-  const pick = (projectId: string, leaf: Leaf, keys = true) => {
+  /** Whether a panel holds this pane. */
+  const inPanel = (projectId: string, leaf: Leaf): boolean => {
+    const { model: m } = now.current
+    const l = m.layouts[projectId]?.layout
+    return !guest && !!l && sideOf(listsOf(l, new Map((m.tabs[projectId] ?? []).map((t) => [t.terminal, t]))), leafKey(leaf)) !== null
+  }
+  /** Puts a tab on show, with the keys going to it unless they stay where they are. */
+  const show = (projectId: string, leaf: Leaf, keys: boolean) => {
     cameFrom.current = null
     // One of a panel is shown there, too.
-    const l = now.current.model.layouts[projectId]?.layout
-    if (!guest && l && sideOf(listsOf(l, new Map((now.current.model.tabs[projectId] ?? []).map((t) => [t.terminal, t]))), leafKey(leaf))) panelsOf(projectId).show(leafKey(leaf))
+    if (inPanel(projectId, leaf)) panelsOf(projectId).show(leafKey(leaf))
     if (typeof leaf === 'number') {
       go(projectId, leaf)
       if (keys) focusTerminal(leaf)
@@ -142,6 +148,24 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       goFile(projectId, leaf.file)
       if (keys) focusFile(leaf.file)
     }
+  }
+  /** A tab picked by a person (the tab row, the list of all tabs, the switcher): shown, with the keys. On a phone the panel that
+   * covers the centre goes away for it. */
+  const pick = (projectId: string, leaf: Leaf) => {
+    const went = !inPanel(projectId, leaf) && uncover(stores.get(projectId))
+    show(projectId, leaf, true)
+    // Whatever had the keys went with the panel: a page, a view or a room gets them too.
+    if (!went || typeof leaf === 'number') return
+    if ('view' in leaf) focusPage(leaf.view)
+    else if ('page' in leaf) focusWebPage(leaf.page)
+    else if ('room' in leaf) focusRoom(leaf.room)
+  }
+  /** What takes the place of a tab this window's person closed: they picked the close, not this one, so a panel over the
+   * centre stays, and one that covers all of it keeps the keys. */
+  const giveWay = (projectId: string, leaf: Leaf, keys = true) => {
+    const covered = panelStore.current !== null && coversAll(panelStore.current.state)
+    show(projectId, leaf, keys && !covered)
+    if (keys && covered) giveBack(panelStore.current, null)
   }
 
   /** The layout now and the one before, so a terminal just gone from it still has a place to give way from. */
@@ -159,9 +183,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
 
   // What the actions read when they run: the window as it is then, not as it was drawn.
-  const now = useRef({ project, model, tab, go, pick })
+  const now = useRef({ project, model, tab, go, pick, giveWay })
   useEffect(() => {
-    now.current = { project, model, tab, go, pick }
+    now.current = { project, model, tab, go, pick, giveWay }
   })
 
   /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
@@ -173,6 +197,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     if (topOf(l, w.terminal)) {
       waiting.current = null
       cameFrom.current = w.from !== null ? { opened: w.terminal, from: w.from } : null
+      uncover(panelStore.current)
       now.current.go(w.project, w.terminal)
       focusTerminal(w.terminal)
     } else if ([...l.left, ...l.right, ...l.bottom, ...l.overlays].some((i) => panes(i).includes(w.terminal))) {
@@ -224,6 +249,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const waitingFile = useRef<number | null>(null)
   /** The keys stay where they are: a plugin's page only gives a look at it, and the person goes on there. */
   const waitingKeys = useRef(true)
+  /** Whether it is shown for the person's own act; else it came back by itself, for the text typed in it. */
+  const waitingAct = useRef(true)
   const filePlaced = (l: Layout) => {
     const file = waitingFile.current
     const p = now.current.project
@@ -231,7 +258,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     const side = [...l.left, ...l.bottom, ...l.right].some((d) => filesOf(d).includes(file))
     const keys = waitingKeys.current
     if (topOfFile(l, file)) {
-      if (keys) now.current.pick(p.id, { file })
+      if (!waitingAct.current) now.current.giveWay(p.id, { file })
+      // A look is one as well: on a phone what gives it covers the file, so it goes away and the file has the keys.
+      else if (keys || uncover(panelStore.current)) now.current.pick(p.id, { file })
       else goFile(p.id, file)
     } else if (side) panelStore.current?.show(`f${file}`)
     else if (!l.overlays.some((o) => filesOf(o).includes(file))) return
@@ -241,9 +270,10 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   // A file the window opened again for the text typed in it, or one from the person's shell, in the project on show.
   useEffect(() => {
-    held.show = (p, file) => {
+    held.show = (p, file, act = false) => {
       if (now.current.project?.id !== p) return
       waitingKeys.current = true
+      waitingAct.current = act
       waitingFile.current = file
       filePlaced(seen.current.now)
     }
@@ -314,11 +344,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     },
     openedFile: (file, keys = true) => {
       waitingKeys.current = keys
+      waitingAct.current = true
       waitingFile.current = file
       filePlaced(seen.current.now)
     },
     closed: (terminal, next, wentOn) => {
-      const { project: p, tab: shown, pick: pickNow, go: goNow } = now.current
+      const { project: p, tab: shown, giveWay: giveWayNow, go: goNow } = now.current
       // Closed here: the shown tab gives way to the next one, with the keys; closing another tab leaves the keys
       // with the terminal that had them (in a panel, or a split's pane), else with the shown one. A person who has gone on
       // to another control meanwhile keeps the keys there.
@@ -327,8 +358,8 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
         if (wentOn) return
         const had = focus.terminal
         if (had !== null && had !== terminal) focusTerminal(had)
-        else if (shown) focusTerminal(shown.terminal)
-      } else if (p && next !== null) pickNow(p.id, placeOf(terminal) ?? next, !wentOn)
+        else if (shown) giveBack(panelStore.current, shown.terminal)
+      } else if (p && next !== null) giveWayNow(p.id, placeOf(terminal) ?? next, !wentOn)
       else goNow(p?.id)
     },
     openProject: (id: ProjectId, newWindow: boolean) => {
@@ -353,6 +384,18 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       }),
     [],
   )
+
+  // Back and Forward are the person's own act too: the tab they go to is seen on a phone.
+  useEffect(() => {
+    const onPop = () => {
+      const to = currentRoute()
+      const store = to.page === 'main' && to.project ? stores.get(to.project) : undefined
+      // As Esc puts it away: the keys that were in the panel go to that tab.
+      if (store && coversAll(store.state)) store.putAway()
+    }
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [stores])
 
   // Another window showed one of this project's tabs here (Search all tabs…): main brought this window forward.
   useEffect(
@@ -421,7 +464,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     const here = filesClosing.delete(was.file)
     const next = successorOf(was.layout, { file: was.file }, viewed.view.shown)
     if (next === null) return go(projectId)
-    if (here) return now.current.pick(projectId, next)
+    if (here) return now.current.giveWay(projectId, next)
     if (typeof next === 'number') go(projectId, next)
     else if ('view' in next) goView(projectId, next.view)
     else if ('page' in next) goPage(projectId, next.page)
@@ -482,7 +525,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   useLayoutEffect(() => {
     const el = box.current
     const bar = el?.querySelector(':scope > .bar')
-    // The tabs are in the centre's card, and take nothing of what the centre keeps for its content.
+    // The tabs are in the centre, and take nothing of what it keeps for its content.
     const tabLine = () => el?.querySelector('.centre > .tabline')?.getBoundingClientRect().height ?? 0
     if (!store || !el || !bar) return
     const measure = () => {
@@ -531,7 +574,7 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
       if (f ? raiseFile(f, layout.overlays) : t && raiseCommand(t, layout.overlays)) continue
       // A panel over the centre would cover it.
       panelStore.current?.putAway()
-      if (f) held.show?.(projectId, id)
+      if (f) held.show?.(projectId, id, true)
       else commandNow.current(id)
     }
     const came = opened.filter((key) => !typed.has(key))

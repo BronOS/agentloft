@@ -363,7 +363,8 @@ test('a phone has the strips in one row under the centre and one thing over it, 
 
   await page.setViewportSize(PHONE)
   await expect(page.locator('.panel')).toHaveCount(0)
-  const c = await box(centre(page))
+  // The card, under the row of tabs.
+  const c = await box(page.locator('.cbody'))
   expect([c.x, c.width]).toEqual([6, 378])
   // One row of icons, all at the same height, under the centre; the page itself does not scroll.
   const icons = page.locator('.strips .psb')
