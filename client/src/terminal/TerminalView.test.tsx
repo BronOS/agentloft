@@ -332,7 +332,7 @@ describe('TerminalView', () => {
         expect(fits(f)).toBe(1)
         rerender(tab({ terminal: 4 }))
         await act(async () => void (await vi.advanceTimersByTimeAsync(200)))
-        expect(f.calls.at(-1)).toEqual({ method: 'terminal.fit', params: { terminal: 4 } })
+        expect(f.calls.at(-1)).toEqual({ method: 'terminal.fit', params: { terminal: 4, ifUnowned: true } })
         expect(fits(f)).toBe(2)
       })
 

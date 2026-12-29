@@ -304,7 +304,8 @@ export function TerminalView({
       if (!opened && (sized.owner !== null || !personHere())) return
       openedHere.delete(terminal)
       visible.viewport(m.cols, m.rows)
-      session.call('terminal.fit', { terminal }).catch(() => {})
+      // Somebody may have taken it since this window heard that nobody has it.
+      session.call('terminal.fit', opened ? { terminal } : { terminal, ifUnowned: true }).catch(() => {})
     }
     const visible = new VisibleTerminal({
       sink: {

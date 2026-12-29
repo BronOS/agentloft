@@ -397,7 +397,11 @@ export type TerminalTypeDropResult = {
  */
 typed: boolean, };
 
-export type TerminalFitParams = { terminal: TerminalId, };
+export type TerminalFitParams = { terminal: TerminalId, 
+/**
+ * Only while nobody has the size; else nothing changes, and the answer is the size it has.
+ */
+ifUnowned?: boolean, };
 
 export type TerminalFitResult = { cols: number, rows: number, };
 

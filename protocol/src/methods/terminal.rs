@@ -331,8 +331,13 @@ impl Method for TerminalTypeDrop {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct TerminalFitParams {
     pub terminal: TerminalId,
+    /// Only while nobody has the size; else nothing changes, and the answer is the size it has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub if_unowned: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
