@@ -40,6 +40,9 @@ async function stack(): Promise<string[]> {
 async function hide(page: Page) {
   await page.mouse.click(4, 4)
   await expect(page.locator('dialog.ovl')).toBeHidden()
+  // A plugin's page in a process of its own gets no press before the window is drawn without the overlay: a press a few ms after it
+  // closed goes nowhere.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 }
 
 /** The overlay of that title is the one shown, with the keys. */
