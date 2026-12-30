@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-30, 0.11.0: your own shortcuts)
+# Handoff: what is next (2026-12-30, 0.11.1: the microphone in tabs)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -16,6 +16,13 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.11.1: the microphone in tabs
+
+Dictation in Claude Code was refused without a question: the signed daemon had the hardened runtime and no microphone entitlement.
+`scripts/build-release` signs it with `daemon/entitlements.plist` now, and stops when it is missing. Not verified yet: macOS's question
+and a recording in the installed app. Still refused: a program in a tab that controls another app (`osascript`), which needs an
+entitlement and a text of its own.
 
 ## 0.11.0: your own shortcuts
 

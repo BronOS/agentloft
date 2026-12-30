@@ -79,9 +79,14 @@ scripts/fetch-deno --out "$top/deno"
 if [ "$platform" = macos-aarch64 ] && [ -n "${AGENTLOFT_SIGN:-}" ]; then
   stamp=--timestamp
   [ "$AGENTLOFT_SIGN" != - ] || stamp=--timestamp=none
-  codesign --force --options runtime "$stamp" --sign "$AGENTLOFT_SIGN" --identifier dev.agentloft.daemon "$top/agentloft-daemon"
+  # The hardened runtime refuses the microphone in silence without its entitlement, also to a program in a tab (dictation in
+  # Claude Code): macOS asks about the daemon, which started it.
+  codesign --force --options runtime "$stamp" --sign "$AGENTLOFT_SIGN" --identifier dev.agentloft.daemon \
+    --entitlements daemon/entitlements.plist "$top/agentloft-daemon"
   codesign --force --options runtime "$stamp" --sign "$AGENTLOFT_SIGN" --identifier dev.agentloft.aloft "$top/aloft"
   codesign --verify --strict "$top/agentloft-daemon" "$top/aloft" "$top/deno"
+  codesign --display --entitlements - --xml "$top/agentloft-daemon" 2>/dev/null | grep -q com.apple.security.device.audio-input ||
+    { echo "build-release: the signed daemon has no microphone entitlement" >&2; exit 1; }
 fi
 # Where the daemon looks for them: beside itself. Their tests stay here.
 for p in bundled/*/; do
