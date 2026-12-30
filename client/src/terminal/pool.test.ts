@@ -73,6 +73,29 @@ describe('pool', () => {
     expect(pool.live).toBe(0)
   })
 
+  it('a renewed context takes the place of the one before, and one that cannot be made leaves its place', () => {
+    const v = views()
+    const pool = createPool(2)
+    const a = pool.take(v.view(1))
+    let works = true
+    const flaky = v.view(2)
+    const b = pool.take({ ...flaky, grant: () => works && flaky.grant() })
+    const c = pool.take(v.view(3))
+    a.seen()
+    b.seen()
+    expect([a.held, b.held, c.held]).toEqual([true, true, false])
+    a.renew()
+    expect(a.held).toBe(true)
+    // One without a context gets none by this.
+    c.renew()
+    expect(c.held).toBe(false)
+    expect([v.live(), v.most(), pool.live]).toEqual([2, 2, 2])
+    works = false
+    b.renew()
+    expect([b.held, c.held]).toEqual([false, true])
+    expect([v.live(), v.most(), pool.live]).toEqual([2, 2, 2])
+  })
+
   it('a view that cannot make a context holds none and counts for none', () => {
     const v = views()
     const pool = createPool(2)

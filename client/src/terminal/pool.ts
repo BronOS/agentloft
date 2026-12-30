@@ -19,6 +19,8 @@ export interface Lease {
   seen(): void
   /** The browser took the context: the view draws with the DOM renderer until it is seen again. */
   lost(): void
+  /** A new context in place of the one it has: a context can stop drawing without a word (nothing to do without one). */
+  renew(): void
   /** The view is gone or hidden: its context, if any, is given up. */
   release(): void
 }
@@ -92,6 +94,13 @@ export function createPool(max = MAX_CONTEXTS): Pool {
           m.held = false
           m.lost = true
           refill()
+        },
+        renew() {
+          if (!members.has(m) || !m.held) return
+          m.holder.revoke()
+          grant(m)
+          // Its place is free then, for a view that waits; this one asks again when it is seen.
+          if (!m.held) this.lost()
         },
         release() {
           if (!members.delete(m)) return

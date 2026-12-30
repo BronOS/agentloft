@@ -12,6 +12,7 @@ import type { CommandId } from '@agentloft/sdk/commands.ts'
 import { CLOSE_DAEMON_STOPPED, type Approve, type PageInfo, type ProjectId, type ProjectInfo, type AccessInfo, type NetworkSettings, type Settings, type TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { BROWSER_PARTITION, type AppPage, type DaemonReport, type DaemonRow } from '@agentloft/sdk/bridge.ts'
 import { PRESETS } from '@agentloft/sdk/client-settings.ts'
+import { appLog, appLogFile } from './app-log.ts'
 import { keeper, type Keeper } from './client-settings.ts'
 import { ask, confirmWiden, readForDialog, type PluginSeen, type ProjectSeen } from './confirm.ts'
 import { binaries, coalesce, connectMain, logFile, paths, run, serviceStatus, start, type Paths, type Step } from './daemon.ts'
@@ -69,6 +70,7 @@ if (!mac) {
 protocol.registerSchemesAsPrivileged([{ scheme: 'agentloft-app', privileges: { standard: true, secure: true } }])
 
 const here = __dirname
+const log = appLog(appLogFile(logFile(env, mac)))
 const PRELOAD = join(here, 'preload.cjs')
 /** For a window on another computer's daemon: the smaller bridge. */
 const REMOTE_PRELOAD = join(here, 'remote-preload.cjs')
@@ -159,7 +161,11 @@ function open(kind: WindowKind): BrowserWindow {
     cameFrom.delete(id)
     changed()
   })
-  w.webContents.on('render-process-gone', () => texts.gone(id))
+  w.webContents.on('render-process-gone', (_e, d) => {
+    texts.gone(id)
+    log.gone(`the page of window ${id}`, d.reason, d.exitCode)
+  })
+  w.webContents.on('console-message', (e) => log.said(id, e.message, e.frame?.parent === null))
   /** Its page has been asked: it closes. */
   let goes = false
   let asking = false
@@ -1071,6 +1077,9 @@ function serveApp(s: Session): void {
 if (!app.requestSingleInstanceLock()) {
   app.exit(0)
 } else {
+  app.on('child-process-gone', (_e, d) => {
+    if (d.reason !== 'clean-exit') log.gone(d.type, d.reason, d.exitCode)
+  })
   app.on('second-instance', () => focused()?.focus())
 
   app.on('web-contents-created', (_e, wc) => {

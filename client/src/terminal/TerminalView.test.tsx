@@ -15,6 +15,7 @@ vi.mock('./xterm.ts', () => ({
     output: vi.fn(),
     resize: vi.fn(),
     clear: vi.fn(),
+    renew: vi.fn(),
     measure: () => ({ cols: 90, rows: 30 }),
     setLook: vi.fn(() => Promise.resolve()),
     onInput: (send: (data: string) => void) => void (keys.send = send),

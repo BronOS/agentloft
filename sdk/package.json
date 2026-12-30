@@ -15,6 +15,7 @@
     "./keymap.ts": "./src/keymap.ts",
     "./client-settings.ts": "./src/client-settings.ts",
     "./bridge.ts": "./src/bridge.ts",
+    "./drawing.ts": "./src/drawing.ts",
     "./mute-queries.ts": "./src/mute-queries.ts",
     "./xterm/*": "./src/xterm/*",
     "./plugin/*": "./src/plugin/*"

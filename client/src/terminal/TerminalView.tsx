@@ -320,6 +320,7 @@ export function TerminalView({
         trouble: setTrouble,
         clear: () => {
           xterm?.clear()
+          xterm?.renew()
           sized = null
           setSize(null)
           setTrouble(null)

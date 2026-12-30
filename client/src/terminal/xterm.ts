@@ -6,6 +6,7 @@
 import { muteQueries } from '@agentloft/sdk/mute-queries.ts'
 import { applyResize, applySnapshot } from '@agentloft/sdk/xterm/apply.ts'
 import { forwardInput } from '@agentloft/sdk/xterm/input.ts'
+import { DRAWING } from '@agentloft/sdk/drawing.ts'
 import type { TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { terminalKey } from '@agentloft/sdk/keymap.ts'
 import { proposeViewport } from '@agentloft/sdk/xterm/viewport.ts'
@@ -31,6 +32,8 @@ export interface Xterm {
   output(bytes: Uint8Array): void
   resize(cols: number, rows: number): void
   clear(): void
+  /** Another terminal's screen comes now: it is drawn on a new WebGL context, so one that broke unheard goes with a tab switch. */
+  renew(): void
   /** What would fit the area, in cells. */
   measure(): { cols: number; rows: number } | undefined
   /** Applies a look at once; a new font or size changes the cell size, so it settles once the font is loaded and
@@ -72,6 +75,10 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   let webgl: WebglAddon | null = null
   /** The canvases the WebGL renderer made. */
   let drawnOn: HTMLCanvasElement[] = []
+  /** Something was drawn since the renderer was made. */
+  let used = false
+  /** The context said that it was lost, and is not back. */
+  let heard = false
   const drop = (lost = false) => {
     webgl?.dispose()
     webgl = null
@@ -86,6 +93,7 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
         const addon = new WebglAddon()
         // Lost (the GPU reset, or the browser needed it): the DOM renderer draws the same buffer from here.
         addon.onContextLoss(() => {
+          console.warn(DRAWING.fell)
           drop(true)
           lease.lost()
         })
@@ -93,8 +101,24 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
         term.loadAddon(addon)
         drawnOn = [...host.querySelectorAll('canvas')].filter((c) => !before.has(c))
         webgl = addon
+        used = false
+        heard = false
+        // Its own end (`drop`) is no news: the addon is another one by then, or none.
+        for (const c of drawnOn) {
+          c.addEventListener('webglcontextlost', () => {
+            if (webgl !== addon) return
+            heard = true
+            console.warn(DRAWING.lost)
+          })
+          c.addEventListener('webglcontextrestored', () => {
+            if (webgl !== addon) return
+            heard = false
+            console.warn(DRAWING.restored)
+          })
+        }
         return true
       } catch {
+        console.warn(DRAWING.refused)
         // No WebGL here: the DOM renderer draws instead.
         return false
       }
@@ -145,10 +169,18 @@ export function createXterm(host: HTMLElement, area: HTMLElement, look: XtermLoo
   /** The person's cursor-blink setting, which each snapshot starts from. */
   let blink = look.cursorBlink
   return {
-    snapshot: (cols, rows, bytes) => applySnapshot(term, cols, rows, bytes, blink),
+    snapshot: (cols, rows, bytes) => {
+      used = true
+      applySnapshot(term, cols, rows, bytes, blink)
+    },
     output: (bytes) => term.write(bytes),
     resize: (cols, rows) => applyResize(term, cols, rows),
     clear: () => term.reset(),
+    renew: () => {
+      if (!used || !lease.held) return
+      if (!heard && drawnOn.some((c) => c.getContext('webgl2')?.isContextLost())) console.warn(DRAWING.unheard)
+      lease.renew()
+    },
     measure: () => proposeViewport(term, area),
     setLook: async (l) => {
       term.options.theme = l.theme
