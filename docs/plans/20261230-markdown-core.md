@@ -175,11 +175,13 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
 
 ### Task 5: Verify acceptance criteria [model: sonnet]
 
-- [ ] every row of the design's "Core's part" is there, and each refusal it names has a test
-- [ ] the trial (`../agentloft-markdown/trial/`) still runs on this build
-- [ ] the full suites once: `cargo test`, clippy, fmt; `pnpm -C sdk typecheck` and `test`; `pnpm -C client typecheck`, `lint`, `test`;
+- [x] every row of the design's "Core's part" is there, and each refusal it names has a test
+- [x] the trial (`../agentloft-markdown/trial/`) still runs on this build
+- [x] the full suites once: `cargo test`, clippy, fmt; `pnpm -C sdk typecheck` and `test`; `pnpm -C client typecheck`, `lint`, `test`;
       `pnpm -C client e2e` in both engines. No desktop e2e without the owner's word: it opens windows on his Mac
-- [ ] no new failure; an old one is named, with how it fails on `main`
+- [x] no new failure; an old one is named, with how it fails on `main`: at `678737e5`, the same as on this branch,
+      `sdk/test/exports.test.ts` (2 tests: `package.json` exports `./drawing.ts`, the list does not name it) and
+      `client/e2e/tabs-centre.spec.ts:336` (both engines, every run: the tab `two` stays unselected)
 
 ### Task 6: Update documentation [model: sonnet]
 
