@@ -144,13 +144,16 @@ fn owner_set(s: &State, p: PluginSettingsSetParams) -> Result<Empty, WireError> 
             return Err(wire(SettingError::NotPerProject));
         }
         let at = setting_secret(&p.plugin, f, p.project.as_ref());
-        return match value {
-            None => s.plugins.secrets.delete(&at).map(|_| Empty {}),
+        match value {
+            None => s.plugins.secrets.delete(&at).map(|_| ())?,
             Some(serde_json::Value::String(text)) if !text.is_empty() => {
-                s.plugins.secrets.set(&at, text).map(|_| Empty {})
+                s.plugins.secrets.set(&at, text).map(|_| ())?
             }
-            Some(_) => Err(WireError::new(ErrorCode::BadParams, "a secret is a text")),
-        };
+            Some(_) => return Err(WireError::new(ErrorCode::BadParams, "a secret is a text")),
+        }
+        // Its watchers hear that something changed, and nothing of the secret: they read it themselves.
+        m.settings.secret_changed(&p.plugin.0, project_str(at.project.as_ref()), &p.key);
+        return Ok(Empty {});
     }
     m.settings.set(&p.plugin.0, fields(&manifest), project_str(p.project.as_ref()), &p.key, value).map_err(wire)?;
     Ok(Empty {})

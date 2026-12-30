@@ -226,7 +226,7 @@ export interface Settings {
   get(options?: ProjectOptions): Promise<SettingsValues>
   /** A `secret` field's value, or `null` when it is not set. */
   secret(key: string, options?: ProjectOptions): Promise<string | null>
-  /** The merged values, then again on every change. */
+  /** The merged values, then again on every change; also when a `secret` field was saved or cleared, which is not in them. */
   watch(handler: (values: SettingsValues) => void, options?: ProjectOptions): Promise<Registration>
 }
 

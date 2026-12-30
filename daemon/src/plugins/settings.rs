@@ -375,6 +375,12 @@ impl Settings {
         self.changes.subscribe()
     }
 
+    /// A secret field was saved or cleared. It is not kept here, and its value is not in the change.
+    pub fn secret_changed(&self, plugin: &str, project: Option<&str>, key: &str) {
+        let scope = project.map_or(Scope::App, |p| Scope::Project(p.to_string()));
+        let _ = self.changes.send(Change { plugin: plugin.to_string(), scope, key: key.to_string(), granted: false });
+    }
+
     fn load(&self, plugin: &str) -> Result<Arc<Loaded>, SettingError> {
         if let Some(l) = self.loaded.lock().expect("settings lock").get(plugin) {
             return Ok(l.clone());

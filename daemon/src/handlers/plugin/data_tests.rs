@@ -562,6 +562,28 @@ async fn a_settings_watch_sends_the_values_again_on_a_change() {
     assert_eq!(seen[1]["snapshot"]["name"], "Ada");
 }
 
+/// A key typed after the address: the backend hears of it at once, and the news holds nothing of it.
+#[tokio::test]
+async fn a_settings_watch_hears_of_a_saved_secret_and_not_what_it_is() {
+    let r = rig(&["sws"]);
+    let host = r.host("sws", &r.p1);
+    let sub = r.call(&host, "host.settings.watch", json!({})).await.unwrap();
+    let sub = SubId(u32::try_from(sub["sub"].as_u64().unwrap()).unwrap());
+    for (value, signals) in [(json!("hunter2"), 2), (json!(null), 3)] {
+        let set = json!({ "plugin": "dev.t.sws", "key": "token", "value": value });
+        r.call(&crate::state::owner(), "plugin.settings.set", set).await.unwrap();
+        for _ in 0..200 {
+            if r.hosts.signals(sub).len() >= signals {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let seen = r.hosts.signals(sub);
+        assert_eq!(seen.len(), signals, "{seen:?}");
+        assert!(!format!("{seen:?}").contains("hunter2"));
+    }
+}
+
 #[tokio::test]
 async fn notify_is_capped_and_its_text_cleaned() {
     let r = rig(&["notify"]);
