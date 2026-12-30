@@ -6,8 +6,8 @@
 //! without `client/dist` the nearest folder that exists is watched instead, and the build appearing in it is noticed.
 //!
 //! On macOS, `Info.plist` is linked into the daemon's binary (a `__TEXT,__info_plist` section): the bundle id, the
-//! name "agentloft" and the microphone text, which macOS needs before it asks the person on behalf of a program the
-//! daemon started, instead of denying it in silence.
+//! name "agentloft" and a text for each thing (the microphone, other apps, contacts), which macOS needs before it asks
+//! the person on behalf of a program the daemon started, instead of denying it in silence.
 
 use std::path::Path;
 
