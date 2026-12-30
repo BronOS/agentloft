@@ -68,7 +68,8 @@ wrong password. Left: a connection that drops just as the setting is made may sh
 
 ## Not checked
 
-- A download from a real release: none is published. The download is checked against a server of the test's own.
+- A download from a real release, at that time. Up to 0.11.2 the app refused its own download (the windows' session lets no request
+  out but to the daemon), and the test took the refusal for a pass. Mended in 0.11.3, with a test where the download must succeed.
 - The `draft` job of the release workflow, which runs only for a tag.
 - A real EC2 machine; only Amazon's own image, on this computer.
 - ARM servers over SSH; a real network, where 53 MB takes longer.

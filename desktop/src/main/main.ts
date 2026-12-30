@@ -1122,8 +1122,9 @@ if (!app.requestSingleInstanceLock()) {
       carried: env.AGENTLOFT_PACKAGES || (app.isPackaged ? join(process.resourcesPath, 'packages') : resolve(app.getAppPath(), '../target/dist')),
       cache: join(userData(), 'packages'),
       from: env.AGENTLOFT_RELEASES || `https://github.com/BronOS/agentloft/releases/download/v${app.getVersion()}`,
-      // The system's proxy settings count, as in any browser.
-      fetch: (url, init) => electron.net.fetch(url, init),
+      // The system's proxy settings count, as in any browser. A session of its own, in memory: the windows' one lets no
+      // request out but to the daemon.
+      fetch: (url, init) => session.fromPartition('packages').fetch(url, init),
     })
     ssh = tunnels({
       ssh: 'ssh',

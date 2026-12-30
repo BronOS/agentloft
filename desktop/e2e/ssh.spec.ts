@@ -4,6 +4,9 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { answerDialogs, BIN, daemon, exited, freePort, launch, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
@@ -305,6 +308,47 @@ function standIns(s: Server, sb: Sandbox) {
 }
 const linuxHere = process.platform === 'linux' && existsSync('/run/systemd/system')
 const elsewhere = ['/usr/local/bin/aloft', '/opt/homebrew/bin/aloft'].some(existsSync)
+
+test('the package of another system is downloaded, past the redirect a release has, and then copied', async () => {
+  const sb = sandbox()
+  const at = (...p: string[]) => join(sb.dir, ...p)
+  const name = 'agentloft-linux-x86_64.tar.gz'
+  const pkg = randomBytes(300_000)
+  mkdirSync(at('packages'))
+  writeFileSync(at('packages', `${name}.sha256`), `${createHash('sha256').update(pkg).digest('hex')}  ${name}\n`)
+  const web = createServer((q, r) => {
+    if (q.url === `/v/${name}`) r.writeHead(302, { location: `http://localhost:${(web.address() as AddressInfo).port}/file` }).end()
+    else if (q.url === '/file') r.writeHead(200, { 'content-length': pkg.length }).end(pkg)
+    else r.writeHead(404).end()
+  })
+  await new Promise<void>((up) => web.listen(0, '127.0.0.1', up))
+  sb.env.AGENTLOFT_RELEASES = `http://127.0.0.1:${(web.address() as AddressInfo).port}/v`
+  // In place of `ssh`: a Linux server without agentloft, that takes the package and has no room for it.
+  mkdirSync(at('path'))
+  writeFileSync(at('path/ssh'), `#!/bin/sh
+case "$*" in *aloftTunnel*) ;; *) exit 0 ;; esac
+echo "aloftTunnel missing Linux x86_64 glibc 2.40 systemd"
+read -r n h || exit 0
+head -c "$n" > "${at('sent')}"
+echo "aloftTunnel failed copy No space left on device"
+exit 1
+`, { mode: 0o755 })
+  sb.env.PATH = `${at('path')}:${sb.env.PATH}`
+  const app = await launch(sb)
+  try {
+    const page = await form(app)
+    await page.getByRole('textbox', { name: 'Server' }).fill('box')
+    await go(page)
+    await page.getByRole('dialog', { name: 'box has no agentloft' }).getByRole('button', { name: 'Install' }).click()
+    await expect(page.getByRole('alert')).toContainText('box has no room for it')
+    await expect(page.getByRole('listitem').filter({ hasText: 'Downloading it for Linux' }).getByRole('img', { name: 'done' })).toBeVisible()
+    expect(readFileSync(at('sent')).equals(pkg)).toBe(true)
+  } finally {
+    await app.close().catch(() => {})
+    web.close()
+    sb.done()
+  }
+})
 
 test('a server without agentloft: asked first, installed through the same connection, and in', async () => {
   test.skip(!linuxHere || elsewhere, 'needs Linux with systemd, and no agentloft of its own')
