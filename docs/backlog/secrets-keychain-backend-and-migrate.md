@@ -1,15 +1,12 @@
 ---
 worth: yes
-where: docs/design/foundations.md (§1, Platform: secrets), ADRs 0010, 0017
+where: ADR 0076, daemon/src/plugins/keychain.rs, desktop/electron-builder.yml, scripts/build-release
 added: 2026-12-17
 ---
-# the secret store has only the key-file backend
+# the keychain waits for a signed build
 
-Foundations §1 describes two stores chosen at install (`secrets: keychain | keyfile`), a master key in the keychain,
-"locked" after a denied prompt, and `aloft secrets migrate` to switch. None of it existed before Step 3.3, which
-needed a store for `ctx.secrets` and the daemon's OAuth refresh tokens.
-
-Step 3.3 builds the trait, a fake and the key-file backend. Left for Step 3.6, with packaging: the keychain
-backend, the install-time setting, the "locked" state reaching plugins, and
-`aloft secrets migrate` from the local shell. Until then every install is a key-file install, including the desktop
-app's: say so in its first-run notes when 3.6 changes it, since secrets then move.
+The keychain backend, `aloft secrets` and the locked state are built (ADR 0076), on the branch `keychain`. Left, once the Apple Developer
+membership is active:
+- sign the daemon, `aloft` and the app with a Developer ID, and notarise them (never sign the bundled Deno again: its sha256 is pinned);
+- check on a Mac that a second signed build reads the key without a question, and what the question looks like when there is one;
+- decide whether a new install on a Mac starts with the keychain, and say in `docs/remote.md` or the README what a backup then needs.

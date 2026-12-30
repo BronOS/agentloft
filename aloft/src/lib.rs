@@ -26,6 +26,7 @@ pub mod package;
 pub mod plugin;
 pub mod remote;
 pub mod room;
+pub mod secrets;
 pub mod service;
 pub mod tunnel;
 

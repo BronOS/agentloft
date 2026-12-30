@@ -648,6 +648,7 @@ mod tests {
             | "access.pairLink"
             | "agents.list"
             | "daemon.stop"
+            | "secrets.unlock"
             | "access.windowTicket" => json!({}),
             "browser.open" => json!({"project": "p1", "address": ""}),
             "browser.list" | "folders.allowed" => json!({"project": "p1"}),
@@ -687,6 +688,7 @@ mod tests {
             "network.check" | "network.set" => {
                 json!({"settings": {"listen": "127.0.0.1", "port": 7433, "allow": "", "publicUrl": ""}})
             }
+            "secrets.migrate" => json!({"to": "keyfile"}),
             "access.approve" => json!({"what": {"kind": "pair"}}),
             "terminal.openEntry" => json!({"project": "p1", "entry": "shell", "cols": 80, "rows": 24}),
             "layout.move" => {

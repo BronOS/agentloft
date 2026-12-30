@@ -212,3 +212,27 @@ it('where a plugin’s panel is in a project: on a strip, a tab, over the window
   expect(['a', 'b', 'c', 'd', 'e'].map((view) => panelPlace(model, 'reviewer', view, 'p1'))).toEqual(['bottom', 'tab', 'window', null, null])
   expect(panelPlace(model, 'dev.x.other', 'a', 'p1')).toBeNull()
 })
+
+const page = (secrets: unknown) => renderInApp(<Settings section="plugins" />, { plugins: [plugin()], live: true, answer: (m) => (m === 'plugin.list' ? { plugins: [], secrets } : answer(m)) })
+
+describe('Settings › Plugins, the secrets', () => {
+  it('says nothing while they are open', async () => {
+    page({ backend: 'keychain', state: 'ready' })
+    await settle()
+    expect(screen.queryByText(/^Secrets/)).toBeNull()
+  })
+
+  it('says why they are locked, tries again on a click, and goes once they are open', async () => {
+    const r = page({ backend: 'keychain', state: 'locked', why: 'refused' })
+    await settle()
+    expect(screen.getByText('Secrets are locked')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(r.calls.filter((c) => c.method === 'secrets.unlock')).toHaveLength(1)
+    r.emit('secrets.changed', { backend: 'keychain', state: 'locked', why: 'asking' })
+    expect(screen.getByText('Secrets wait for you')).toBeTruthy()
+    // The question is on the screen already: nothing to press here.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    r.emit('secrets.changed', { backend: 'keychain', state: 'ready' })
+    expect(screen.queryByText(/^Secrets/)).toBeNull()
+  })
+})

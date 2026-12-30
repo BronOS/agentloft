@@ -63,6 +63,8 @@ pub enum Capability {
     RoomUse,
     /// Stop the daemon and every program it runs.
     DaemonStop,
+    /// Move the secret store's key between the key file and the keychain. The local shell's alone.
+    SecretsMove,
     /// List the folders on the daemon's machine, to complete a project's folder as the person types it. The owner's.
     FoldersRead,
     /// See installed plugins, their settings, status, log and the index. The owner's.
@@ -125,7 +127,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 54] = [
+    pub const ALL: [Capability; 55] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -152,6 +154,7 @@ impl Capability {
         Capability::RoomManage,
         Capability::RoomUse,
         Capability::DaemonStop,
+        Capability::SecretsMove,
         Capability::FoldersRead,
         Capability::PluginRead,
         Capability::PluginManage,
@@ -211,6 +214,7 @@ impl Capability {
             Capability::RoomManage => "room.manage",
             Capability::RoomUse => "room.use",
             Capability::DaemonStop => "daemon.stop",
+            Capability::SecretsMove => "secrets.move",
             Capability::FoldersRead => "folders.read",
             Capability::PluginRead => "plugin.read",
             Capability::PluginManage => "plugin.manage",

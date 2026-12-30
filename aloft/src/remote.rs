@@ -113,7 +113,7 @@ fn describe(info: &Value) -> String {
 }
 
 /// What the daemon says when it refuses, with the likely reason.
-fn explained(e: String) -> String {
+pub(crate) fn explained(e: String) -> String {
     if e.starts_with("refused") {
         "refused: run this in a terminal outside agentloft. In one of its tabs it counts as that tab's agent.".into()
     } else {
@@ -121,7 +121,7 @@ fn explained(e: String) -> String {
     }
 }
 
-fn agreed(yes: bool, question: &str, ask: &mut dyn Ask) -> Result<(), String> {
+pub(crate) fn agreed(yes: bool, question: &str, ask: &mut dyn Ask) -> Result<(), String> {
     if yes || ask.ask(question).ok_or("answer on a terminal, or add --yes")? {
         Ok(())
     } else {

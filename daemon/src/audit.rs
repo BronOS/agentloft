@@ -211,6 +211,11 @@ pub fn network(by: &Identity, settings: &agentloft_protocol::NetworkSettings) {
     always("network", object([("by", name(by).into()), ("settings", settings)]));
 }
 
+/// The secret store's key is now there.
+pub fn secrets_moved(by: &Identity, to: agentloft_protocol::SecretBackend) {
+    always("secrets-moved", object([("by", name(by).into()), ("to", serde_json::to_value(to).unwrap_or_default())]));
+}
+
 /// A window's widening call spent its approval for `method`. A refused one is a `refused` line, as every refusal.
 /// Never the approval.
 pub fn approval_spent(by: &Identity, method: &str) {

@@ -15,8 +15,8 @@ use agentloft_protocol::{
     GuestAccess, GuestId, HostChanged, LayoutChanged, LayoutChangedData, Leaf, NoticeShow, PageChanged, PageClosed,
     PageInfo, PageState, PlacementId, PluginCall, PluginChanged, PluginId, PluginRemoved, PrincipalKind,
     ProjectChanged, ProjectId, ProjectLayout, ProjectRemoved, ProtocolRight, RoomChanged, RoomChangedData, RoomDeleted,
-    RoomDeletedData, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target, TerminalChanged, TerminalId,
-    TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
+    RoomDeletedData, SecretsChanged, SettingsChanged, StateSnapshot, TabAgent, TabInfo, Target, TerminalChanged,
+    TerminalId, TerminalSize, ViewAskClose, ViewChanged, ViewHost, ViewInfo, ViewMessage, ViewRemoved,
 };
 
 pub use crate::layout::Place;
@@ -483,6 +483,17 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         // Widening access (pairing a device): the trusted device and the local shell only.
         Capability::AccessWiden => match target {
             R::None => trusted(who),
+            R::Project(_)
+            | R::Terminal { .. }
+            | R::Plugin(_)
+            | R::View { .. }
+            | R::Page { .. }
+            | R::Room { .. }
+            | R::File { .. } => false,
+        },
+        // Not even the trusted device: a page in the desktop app never moves the secrets' key.
+        Capability::SecretsMove => match target {
+            R::None => matches!(who, Grant::LocalShell),
             R::Project(_)
             | R::Terminal { .. }
             | R::Plugin(_)
@@ -1089,6 +1100,7 @@ macro_rules! owner_only {
 owner_only!(
     PluginChanged,
     PluginRemoved,
+    SecretsChanged,
     HostChanged,
     ActionChanged,
     AgentsChanged,

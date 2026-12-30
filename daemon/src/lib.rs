@@ -349,6 +349,7 @@ pub async fn run(config: Config, data: PathBuf, spawner: Spawner) -> Result<(), 
     state.files.at(data.clone());
     state.files.client_at(auth::front_door::canonical_origin(loopback.port));
     tokio::spawn(handlers::plugin::manage::keep_index_fresh(Arc::downgrade(&state)));
+    tokio::spawn(handlers::plugin::manage::follow_secrets(Arc::downgrade(&state)));
     tokio::spawn(handlers::rooms::follow_plugins(Arc::downgrade(&state)));
     domains.wire(open.clone(), state.live_status());
     handlers::plugin::manage::place_fresh(&state);

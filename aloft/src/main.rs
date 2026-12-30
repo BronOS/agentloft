@@ -11,6 +11,7 @@ const USAGE: &str = "usage: aloft open [--print]
        aloft room [status] | join <invite> | leave | read | send <name|all> <text...> | doc ls|get|put|append ...
        aloft remote [status] | set ... | reset | test   (reaching agentloft from elsewhere)
        aloft link [--yes]                               (let another browser or app in)
+       aloft secrets [status] | unlock | migrate keychain|keyfile   (the key to your plugins' secrets)
        aloft service install [--daemon <path> | --restart] | uninstall | status
        aloft plugin link|install|list|status|log|restart|enable|disable|uninstall ... (aloft plugin for more)
        aloft [--stdin] <command> [args...]   a plugin's own command (--stdin: send stdin, read to its end)";
@@ -51,6 +52,7 @@ async fn main() {
         Some("service") => service(&args[1..]).await,
         Some("plugin") => plugin(&args[1..]).await,
         Some("remote") => remote(aloft::remote::parse(&args[1..])).await,
+        Some("secrets") => secrets(&args[1..]).await,
         Some("link") => remote(aloft::remote::parse_link(&args[1..])).await,
         Some("tunnel") => tunnel(&args[1..]).await,
         Some("hook") => {
@@ -86,6 +88,18 @@ async fn remote(cmd: Result<aloft::remote::Cmd, String>) {
     let mut out = std::io::stdout();
     let colour = out.is_terminal();
     if let Err(e) = aloft::remote::execute(cmd, &socket, &token, &mut out, colour, &mut aloft::plugin::Terminal).await {
+        fail(&e);
+    }
+}
+
+async fn secrets(args: &[String]) {
+    let cmd = aloft::secrets::parse(args).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(2)
+    });
+    let (socket, token) = daemon();
+    let mut out = std::io::stdout();
+    if let Err(e) = aloft::secrets::execute(cmd, &socket, &token, &mut out, &mut aloft::plugin::Terminal).await {
         fail(&e);
     }
 }

@@ -59,6 +59,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rust-embed",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

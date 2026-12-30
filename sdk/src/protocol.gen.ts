@@ -3073,11 +3073,19 @@ export type HiddenEntry = { id: PluginId, name: string,
  */
 needs: string, };
 
-export type SecretBackend = "keyfile";
+export type SecretBackend = "keyfile" | "keychain";
 
 export type SecretState = "ready" | "locked";
 
-export type SecretsInfo = { backend: SecretBackend, state: SecretState, };
+export type SecretsInfo = { backend: SecretBackend, state: SecretState, 
+/**
+ * Only while it is locked.
+ */
+why?: SecretsWhy, };
+
+export type SecretsWhy = "asking" | "refused" | "missing" | "damaged";
+
+export type SecretsMigrateParams = { to: SecretBackend, };
 
 export type PluginListParams = { 
 /**
@@ -3906,6 +3914,10 @@ export type Methods = {
   "daemon.stop": { params: Empty; result: Empty };
   /** The installed plugins, and the secret store's state. Requires `plugin.read`. */
   "plugin.list": { params: PluginListParams; result: PluginListResult };
+  /** Try a locked secret store again; the system may ask the person first. Requires `settings.edit`. */
+  "secrets.unlock": { params: Empty; result: SecretsInfo };
+  /** Move the secret store's key. The secrets stay. The local shell's. Requires `secrets.move`. */
+  "secrets.migrate": { params: SecretsMigrateParams; result: SecretsInfo };
   /** The plugins that come with agentloft and are not approved yet. Requires `plugin.read`. */
   "plugin.bundled": { params: PluginBundledParams; result: PluginBundledResult };
   /** A token for the bytes of one of a plugin's pictures, checked again as they are sent. Requires `plugin.read`. */
@@ -4225,6 +4237,8 @@ export type Events = {
   "plugin.changed": PluginChangedData;
   /** A plugin was uninstalled. Requires `plugin.read`. */
   "plugin.removed": PluginRemovedData;
+  /** The secret store opened, locked or moved. Requires `plugin.read`. */
+  "secrets.changed": SecretsInfo;
   /** One of a plugin's backends changed state. Requires `plugin.read`. */
   "plugin.host": HostChangedData;
   /** The daemon calls a plugin's backend (directed to that backend only). Requires `plugin.self`. */

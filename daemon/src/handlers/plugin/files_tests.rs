@@ -1391,7 +1391,7 @@ async fn a_saved_host_is_in_the_sign_in_reach() {
 #[tokio::test]
 async fn a_sign_in_leaves_no_token_in_the_clear_on_disk() {
     let data = tempfile::tempdir().unwrap();
-    let store = crate::plugins::secret_store::shared(data.path());
+    let store = crate::plugins::secret_store::shared(data.path(), &Default::default());
     let (r, provider, _browser, _turn) = signing_rig(store.clone()).await;
     let owner = CallFrom {
         principal: FromPrincipal::Owner,

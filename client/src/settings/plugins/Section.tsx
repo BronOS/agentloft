@@ -10,6 +10,7 @@ import { Discover, DiscoverDetail } from './Discover.tsx'
 import type { FlowEnv } from './flows.tsx'
 import { Installed } from './Installed.tsx'
 import { PluginIcon } from './Approve.tsx'
+import { LockedSecrets } from './Secrets.tsx'
 import { PluginPage, type PanelPlace } from './PluginPage.tsx'
 import type { Model } from '../../session/model.ts'
 import { SettingsView } from '../../plugins/ViewHost.tsx'
@@ -67,7 +68,7 @@ export function PluginsPage({ sub, from }: { sub: string | undefined; from: Proj
   const { env, trusted } = useEnv(from)
   const stopped = useMemo(() => new Set(plugins.filter((p) => failed(hosts.get(p.id))).map((p) => p.id)), [plugins, hosts])
   if (sub === 'discover') return <Discover plugins={plugins} env={env} {...(model.settings ? { saved: model.settings.pluginIndex } : {})} />
-  return <Installed plugins={plugins} env={env} trusted={trusted} stopped={stopped} />
+  return <Installed plugins={plugins} env={env} trusted={trusted} stopped={stopped} secrets={<LockedSecrets />} />
 }
 
 /** `/settings/plugin/<id>`: an installed plugin's page, or an index entry's. */

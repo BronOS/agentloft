@@ -25,6 +25,7 @@ pub mod git;
 pub mod home;
 pub mod index;
 pub mod install;
+pub mod keychain;
 pub mod package;
 pub mod registry;
 pub mod secret_store;

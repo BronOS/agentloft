@@ -12,7 +12,8 @@ use agentloft_protocol::{
     PluginIndexListResult, PluginInfo, PluginLink, PluginList, PluginListResult, PluginPanelOpen,
     PluginPanelOpenResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope, PluginSetup, PluginSource,
     PluginStage, PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId, SecretBackend, SecretState,
-    SecretsInfo, SetupInfo, StageId, StageSource, Staged, StagedPlugin, StopReason, TagMoved, ViewHost, WireError,
+    SecretsChanged, SecretsInfo, SecretsMigrate, SecretsUnlock, SecretsWhy, SetupInfo, StageId, StageSource, Staged,
+    StagedPlugin, StopReason, TagMoved, ViewHost, WireError,
 };
 use futures_util::FutureExt;
 
@@ -38,6 +39,9 @@ use crate::state::State;
 /// How long a backend has to answer `check` and `setup`.
 const ANSWER: Duration = Duration::from_secs(10);
 
+/// A move of the secrets' key, with the person's answer to the system's question.
+const MIGRATE_SECS: u64 = 120;
+
 pub fn register(r: &mut Router<State>, links: Arc<Links>) {
     // The bundled plugins not approved yet, for the Plugins page's offer.
     r.add::<agentloft_protocol::PluginBundled>(|s, _, _| {
@@ -54,6 +58,29 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
             })
             .collect();
         Ok(agentloft_protocol::PluginBundledResult { plugins })
+    });
+    r.add::<SecretsUnlock>(|s, _, _| {
+        let m = manager(s).map_err(HandlerError)?;
+        m.secrets.unlock();
+        Ok(secrets_info(&m))
+    });
+    // On its own thread and to its end: the keychain may ask the person first.
+    r.add_later::<SecretsMigrate>(Limit::taking(MIGRATE_SECS), |s, call, p| {
+        let s = s.clone();
+        Box::pin(async move {
+            let m = manager(&s).map_err(HandlerError)?;
+            let to = p.to == SecretBackend::Keychain;
+            let moved = tokio::task::spawn_blocking(move || {
+                let done = m.secrets.migrate(to);
+                done.map(|()| secrets_info(&m))
+            });
+            let info = moved
+                .await
+                .map_err(|_| HandlerError::failed("the secrets could not be moved"))?
+                .map_err(|e| HandlerError(crate::plugins::secret_store::wire(e)))?;
+            crate::audit::secrets_moved(&call.identity, info.backend);
+            Ok(info)
+        })
     });
     r.add::<PluginList>(|s, _, p| {
         // The project only picks settings views; an unknown one is refused, as an unknown target is.
@@ -978,12 +1005,30 @@ fn marked_others(s: &State, m: &Plugins, except: &PluginId) {
     }
 }
 
+/// Tells the owner's clients when the secret store opens, locks or moves.
+pub async fn follow_secrets(state: std::sync::Weak<State>) {
+    let changes = state.upgrade().and_then(|s| manager(&s).ok()).map(|m| m.secrets.changes());
+    let Some(mut changes) = changes else { return };
+    while changes.changed().await.is_ok() {
+        let Some(s) = state.upgrade() else { return };
+        let Ok(m) = manager(&s) else { return };
+        crate::ports::broadcast::<SecretsChanged>(s.fanout.as_ref(), &secrets_info(&m));
+    }
+}
+
 fn secrets_info(m: &Plugins) -> SecretsInfo {
-    let state = match m.secrets.state() {
-        crate::plugins::secret_store::State::Locked => SecretState::Locked,
-        _ => SecretState::Ready,
+    use crate::plugins::secret_store::{Place, Why};
+    let why = m.secrets.why().map(|why| match why {
+        Why::Asking => SecretsWhy::Asking,
+        Why::Refused => SecretsWhy::Refused,
+        Why::Missing => SecretsWhy::Missing,
+        Why::Damaged => SecretsWhy::Damaged,
+    });
+    let backend = match m.secrets.place() {
+        Place::File => SecretBackend::Keyfile,
+        Place::Keychain(_) => SecretBackend::Keychain,
     };
-    SecretsInfo { backend: SecretBackend::Keyfile, state }
+    SecretsInfo { backend, state: if why.is_some() { SecretState::Locked } else { SecretState::Ready }, why }
 }
 
 /// An installed plugin as the owner sees it; none for a removed one.

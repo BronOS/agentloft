@@ -292,6 +292,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::AccessNarrow
         | Capability::AccessWiden
         | Capability::DaemonStop
+        | Capability::SecretsMove
         | Capability::FoldersRead
         | Capability::PluginLink
         | Capability::CommandRun
@@ -325,9 +326,12 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
     match who {
         // A room is run from a window: an agent's program can be the local shell, never a device.
         Grant::LocalShell => !plugin_only && cap != Capability::RoomManage,
-        Grant::Owner { trusted: true } => !plugin_only,
+        Grant::Owner { trusted: true } => !plugin_only && cap != Capability::SecretsMove,
         Grant::Owner { trusted: false } => {
-            !plugin_only && cap != Capability::AccessWiden && cap != Capability::PluginLink
+            !plugin_only
+                && cap != Capability::AccessWiden
+                && cap != Capability::PluginLink
+                && cap != Capability::SecretsMove
         }
         Grant::Guest { project, scope, plugins, .. } => match cap {
             Capability::Connected => true,
