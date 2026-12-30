@@ -46,6 +46,8 @@ const CODES: readonly string[] = ["refused", "badParams", "limited", "failed", "
 export const MAX_TIMEOUT = 60_000;
 /** `oauth.authorize` waits for a person to sign in: up to 5 min. */
 export const MAX_AUTHORIZE = 5 * 60_000;
+/** `net.server`: a model may think for a while. */
+export const MAX_SERVER = 2 * 60_000;
 /** Bytes up to this travel inline (base64 in a JSON frame); more go as a stream on the link. */
 export const INLINE_BYTES = 1024 * 1024;
 

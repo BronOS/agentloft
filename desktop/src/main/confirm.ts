@@ -31,9 +31,12 @@ export const MAX_PERMISSIONS = 12
  * whom, stands at its end, so a longer line is counted and not cut. */
 const MAX_TAKES = 400
 
+/** The most characters of what a setting allows: a list of folders or hosts is one line. */
+const MAX_GRANT = 2000
+
 /** A permission's words on one line, its code parts in quotes. */
-export function permissionLine(p: Permission): string {
-  return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', 160)
+export function permissionLine(p: Permission, max = 160): string {
+  return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', max)
 }
 
 function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
@@ -85,9 +88,13 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder'
   if (what.kind === 'settingsGrant') {
     if (!seen.permission || (what.project !== undefined && !seen.project)) return null
     const where = what.project ? `in ${clean(seen.project!)}` : 'in every project it is on'
+    // What it is granted is a path or an address, whose end counts: one too long to show whole is not asked about here.
+    const line = permissionLine(seen.permission, Infinity)
+    if (line.length > MAX_GRANT) return null
+    const more = seen.permission.more ? `\n${clean(seen.permission.more, '', MAX_TAKES)}` : ''
     return {
       message: `Allow ${plugin} more access?`,
-      detail: `Saving this setting lets it ${where}:\n• ${permissionLine(seen.permission)}\nAllow it only if you just saved a setting of ${plugin}.`,
+      detail: `Saving this setting lets it ${where}:\n• ${line}${more}\nAllow it only if you just saved a setting of ${plugin}.`,
     }
   }
   if (!seen.project) return null

@@ -56,6 +56,7 @@ export const MAX_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_OF: Record<string, number> = {
   "host.oauth.authorize": 5 * 60_000,
   "host.files.trash": 5 * 60_000,
+  "host.net.server": 2 * 60_000,
 };
 /** Calls that only give back what the plugin itself holds (a hold, a watch, a program, a view, a terminal). Under a
  * live call they carry its cause like any other; once that call was aborted or ended they go out as the plugin's own,

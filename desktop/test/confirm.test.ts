@@ -157,6 +157,11 @@ test('SettingsGrant: the daemon’s own words for what the setting allows', () =
   assert.equal(w.message, 'Allow Reviewer more access?')
   assert.match(w.detail, /in every project it is on:\n• Run “gopls” as you, outside the sandbox\n/)
   assert.match(widenWords({ ...what, project: 'p1' }, null, { name: 'Reviewer', project: 'harbor-api', permission })!.detail, /in harbor-api:/)
+  // An address is shown to its end, with the daemon's warning, or nothing is asked.
+  const to = (host: string) => ({ key: 'net', tone: 'net', text: ['Send what it works with to ', { code: `http://${host}:8080` }], more: 'Others could read it.' }) as never
+  const long = `${'a'.repeat(200)}.example.org`
+  assert.ok(widenWords(what, null, { name: 'Reviewer', permission: to(long) })!.detail.includes(`${long}:8080”\nOthers could read it.\n`))
+  assert.equal(widenWords(what, null, { name: 'Reviewer', permission: to('a'.repeat(2000)) }), null)
   assert.equal(widenWords({ ...what, project: 'p1' }, null, { name: 'Reviewer', permission }), null, 'an unknown project')
   assert.equal(widenWords(what, null, { name: 'Reviewer' }), null, 'no preview read')
   assert.equal(widenWords(what, null, { permission }), null, 'an unknown plugin')

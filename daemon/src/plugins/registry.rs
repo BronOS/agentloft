@@ -1238,7 +1238,10 @@ impl Registry for Plugins {
         let Some(record) = self.records.plugin(id) else { return Vec::new() };
         let net = &record.manifest.capabilities.net;
         let mut hosts = super::ports::literal_hosts(net);
-        let keys: Vec<&str> = net.iter().filter_map(|h| h.strip_prefix("$setting:")).collect();
+        // A field that is a server's address now is the daemon's to ask, whatever it held as a host.
+        let servers: Vec<&str> = super::server::settings_of(&record.manifest).collect();
+        let keys: Vec<&str> =
+            net.iter().filter_map(|h| h.strip_prefix("$setting:")).filter(|k| !servers.contains(k)).collect();
         if !keys.is_empty() {
             let granted = self.settings.granted(&id.0, project.map(|p| p.0.as_str())).unwrap_or_default();
             for (key, grant) in granted {

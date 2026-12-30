@@ -104,13 +104,10 @@ pub(super) fn saved_server(
     let manifest = manifest(s, &key.plugin)?;
     let project = project_for(key, named)?;
     let at = project_str(project.as_ref());
-    let saved = m.settings.saved(&key.plugin.0, field(&manifest, setting)?, at).map_err(wire)?;
-    let Some(address) = saved.as_ref().and_then(|v| v.as_str()).and_then(|v| crate::plugins::server::address(v).ok())
-    else {
-        return Ok(None);
-    };
-    let granted = m.settings.granted(&key.plugin.0, at).map_err(wire)?;
-    let ok = granted.iter().any(|(k, g)| k == setting && g.kind == GrantKind::Server && g.value == address.origin());
+    let saved = m.settings.saved_and_granted(&key.plugin.0, field(&manifest, setting)?, at).map_err(wire)?;
+    let Some((value, granted)) = saved else { return Ok(None) };
+    let Some(address) = value.as_str().and_then(|v| crate::plugins::server::address(v).ok()) else { return Ok(None) };
+    let ok = granted.iter().any(|g| g.kind == GrantKind::Server && g.value == address.origin());
     Ok(ok.then_some(address))
 }
 

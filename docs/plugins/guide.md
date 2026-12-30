@@ -259,7 +259,7 @@ const answer = JSON.parse(new TextDecoder().decode(r.bytes))
 - The daemon makes the request (ADR 0076): a `GET`, or a `POST` with `json`, under the saved address and nowhere else. A redirect comes
   back as the answer. Your backend's own `fetch` does not reach the server.
 - `bearer` names a `secret` setting, sent as `Authorization: Bearer`. While it is empty, nothing is sent.
-- 2 minutes, 4 requests at once, 900 KiB sent, 16 MiB received.
+- 2 minutes at most (`timeoutMs`), 4 requests at once, 900 KiB sent, 16 MiB received.
 - `notSet`: no address is saved yet. `badPath`: the path leaves the address. `ownPort`: it is agentloft itself. `failed`: nothing answered.
 - Never in answer to a guest. A `server` is not a field of a `list`.
 

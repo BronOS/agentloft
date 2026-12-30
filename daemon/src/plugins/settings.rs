@@ -473,7 +473,10 @@ impl Settings {
         }
         let scope = Self::scope_for(field, project)?;
         let value = value.map(|v| check(field, v)).transpose()?;
-        self.save(plugin, scope, key, value, None)
+        // What an earlier version of the plugin had granted here goes with the value it was granted for: a later version
+        // that makes the field a granting one again finds nothing.
+        let held = self.load(plugin)?.grants.contains_key(&(scope.clone(), key.to_string()));
+        self.save(plugin, scope, key, value, held.then(Vec::new))
     }
 
     /// What saving `value` in a granting field would grant, checked, saving nothing (the words come from this).
@@ -598,6 +601,19 @@ impl Settings {
             .filter(|_| field.per_project)
             .and_then(|p| loaded.values.get(&(Scope::Project(p.to_string()), field.key.clone())));
         Ok(own.or_else(|| loaded.values.get(&(Scope::App, field.key.clone()))).cloned())
+    }
+
+    /// The value saved for `key` and what it was granted, both from the same place at the same moment.
+    pub fn saved_and_granted(
+        &self,
+        plugin: &str,
+        field: &Field,
+        project: Option<&str>,
+    ) -> Result<Option<(Value, Vec<Grant>)>, SettingError> {
+        let loaded = self.load(plugin)?;
+        let own = project.filter(|_| field.per_project).map(|p| (Scope::Project(p.to_string()), field.key.clone()));
+        let at = own.into_iter().chain([(Scope::App, field.key.clone())]).find(|at| loaded.values.contains_key(at));
+        Ok(at.map(|at| (loaded.values[&at].clone(), loaded.grants.get(&at).cloned().unwrap_or_default())))
     }
 
     /// Every saved grant of a plugin, with its scope and key (for `PluginInfo.grants`).
@@ -786,6 +802,28 @@ mod tests {
             assert!(s.granted("a.b", Some("p1")).unwrap().is_empty(), "round {i}: the cleared grant came back");
         }
         assert!(Settings::new(st).granted("a.b", Some("p1")).unwrap().is_empty());
+    }
+
+    /// An update may turn a server's address into plain text and a later one back: what was saved between is not granted.
+    #[test]
+    fn a_grant_goes_with_the_value_it_was_for() {
+        let s = Settings::new(store());
+        let of = |kind: &str, per: bool| -> Vec<Field> {
+            serde_json::from_value(json!([{ "key": "at", "type": kind, "label": "At", "perProject": per }])).unwrap()
+        };
+        let (server, text) = (of("server", false), of("string", false));
+        let held = |f: &[Field], p| s.saved_and_granted("a.b", &f[0], p).unwrap();
+        s.grant("a.b", &server, None, "at", Some(&json!("http://h.local/v1"))).unwrap();
+        let grant = vec![Grant { kind: GrantKind::Server, value: "http://h.local".into() }];
+        assert_eq!(held(&server, Some("p1")), Some((json!("http://h.local/v1"), grant)));
+        s.set("a.b", &text, None, "at", Some(&json!("http://h.local/admin"))).unwrap();
+        assert_eq!(held(&server, None), Some((json!("http://h.local/admin"), vec![])));
+        assert!(s.granted("a.b", None).unwrap().is_empty());
+        // A project's own from when each project had one hides nothing once there is one for all.
+        s.grant("a.b", &of("server", true), Some("p1"), "at", Some(&json!("http://old.local"))).unwrap();
+        s.grant("a.b", &server, None, "at", Some(&json!("http://new.local"))).unwrap();
+        assert_eq!(held(&server, Some("p1")).unwrap().1[0].value, "http://new.local");
+        assert_eq!(held(&of("server", true), Some("p1")).unwrap().1[0].value, "http://old.local");
     }
 
     #[test]

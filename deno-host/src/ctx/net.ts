@@ -1,5 +1,5 @@
 import type { Fetched, FetchOptions, Net, ServerOptions, ServerRequest } from "../../../sdk/src/plugin/ctx.ts";
-import { bad, bytesOf, type Host } from "./host.ts";
+import { bad, bytesOf, type Host, MAX_SERVER } from "./host.ts";
 
 export const MAX_FETCH = 16 * 1024 * 1024;
 /** What a request to a server holds: the link takes 1 MiB a message, with the rest of the call. */
@@ -32,15 +32,20 @@ export function net(host: Host): Net {
       if (body !== undefined && new TextEncoder().encode(body).length > MAX_SENT) {
         throw bad("a request to a server holds at most 900 KiB");
       }
-      const r = await host.call<Answer>("host.net.server", {
-        setting,
-        method: body === undefined ? "GET" : "POST",
-        path: request.path,
-        body,
-        bearer: request.bearer,
-        maxBytes: options?.maxBytes,
-        project: options?.project,
-      }, options);
+      const r = await host.call<Answer>(
+        "host.net.server",
+        {
+          setting,
+          method: body === undefined ? "GET" : "POST",
+          path: request.path,
+          body,
+          bearer: request.bearer,
+          maxBytes: options?.maxBytes,
+          project: options?.project,
+        },
+        options,
+        MAX_SERVER,
+      );
       return await fetched(host, r, max);
     },
   };

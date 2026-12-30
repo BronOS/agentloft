@@ -81,6 +81,7 @@ fn an_address_is_one_origin_and_maybe_a_path() {
         "http://[fe80::1]",
         "http://[::ffff:169.254.169.254]",
         "http://studio local",
+        "http://studio.local/v1%2f..",
     ] {
         assert!(address(typed).is_err(), "{typed}");
     }
@@ -91,9 +92,12 @@ fn a_path_never_leaves_the_saved_address() {
     let a = address("http://10.0.0.5:8080/v1").unwrap();
     assert_eq!(a.under("chat/completions").unwrap().as_str(), "http://10.0.0.5:8080/v1/chat/completions");
     assert_eq!(a.under("models?x=1").unwrap().as_str(), "http://10.0.0.5:8080/v1/models?x=1");
-    for path in ["../admin", "a/../../admin", "%2e%2e/admin", "..\\admin", "a#b", "a b"] {
+    for path in
+        ["../admin", "a/../../admin", "%2e%2e/admin", "..\\admin", "a#b", "a b", "..%2Fadmin", "a%5c..", "%252e"]
+    {
         assert!(a.under(path).is_none(), "{path}");
     }
+    assert!(a.under("models?next=%2Fv1").is_some(), "a query holds what it likes");
     // What looks like another server is only a path of this one.
     for path in ["//evil.example/x", "http://evil.example/", "@evil.example", ":9/x"] {
         assert!(a.under(path).is_none_or(|u| u.origin() == a.0.origin()), "{path}");
@@ -102,6 +106,24 @@ fn a_path_never_leaves_the_saved_address() {
     for path in [":9/x", "@evil.example", ".evil.example"] {
         assert!(bare.under(path).is_none_or(|u| u.origin() == bare.0.origin()), "{path}");
     }
+}
+
+#[tokio::test]
+async fn what_is_sent_is_json_and_not_too_long() {
+    let (at, seen) = serving(OK).await;
+    let post = |body: String| Ask { post: Some(body), ..get(&format!("http://{at}/v1"), "x") };
+    for body in ["{".to_string(), "a=1".into(), format!("\"{}\"", "a".repeat(SENT_MAX))] {
+        assert_eq!(ask(&names(&[]), post(body)).await.expect_err("refused").code, ErrorCode::BadParams);
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A name with a dot at its end is looked up as it is: without it the system may try the network's own names too.
+#[tokio::test]
+async fn a_whole_name_stays_whole() {
+    let (at, _) = serving(OK).await;
+    let asked = get(&format!("http://studio.local.:{}/v1", at.port()), "x");
+    assert_eq!(ask(&names(&[("studio.local.", "127.0.0.1")]), asked).await.unwrap().status, 200);
 }
 
 #[tokio::test]

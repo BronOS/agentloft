@@ -15,6 +15,8 @@ use reqwest::header::{ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_TYPE, Head
 use super::http_client::{HttpRefusal, Lookup, Response, check_url};
 
 pub const ANSWER_MAX: u64 = 16 << 20;
+/// The most a request's JSON holds.
+pub const SENT_MAX: usize = 900 << 10;
 /// A model may think for a while.
 pub const DEADLINE_SECS: u64 = 120;
 pub const IN_FLIGHT: usize = 4;
@@ -45,6 +47,9 @@ pub fn address(text: &str) -> Result<Address, &'static str> {
     if literal(&url).is_some_and(never) {
         return Err("no server has this address");
     }
+    if hides_a_step(url.path()) {
+        return Err("write the path without %2F, %5C, %2E or %25");
+    }
     Ok(Address(url))
 }
 
@@ -61,11 +66,21 @@ impl Address {
 
     /// The address of `path` under this one, and nowhere else.
     fn under(&self, path: &str) -> Option<Url> {
+        if hides_a_step(path.split('?').next().unwrap_or_default()) {
+            return None;
+        }
         let base = format!("{}/", self.shown());
         let url = check_url(&format!("{base}{path}")).ok()?;
         (url.origin() == self.0.origin() && url.as_str().starts_with(&base) && !path.contains(['#', '\\']))
             .then_some(url)
     }
+}
+
+/// Whether a path holds a slash, a backslash, a dot or a percent sign written as `%..`: a server that decodes it before it
+/// looks may read a step out of the saved path that is not seen here.
+fn hides_a_step(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    ["%2f", "%5c", "%2e", "%25"].iter().any(|hidden| path.contains(hidden))
 }
 
 fn literal(url: &Url) -> Option<IpAddr> {
@@ -107,6 +122,14 @@ pub async fn ask(lookup: &dyn Lookup, a: Ask) -> Result<Response, WireError> {
     if max > ANSWER_MAX {
         return Err(HttpRefusal::TooBig.wire());
     }
+    if let Some(json) = &a.post {
+        if json.len() > SENT_MAX {
+            return Err(WireError::new(ErrorCode::BadParams, "a request to a server holds at most 900 KiB"));
+        }
+        if serde_json::from_str::<serde::de::IgnoredAny>(json).is_err() {
+            return Err(WireError::new(ErrorCode::BadParams, "the body is JSON"));
+        }
+    }
     let url = a
         .address
         .under(&a.path)
@@ -116,7 +139,7 @@ pub async fn ask(lookup: &dyn Lookup, a: Ask) -> Result<Response, WireError> {
     let ip = match literal(&url) {
         Some(ip) => ip,
         None => {
-            let found = lookup.lookup(name.trim_end_matches('.').to_string()).await;
+            let found = lookup.lookup(name.clone()).await;
             // IPv4 first: a server at home that listens on one kind listens on that one.
             let found = found.map_err(|_| HttpRefusal::Failed.wire())?;
             *found.iter().find(|ip| ip.is_ipv4()).or(found.first()).ok_or_else(|| HttpRefusal::Failed.wire())?
