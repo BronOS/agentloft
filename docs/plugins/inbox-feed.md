@@ -226,7 +226,8 @@ before a view is there, the reader opens the mail.
 hands it to the other one (`{ hand: true }`), and closes its own view once the other is there:
 
 - to the mail: `open({ id, where, agent, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } })`. `about` is what the mail is about, and `id` the
-  item's in the tracker's list, left out when it is not in there. A source that does not know `about` shows the mail without the strip.
+  item's in the tracker's list, left out when it is not in there. A source that does not know `about` shows the mail without the strip. The mail may have
+  left the source's list since (archived, or read long ago): it opens still, when it is there. `about` counts only from the plugin it names.
 - to the issue: `openFor` as above.
 
 `where` is the kind of view the press was in, and `agent` the one that this view was opened with, so Send stays the same on both sides. Each
