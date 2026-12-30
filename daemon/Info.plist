@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Linked into agentloft-daemon on macOS (build.rs). macOS reads it for a bare binary, so a program run in a tab
-     (Claude Code's dictation, say) gets a microphone prompt that names agentloft instead of a silent denial. -->
+     (Claude Code's dictation, say) gets a prompt that names agentloft instead of a silent denial. What the hardened
+     runtime also needs for some of them is in entitlements.plist. -->
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
@@ -18,5 +19,39 @@
     <string>0.1.0</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Programs you run in agentloft, such as dictation in Claude Code, use the microphone.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>A program you run in agentloft wants to control another app.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>A program you run in agentloft wants to use Bluetooth.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>A program you run in agentloft wants to use your calendars.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>A program you run in agentloft wants to use your calendars.</string>
+    <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+    <string>A program you run in agentloft wants to add events to your calendars.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>A program you run in agentloft wants to use the camera.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>A program you run in agentloft wants to use your contacts.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>A program you run in agentloft wants to reach devices on your local network.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>A program you run in agentloft wants to use your location.</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>A program you run in agentloft wants to use your location.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>A program you run in agentloft wants to use your location.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>A program you run in agentloft wants to use your photos.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>A program you run in agentloft wants to add to your photos.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>A program you run in agentloft wants to use your reminders.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>A program you run in agentloft wants to use your reminders.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>A program you run in agentloft wants to use speech recognition.</string>
+    <key>NSSystemAdministrationUsageDescription</key>
+    <string>A program you run in agentloft wants to change this Mac's settings.</string>
 </dict>
 </plist>
