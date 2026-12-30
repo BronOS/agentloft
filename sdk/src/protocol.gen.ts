@@ -1267,6 +1267,75 @@ token: string,
  */
 length: number, type: FilePictureType, };
 
+export type FilesFollowParams = { file: FileId, 
+/**
+ * As in `files.read`.
+ */
+generation: number, 
+/**
+ * As one of [`FilesBesideParams::paths`].
+ */
+path: string, 
+/**
+ * From 1.
+ */
+line?: number, 
+/**
+ * A file not open yet goes beside this one, in a tab that stays. Where no split can be (this one is an overlay or
+ * in a panel, the split is full, a terminal opens the file) it is a tab like any other.
+ */
+split?: boolean, };
+
+export type FilesFollowed = { "kind": "opened", opened: FilesOpened, } | { "kind": "missing", makes?: string, };
+
+export type FilesMakeParams = { file: FileId, 
+/**
+ * As in `files.read`.
+ */
+generation: number, 
+/**
+ * As one of [`FilesBesideParams::paths`].
+ */
+path: string, 
+/**
+ * The path the person said yes to, as [`FilesFollowed::Missing`] gave it. When `path` leads elsewhere by now (a
+ * link on the way was changed), nothing is made: `stale`.
+ */
+makes: string, };
+
+export type FilesMakeResult = { 
+/**
+ * Its path in the project.
+ */
+path: string, };
+
+export type FilesAddPictureParams = { file: FileId, 
+/**
+ * As in `files.read`.
+ */
+generation: number, 
+/**
+ * What it would like to be called. Its ending is that of the picture it is, and a name that is taken gets a
+ * number.
+ */
+name: string, 
+/**
+ * In bytes, 20 MiB at most.
+ */
+size: number, };
+
+export type FilesAddPictureResult = { 
+/**
+ * For one `PUT /u/<token>` with all its bytes, as [`FilesSaveResult::token`]; the answer is [`PictureAdded`].
+ */
+token: string, };
+
+export type PictureAdded = { 
+/**
+ * From the folder of the open file, as it links to it: `images/a.png`.
+ */
+path: string, };
+
 export type FileSaved = { 
 /**
  * The file's now: what the next save is based on.
@@ -3877,6 +3946,12 @@ export type Methods = {
   "files.beside": { params: FilesBesideParams; result: FilesBesideResult };
   /** A token for the bytes of a picture near an open file, of at most 20 MiB. `notFound` for all else: nothing there, not allowed, no picture, too big. Requires `file.use`. */
   "files.picture": { params: FilesPictureParams; result: FilesPictureResult };
+  /** Open the file that an open file links to, after the person's click on the link. The plugin whose page it is gets it only when its manifest names that kind of file, and the person's command or the system's app has it only when that plugin may open terminals. Requires `file.use`. */
+  "files.follow": { params: FilesFollowParams; result: FilesFollowed };
+  /** Make the empty file that an open file links to, after the person's yes to its path: there and nowhere else, in a folder of the project that is there, and only when nothing has its name. Needs an opener that writes. Requires `file.use`. */
+  "files.make": { params: FilesMakeParams; result: FilesMakeResult };
+  /** A token to save a picture into `images/` beside an open file of the project, after the person's paste or drop: PNG, JPEG, GIF, WebP or AVIF by its bytes, 20 MiB at most, never over a file. Needs an opener that writes. Requires `file.use`. */
+  "files.addPicture": { params: FilesAddPictureParams; result: FilesAddPictureResult };
   /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
   "files.view": { params: FilesViewParams; result: FilesViewResult };
   /** What a file can be opened with now, for "Open with...". Requires `file.use`. */

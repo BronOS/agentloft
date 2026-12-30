@@ -217,6 +217,53 @@ fn what_lies_near_a_file_is_found() {
     }
 }
 
+/// Whatever comes between the look and the making: nothing is written over, and nothing stays outside.
+#[test]
+fn a_file_is_made_only_where_nothing_is() {
+    let w = World::new();
+    let project = w.base.join("p");
+    let make = |asked: &str, meanwhile: &mut dyn FnMut(Step)| {
+        Near::of(&*w.fence, &project, &w.allowed, "docs/a.md").make_while(asked, "docs/new.md", true, meanwhile)
+    };
+    let new = w.base.join("p/docs/new.md");
+    let theirs = make("new.md", &mut |step| {
+        if step == Step::Looked {
+            fs::write(&new, "theirs").unwrap();
+        }
+    });
+    assert_eq!((theirs, fs::read_to_string(&new).unwrap()), (Err(Refusal::Exists), "theirs".into()));
+    fs::remove_file(&new).unwrap();
+    let link = make("new.md", &mut |step| {
+        if step == Step::Looked {
+            symlink(w.base.join("no/made"), &new).unwrap();
+        }
+    });
+    assert_eq!((link, w.base.join("no/made").exists()), (Err(Refusal::Exists), false));
+    fs::remove_file(&new).unwrap();
+    // The folder is moved out of the project, before the file is made and after.
+    for (at, typed) in [(Step::Looked, false), (Step::Made, false), (Step::Made, true)] {
+        let moved = make("new.md", &mut |step| {
+            if step == at {
+                if typed {
+                    fs::write(&new, "typed").unwrap();
+                }
+                fs::rename(w.base.join("p/docs"), w.base.join("no/docs")).unwrap();
+                symlink(w.base.join("no/docs"), w.base.join("p/docs")).unwrap();
+            }
+        });
+        assert_eq!(moved, Err(Refusal::Stale));
+        let left = fs::read_to_string(w.base.join("no/docs/new.md")).ok();
+        assert_eq!(left.as_deref(), typed.then_some("typed"), "only what somebody wrote into it stays");
+        fs::remove_file(w.base.join("p/docs")).unwrap();
+        fs::rename(w.base.join("no/docs"), w.base.join("p/docs")).unwrap();
+    }
+    fs::remove_file(&new).unwrap();
+    // The link on its way leads elsewhere than it did when the person was asked.
+    let elsewhere = make("/new.md", &mut |step| panic!("{step:?}"));
+    assert_eq!((elsewhere, w.base.join("p/new.md").exists()), (Err(Refusal::Stale), false));
+    assert_eq!(make("new.md", &mut |_| {}), Ok("docs/new.md".into()));
+}
+
 /// The names the random trees and paths are made of; `c` is agentloft's data folder.
 const NAMES: [&str; 5] = ["a", "b", "c", "d", ".."];
 /// What their links lead to; `BASE` is the world's folder.
@@ -286,6 +333,17 @@ proptest! {
             let names: Vec<&str> = ask.iter().map(|&i| NAMES[i]).collect();
             let asked = format!("{}{}", if *whole { "/" } else { "" }, names.join("/"));
             let near = Near::of(&*w.fence, &project, &w.allowed, &from);
+            if let Some(made) = near.makes(&asked, true) {
+                let got = near.make(&asked, &made, true);
+                prop_assert_eq!(got.as_ref(), Ok(&made), "{} from {} is made where it was said", asked, from);
+                let at = project.join(&made);
+                let folder = at.parent().unwrap();
+                prop_assert_eq!(folder.canonicalize().unwrap(), folder, "{} from {} is a real path", asked, from);
+                prop_assert!(at.starts_with(&project) && !at.starts_with(project.join("c")), "{asked} made {at:?}");
+                prop_assert!(!Path::new(&from).is_absolute(), "from outside");
+                prop_assert_eq!(fs::read(&at).unwrap(), b"");
+                fs::remove_file(&at).unwrap();
+            }
             let Some((spot, mut file)) = near.find(&asked) else { continue };
             let at = spot.folder.join(&spot.path);
             let real = at.canonicalize().unwrap();

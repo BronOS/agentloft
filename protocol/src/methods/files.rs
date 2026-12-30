@@ -598,6 +598,128 @@ impl Method for FilesPicture {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesFollowParams {
+    pub file: FileId,
+    /// As in `files.read`.
+    pub generation: u32,
+    /// As one of [`FilesBesideParams::paths`].
+    pub path: String,
+    /// From 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+    /// A file not open yet goes beside this one, in a tab that stays. Where no split can be (this one is an overlay or
+    /// in a panel, the split is full, a terminal opens the file) it is a tab like any other.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub split: bool,
+}
+
+/// What became of a link that the person followed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FilesFollowed {
+    Opened {
+        opened: FilesOpened,
+    },
+    /// No file is there that the project may show. `makes`: the path in the project of the one `files.make` would make
+    /// for it, to name in the question; absent, none can be made. For the window: the page hears `notFound` for both.
+    Missing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        makes: Option<String>,
+    },
+}
+
+pub struct FilesFollow;
+
+impl Method for FilesFollow {
+    const NAME: &'static str = "files.follow";
+    const DOC: &'static str = "Open the file that an open file links to, after the person's click on the link. The \
+                               plugin whose page it is gets it only when its manifest names that kind of file, and the \
+                               person's command or the system's app has it only when that plugin may open terminals.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesFollowParams;
+    type Result = FilesFollowed;
+    fn target(params: &FilesFollowParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesMakeParams {
+    pub file: FileId,
+    /// As in `files.read`.
+    pub generation: u32,
+    /// As one of [`FilesBesideParams::paths`].
+    pub path: String,
+    /// The path the person said yes to, as [`FilesFollowed::Missing`] gave it. When `path` leads elsewhere by now (a
+    /// link on the way was changed), nothing is made: `stale`.
+    pub makes: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesMakeResult {
+    /// Its path in the project.
+    pub path: String,
+}
+
+pub struct FilesMake;
+
+impl Method for FilesMake {
+    const NAME: &'static str = "files.make";
+    const DOC: &'static str = "Make the empty file that an open file links to, after the person's yes to its path: \
+                               there and nowhere else, in a folder of the project that is there, and only when \
+                               nothing has its name. Needs an opener that writes.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesMakeParams;
+    type Result = FilesMakeResult;
+    fn target(params: &FilesMakeParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesAddPictureParams {
+    pub file: FileId,
+    /// As in `files.read`.
+    pub generation: u32,
+    /// What it would like to be called. Its ending is that of the picture it is, and a name that is taken gets a
+    /// number.
+    pub name: String,
+    /// In bytes, 20 MiB at most.
+    pub size: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesAddPictureResult {
+    /// For one `PUT /u/<token>` with all its bytes, as [`FilesSaveResult::token`]; the answer is [`PictureAdded`].
+    pub token: String,
+}
+
+pub struct FilesAddPicture;
+
+impl Method for FilesAddPicture {
+    const NAME: &'static str = "files.addPicture";
+    const DOC: &'static str = "A token to save a picture into `images/` beside an open file of the project, after the \
+                               person's paste or drop: PNG, JPEG, GIF, WebP or AVIF by its bytes, 20 MiB at most, \
+                               never over a file. Needs an opener that writes.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesAddPictureParams;
+    type Result = FilesAddPictureResult;
+    fn target(params: &FilesAddPictureParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+/// What `PUT /u/<token>` answers for a picture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PictureAdded {
+    /// From the folder of the open file, as it links to it: `images/a.png`.
+    pub path: String,
+}
+
 // ---- which opener for which file (Settings > Files) ---------------------------------------------------------------
 
 /// One opener, as a person chooses it.

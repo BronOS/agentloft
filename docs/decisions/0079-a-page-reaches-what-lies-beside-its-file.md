@@ -21,7 +21,21 @@ daemon finds the file, and the page never learns a folder.
 - **"Not there" and "not allowed" are one answer**, and for a picture so are "no picture" and "too big".
 - **A picture is one by its bytes**: PNG, JPEG, GIF, WebP or AVIF by the first of them, SVG by the name of the file itself, at most
   20 MiB. An `x.png` that is a link to `.env` is therefore none.
-- **A pasted picture goes into `images/` beside the file.** Core says so: the page gives the bytes and a wish for a name, never a place.
+- **A followed link opens in what the person has for the file's kind** (`files.follow`), which may be the page's own plugin, with no
+  right to the project's files: only for a kind that its manifest names by an ending or a whole name (`.md`), one file for one
+  click. Never by `*`, and never a file that can make something run, wherever in its path that name is (`.envrc`, `.git`,
+  `.claude`). The name that counts is that of the file itself: an `x.md` that is a link to `.env` is `.env`. Else the next opener
+  is taken. Oleg decided this on 2026-12-30: the person sees the kinds when they approve the plugin, and a link from one document to
+  another would else leave it. The person's command and the system's app stay for a plugin that may open terminals.
+- **A file is made for a link to none** (`files.make`) after core asked the person with its path: empty, in a folder of the project
+  that is there, and only when nothing has the name, also not a link to nothing. The yes is to that path: when a link on the way leads
+  elsewhere by then, nothing is made. The page hears "not there" whether one
+  can be made or not.
+- **A pasted picture goes into `images/` beside the file** (`files.addPicture`). Core says so: the page gives the bytes and a wish for a
+  name, never a place. The bytes must be a picture, SVG is not taken (it is text that can hold a script), the ending is that of what
+  they are, and a name that is taken gets a number.
+- **Making and adding are for a file of the project**, not for one in an allowed folder: that folder was allowed for this file. For a
+  plugin that is not agentloft's own the names that can make something run are refused, `.git` for every plugin.
 - **Only a window of the person's asks**: no guest, no agent, no plugin's backend, and not the local shell, which a program of an
   agent's can be (as in ADR 0070). Near a file that a plugin keeps itself is nothing.
 - **⌘B may be the page's** while its text is typed in, for an opener with `write`. Only this key, from core's list and never one a
@@ -39,5 +53,8 @@ daemon finds the file, and the page never learns a folder.
 A page can learn which names exist in the project and the allowed folders, `.env` included: up to 200 at a time, ten times at once
 and then twice a second for a pane. It never learns what is in them, but for pictures. A plugin that also has a right to the net could pass both on. That is more
 than ADR 0056's one file, and it is the price of a link that shows it leads nowhere.
+
+A bad plugin that opens `.md` gains by a click on its page, on whatever it drew there, one other file of the kinds it names, and may
+change it when its opener has `write`. A plugin whose opener has only `*` gains nothing.
 
 A file called `.svg` is given out whatever is in it. What is given out for a picture in an allowed folder ends when the person takes that folder back.

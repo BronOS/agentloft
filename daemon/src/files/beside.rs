@@ -1,11 +1,13 @@
-//! What lies near an open file (ADR 0079): the files its page links to, and the pictures it shows. The page is a
-//! plugin's and needs no right for it, so all of it goes through one function, [`Near::find`], and what is not there
-//! and what is not allowed are one answer: nothing. No folder is asked about. Blocking: off the async workers, and only
-//! so many at once for each pane ([`Turns`]).
+//! What lies near an open file (ADR 0079): the files its page links to, the pictures it shows, and the file that is
+//! made for a link to none. The page is a plugin's and needs no right for it, so all that is read goes through one
+//! function, [`Near::find`], and what is not there and what is not allowed are one answer: nothing. No folder is asked
+//! about. Blocking: off the async workers, and only so many at once for each pane ([`Turns`]).
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -13,12 +15,16 @@ use agentloft_protocol::{ErrorCode, FileId, FilePictureType, WireError};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use super::allowed::{self, Allowed, Spot};
+use super::allowed::{self, Allowed, Found, Spot};
 use super::away::Away;
-use super::{Digest, Mark, Refusal, TRIES, named, regular};
+use super::save::{DIR, in_place};
+use super::{Digest, Mark, Refusal, TRIES, begins_as_text, named, regular};
 use crate::auth::front_door::Bucket;
-use crate::plugins::fence::{PATH_BYTES, PATH_NAMES};
+use crate::plugins::fence::{Opened, PATH_BYTES, PATH_NAMES, RelPath, Root, may_write, openat};
+use crate::plugins::files::{fstat, lock, lstat_at, own_temp, unlink_at};
 use crate::plugins::ports::Fence;
+use crate::transfers::unseen;
+use crate::transfers::upload::may_go;
 
 /// The largest picture a page gets.
 pub const PICTURE_MAX: u64 = 20 << 20;
@@ -47,6 +53,32 @@ pub struct Picture {
     pub kind: FilePictureType,
 }
 
+/// A file that a link leads to, to be opened.
+#[derive(Debug)]
+pub struct Linked {
+    pub found: Found,
+    /// A name on its way can make something run (the plugins' deny list), counted from the folder it is opened through.
+    pub runs: bool,
+}
+
+/// A name in the project that nothing has.
+struct Free {
+    root: Root,
+    /// The folder it is in, which is there.
+    dir: Opened,
+    leaf: OsString,
+    /// With `leaf`, without a link in it.
+    real: RelPath,
+}
+
+/// The moments of making a file, for the tests: what others do can come at any of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// Nothing has the name.
+    Looked,
+    Made,
+}
+
 impl<'a> Near<'a> {
     pub fn of(fence: &'a dyn Fence, project: &'a Path, allowed: &'a [Allowed], from: &'a str) -> Near<'a> {
         let own = project.canonicalize().unwrap_or_else(|_| project.to_path_buf());
@@ -69,6 +101,99 @@ impl<'a> Near<'a> {
         Some((spot, file))
     }
 
+    /// The file that `asked` names, as opening it wants to know it: by what a link on the disk leads to, never by the
+    /// name asked for.
+    pub fn linked(&self, asked: &str) -> Option<Linked> {
+        let (spot, file) = self.find(asked)?;
+        let runs = RelPath::parse(&spot.path).map_or(true, |real| !may_write(&real, &[]));
+        let whole = spot.root(self.fence).ok()?.real().join(&spot.path).to_str()?.to_string();
+        let found = Found { path: spot.kept()?, whole: Some(whole), text: begins_as_text(&file), asks: None };
+        Some(Linked { found, runs })
+    }
+
+    /// The path in the project of the file that [`Near::make`] would make for `asked`.
+    pub fn makes(&self, asked: &str, foreign: bool) -> Option<String> {
+        path_of(&self.free(asked, foreign).ok()?.real)
+    }
+
+    /// Makes the empty file that `asked` names, and answers its path in the project. `makes`: the path that
+    /// [`Near::makes`] gave and the person said yes to; when a link leads elsewhere by now, nothing is made. `foreign`:
+    /// for a plugin that is not agentloft's own. Never over anything, also when the name is taken in that very moment.
+    pub fn make(&self, asked: &str, makes: &str, foreign: bool) -> Result<String, Refusal> {
+        self.make_while(asked, makes, foreign, &mut |_| {})
+    }
+
+    fn make_while(
+        &self,
+        asked: &str,
+        makes: &str,
+        foreign: bool,
+        step: &mut dyn FnMut(Step),
+    ) -> Result<String, Refusal> {
+        let Free { root, dir, leaf, real } = self.free(asked, foreign)?;
+        let path = path_of(&real).ok_or(Refusal::BadPath)?;
+        if path != makes {
+            return Err(Refusal::Stale);
+        }
+        // The daemon's own writes there wait for each other.
+        let _guard = lock(&root, &real);
+        step(Step::Looked);
+        if !in_place(&root, &dir) {
+            return Err(Refusal::Stale);
+        }
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let made = openat(dir.fd.as_fd(), &leaf, flags, 0o666).map_err(|e| Refusal::from_io(&e))?;
+        step(Step::Made);
+        if in_place(&root, &dir) {
+            return Ok(path);
+        }
+        // The folder was moved away in that moment, perhaps out of the project: the file does not stay in it, unless
+        // somebody has written to it there.
+        let (ours, there) = (fstat(made.as_fd())?, lstat_at(dir.fd.as_fd(), &leaf)?);
+        if ours.st_size == 0 && there.is_some_and(|st| (st.st_dev, st.st_ino) == (ours.st_dev, ours.st_ino)) {
+            let _ = unlink_at(dir.fd.as_fd(), &leaf, false);
+        }
+        Err(Refusal::Stale)
+    }
+
+    /// Where `asked` names a file that is not there and may be made: in a folder of the project that is there, for a
+    /// file of the project, under a name that is shown as it is. Looked for as [`Near::find`] does.
+    fn free(&self, asked: &str, foreign: bool) -> Result<Free, Refusal> {
+        if Path::new(self.from).is_absolute() {
+            return Err(Refusal::Outside);
+        }
+        let text = as_text(self.project, self.allowed, self.from, asked).ok_or(Refusal::BadPath)?;
+        let (folder, leaf) = (text.parent().ok_or(Refusal::BadPath)?, text.file_name().ok_or(Refusal::BadPath)?);
+        // `x.md/` and `x/..` name folders.
+        if asked.rsplit('/').next().map(OsStr::new) != Some(leaf) {
+            return Err(Refusal::BadPath);
+        }
+        let folder = self.away.followed(folder).ok_or(Refusal::NotFound)?;
+        let folder = folder.canonicalize().map_err(|e| Refusal::from_io(&e))?;
+        let rel = folder.strip_prefix(&self.own).map_err(|_| Refusal::Outside)?;
+        let rel = RelPath::parse(rel.to_str().ok_or(Refusal::BadPath)?)?;
+        let real = rel.join(leaf);
+        // The person is asked about this path, so it reads as what it is.
+        if real.names().iter().any(|name| name.to_string_lossy().contains(unseen)) || own_temp(&leaf.to_string_lossy())
+        {
+            return Err(Refusal::BadPath);
+        }
+        if !may_go(&real, foreign) {
+            return Err(Refusal::Denied);
+        }
+        let root = super::root(self.fence, self.project).map_err(|_| Refusal::Outside)?;
+        let dir = root.open_at(&rel, DIR)?;
+        if dir.real != rel {
+            // A link took the folder's place just now.
+            return Err(Refusal::Stale);
+        }
+        root.refuse_never(&real)?;
+        match lstat_at(dir.fd.as_fd(), leaf)? {
+            Some(_) => Err(Refusal::Exists),
+            None => Ok(Free { root, dir, leaf: leaf.to_os_string(), real }),
+        }
+    }
+
     /// The picture that `asked` names. What it is, is told from the bytes that are given out, never from the name asked
     /// for: `x.png` may be a link to `.env`.
     pub fn picture(&self, asked: &str) -> Option<Picture> {
@@ -82,6 +207,12 @@ impl<'a> Near<'a> {
         }
         None
     }
+}
+
+/// A path in the project, as a window is told it.
+fn path_of(real: &RelPath) -> Option<String> {
+    let names: Option<Vec<&str>> = real.names().iter().map(|name| name.to_str()).collect();
+    names.map(|names| names.join("/"))
 }
 
 /// Where `asked` points as text: from the folder of the file `from`, or from the project's with a `/` in front. A `..`
@@ -157,13 +288,17 @@ fn read(file: &mut File, path: &str) -> Result<Option<(Mark, [u8; 32], FilePictu
 /// that of the file itself and no link's.
 fn kind_of(head: &[u8], path: &str) -> Option<FilePictureType> {
     let svg = Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+    by_bytes(head).or_else(|| svg.then_some(FilePictureType::Svg))
+}
+
+/// Which picture these are the first bytes of.
+pub fn by_bytes(head: &[u8]) -> Option<FilePictureType> {
     match head {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(FilePictureType::Png),
         [0xff, 0xd8, 0xff, ..] => Some(FilePictureType::Jpeg),
         [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(FilePictureType::Gif),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(FilePictureType::Webp),
-        _ if is_avif(head) => Some(FilePictureType::Avif),
-        _ => svg.then_some(FilePictureType::Svg),
+        _ => is_avif(head).then_some(FilePictureType::Avif),
     }
 }
 

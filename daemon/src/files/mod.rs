@@ -69,8 +69,13 @@ pub fn named(root: &Root, folder: &Path, typed: &str) -> Result<(String, File), 
 
 /// Whether the file at a pane's `path` looks like text, told from its start alone; one that cannot be read is not.
 pub fn is_text(root: &Root, path: &str) -> bool {
+    open(root, path).is_ok_and(|file| begins_as_text(&file))
+}
+
+/// [`is_text`], of a file that is open, from where it stands.
+fn begins_as_text(file: &File) -> bool {
     let mut start = Vec::new();
-    let read = open(root, path).is_ok_and(|f| f.take(text::SNIFFED as u64).read_to_end(&mut start).is_ok());
+    let read = file.take(text::SNIFFED as u64).read_to_end(&mut start).is_ok();
     let mut scan = text::Scan::new();
     scan.feed(&start);
     read && !scan.is_binary()

@@ -912,6 +912,9 @@ pub struct NewFile {
     pub by: Opener,
     /// The folder the person has to allow before it is shown.
     pub asks: Option<String>,
+    /// A new pane in a tab goes beside this file's, in a split, and is kept; where that cannot be, it is a tab like any
+    /// other.
+    pub beside: Option<FileId>,
 }
 
 /// How the person wants an open file shown.

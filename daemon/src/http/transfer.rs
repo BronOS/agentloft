@@ -1,5 +1,5 @@
-//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, or a piece
-//! of an upload, below. `GET /d/<token>`: the bytes of one file,
+//! The byte routes (ADR 0058). `PUT /u/<token>`: the text of one save, a piece
+//! of an upload, or a picture added beside a file, below. `GET /d/<token>`: the bytes of one file,
 //! or a download, once. Every refusal is the same empty 204, so it tells a stranger nothing; only a good token's holder
 //! can hear that too many files are read at once (429, and the token is spent). A plugin's picture goes the same way, to
 //! an `<img>` of the window. The bytes are anybody's (a web page in
@@ -18,6 +18,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::{Asker, Front, empty, plugin};
 use crate::files::EDIT_MAX;
+use crate::files::beside::PICTURE_MAX;
 use crate::outbox::Outbox;
 use crate::plugins::pictures::PictureFile;
 use crate::transfers::Transfers;
@@ -25,7 +26,7 @@ use crate::transfers::download::Sending;
 use crate::transfers::own::{self, OwnWriting};
 use crate::transfers::read::guarded;
 use crate::transfers::tokens::Held;
-use crate::transfers::upload::Why;
+use crate::transfers::upload::{Adding, Why};
 use crate::transfers::write::{read_only, refused};
 
 pub(super) async fn get(front: &Front, req: Request) -> Response {
@@ -161,6 +162,9 @@ pub(super) async fn put(front: &Front, req: Request) -> Response {
     if let Some(held) = transfers.take_own_write(token, asker.place) {
         return put_own(front, held, req).await;
     }
+    if let Some(held) = transfers.take_picture(token, asker.place) {
+        return put_picture(front, transfers, held, req).await;
+    }
     // Spent in one step, whatever comes of it: of two requests with one token, one saves.
     let Some(held) = transfers.take_write(token, asker.place) else { return nothing() };
     let too_big = || not_saved(refused(crate::files::save::Refused::TooBig));
@@ -202,6 +206,30 @@ async fn put_own(front: &Front, held: Held<OwnWriting>, req: Request) -> Respons
     });
     match done.await {
         Ok(Some(Ok(saved))) => axum::Json(saved).into_response(),
+        Ok(Some(Err(e))) => not_saved(e),
+        Ok(None) => empty(StatusCode::NO_CONTENT),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// The pictures taken in at once, across every window: 20 MB each at most.
+pub(super) const ADDED_AT_ONCE: usize = 2;
+
+/// [`put`], of a picture to add beside a file. All of it is there before the disk is touched, so one cut off half way
+/// leaves nothing.
+async fn put_picture(front: &Front, transfers: Arc<Transfers>, held: Held<Adding>, req: Request) -> Response {
+    // Its size was looked at for the token: this one sends more than it said.
+    let too_big = || not_saved(Why::Size.wire());
+    let (slot, bytes) = match body(front, &front.added, &held.outbox, req, PICTURE_MAX, too_big).await {
+        Ok(got) => got,
+        Err(answer) => return answer,
+    };
+    let done = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        transfers.add_picture(&held, &bytes)
+    });
+    match done.await {
+        Ok(Some(Ok(added))) => axum::Json(added).into_response(),
         Ok(Some(Err(e))) => not_saved(e),
         Ok(None) => empty(StatusCode::NO_CONTENT),
         Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),

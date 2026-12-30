@@ -122,7 +122,8 @@ pub const ROUTES: &[Route] = &[
         path: "/u/{token}",
         auth: Auth::Token,
         doc: "The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for \
-              the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a \
+              the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Or a whole \
+              picture, once, for the token `files.addPicture` answered: `PictureAdded` out. Else `{ error }` with a \
               status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an \
               exact Origin); any other token is an empty 204. `no-store`.",
     },

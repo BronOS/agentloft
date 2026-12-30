@@ -26,6 +26,7 @@ use crate::state::{Open, State};
 use crate::transfers::download;
 use crate::transfers::own::{Kept, OwnWriting};
 use crate::transfers::read::Reading;
+use crate::transfers::upload::Adding;
 use crate::transfers::write::Writing;
 
 /// `files.open` from an agent: 10, then one a second.
@@ -307,29 +308,53 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     // A plugin learns nothing of what is outside the project, also not that it is there.
     let outside = if by.is_some() { Outside::Never } else { Outside::Asks };
     let file = find(&s, &project(&s, &p.project)?, p.path, outside).await?;
-    let (rules, mut offers) = (s.file_panes.rules()?, openers::offers(&s.plugins, &p.project));
+    let mut offers = openers::offers(&s.plugins, &p.project);
     if let Some((plugin, by)) = &by {
         offers.retain(|offer| by.takes(plugin, offer));
     }
+    let show =
+        Show { project: p.project, file, line: p.line, place: p.place, keep: p.keep, pane: p.pane, from, beside: None };
+    show_file(&s, &call, show, &offers, starts)
+}
+
+/// A file to show, found already.
+struct Show {
+    project: ProjectId,
+    file: Found,
+    line: Option<u32>,
+    /// `None`: where its opener says.
+    place: Option<FilePlace>,
+    keep: bool,
+    /// In a pane, whatever program has it or would.
+    pane: bool,
+    from: From,
+    /// The open file beside which a new pane goes.
+    beside: Option<FileId>,
+}
+
+/// Shows a file with what the person has for its kind, of these `offers`, or brings it up where it is open. Only with
+/// `starts` does that run a program.
+fn show_file(s: &State, call: &Call, show: Show, offers: &[Offer], starts: bool) -> Result<FilesOpened, HandlerError> {
+    let Show { project, file, line, place, keep, pane, from, beside } = show;
+    let rules = s.file_panes.rules()?;
     // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
     // something else, and the window where they have not brings it up.
-    let place = |own: FilePlace| if agent.is_some() { FilePlace::Tab } else { p.place.unwrap_or(own) };
+    let place = |own: FilePlace| if from.is_some() { FilePlace::Tab } else { place.unwrap_or(own) };
     // One that is open comes up as it is, whatever would open it now.
     // One that asks about its folder opens in a pane, which asks.
-    if !p.pane && file.asks.is_none() && !s.file_panes.files_of(&p.project).iter().any(|f| f.path == file.path) {
-        let for_it =
-            |t: &TerminalRecord| t.project == p.project && t.file.as_ref().is_some_and(|f| f.path == file.path);
-        let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(&s, t.id));
+    if !pane && file.asks.is_none() && !s.file_panes.files_of(&project).iter().any(|f| f.path == file.path) {
+        let for_it = |t: &TerminalRecord| t.project == project && t.file.as_ref().is_some_and(|f| f.path == file.path);
+        let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(s, t.id));
         if let Some(t) = running
-            && bring_up(&s, &call, &p.project, t.id, from, starts)?
+            && bring_up(s, call, &project, t.id, from, starts)?
         {
             return Ok(FilesOpened::Terminal { terminal: t.id, path: file.path });
         }
-        let may = if starts { may(&call, &offers) } else { May::plugins(&offers) };
+        let may = if starts { may(call, offers) } else { May::plugins(offers) };
         match rules::pick(&rules, may, &file.path, file.text) {
             (FileOpener::Command { argv }, own) => {
-                let it = Run { project: &p.project, file: &file, argv: &argv, place: place(own), from };
-                return Ok(FilesOpened::Terminal { terminal: run(&s, &call, it)?, path: file.path });
+                let it = Run { project: &project, file: &file, argv: &argv, place: place(own), from };
+                return Ok(FilesOpened::Terminal { terminal: run(s, call, it)?, path: file.path });
             }
             (FileOpener::System, _) => return Ok(FilesOpened::System { path: file.path }),
             (FileOpener::Card | FileOpener::Plugin { .. }, _) => {}
@@ -337,23 +362,24 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     }
     let (with, own) = match file.asks {
         Some(_) => (FileOpener::Card, FilePlace::Tab),
-        None => rules::pick(&rules, May::plugins(&offers), &file.path, file.text),
+        None => rules::pick(&rules, May::plugins(offers), &file.path, file.text),
     };
     let new = NewFile {
-        project: p.project,
+        project,
         path: file.path,
         opener: with,
-        line: p.line,
+        line,
         place: place(own),
-        preview: !p.keep,
-        opened_by: agent,
+        preview: !keep,
+        opened_by: from.map(|(terminal, _)| terminal),
         typed: from.is_some_and(|(_, typed)| typed),
         by: opener(&call.identity, call.connection),
         asks: file.asks,
+        beside,
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     // The preview shows another file: the view of the one before goes.
-    panes_changed(&s);
+    panes_changed(s);
     Ok(FilesOpened::File { file })
 }
 
@@ -392,6 +418,7 @@ async fn open_own(s: &Arc<State>, call: &Call, own: Own, p: FilesOpenParams) -> 
         typed: false,
         by: opener(&call.identity, call.connection),
         asks: None,
+        beside: None,
     };
     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
     panes_changed(s);
@@ -527,6 +554,7 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
                         typed: false,
                         by,
                         asks: None,
+                        beside: None,
                     };
                     let file = s.file_panes.open_file(new).map_err(layout_refused)?;
                     choose()?;
@@ -829,6 +857,87 @@ async fn picture(s: Arc<State>, call: Call, p: FilesPictureParams) -> Result<Fil
     Ok(FilesPictureResult { token, length: u32::try_from(length).expect("within 20 MiB"), kind })
 }
 
+/// `files.follow`: the person clicked a link in a plugin's page. Whatever the plugin may do with the project's files,
+/// it gets by this no more than its manifest names (design 020, section 4).
+async fn follow(s: Arc<State>, call: Call, p: FilesFollowParams) -> Result<FilesFollowed, HandlerError> {
+    let near = near(&s, &call, p.file, p.generation)?;
+    let from = near.0.clone();
+    let no_page = || HandlerError(WireError::new(ErrorCode::Refused, "only a plugin's page has links to follow"));
+    let FileOpener::Plugin { plugin, .. } = &from.opener else { return Err(no_page()) };
+    let record = s.plugins.registry.record(plugin).filter(|r| r.on.contains(&from.project)).ok_or_else(no_page)?;
+    let starts = record.rights.protocol.contains(&ProtocolRight::TerminalsOpen);
+    let (makes, foreign) = (openers::writes(&s.plugins, &from.opener), openers::foreign(&from.opener));
+    let look =
+        move |near: Near<'_>| near.linked(&p.path).ok_or_else(|| makes.then(|| near.makes(&p.path, foreign)).flatten());
+    let linked = match look_near(&s, near, look).await? {
+        Ok(linked) => linked,
+        Err(makes) => return Ok(FilesFollowed::Missing { makes }),
+    };
+    // The page may have moved on while the disk was asked.
+    pane(&s, p.file, p.generation)?;
+    let mut offers = openers::offers(&s.plugins, &from.project);
+    // Its own only for a kind it names, by the name of the file itself and no link's, and never for what can make
+    // something run. `*` names nothing: a page's click would open `.env` for it.
+    offers.retain(|o| o.plugin != *plugin || (!linked.runs && rules::names_kind(o, &linked.found.path)));
+    let show = Show {
+        project: from.project,
+        file: linked.found,
+        line: p.line,
+        place: p.split.then_some(FilePlace::Tab),
+        keep: p.split,
+        pane: false,
+        from: None,
+        beside: p.split.then_some(from.id),
+    };
+    Ok(FilesFollowed::Opened { opened: show_file(&s, &call, show, &offers, starts)? })
+}
+
+/// Refuses for a page that only shows its file. The windows see to it that such a page saves nothing; this is the same
+/// rule, whatever they do.
+fn only_with_write(s: &State, file: &FileInfo) -> Result<(), WireError> {
+    if openers::writes(&s.plugins, &file.opener) {
+        return Ok(());
+    }
+    Err(WireError::new(ErrorCode::Refused, "what opens this file here only shows it").because("viewOnly"))
+}
+
+/// `files.make`: the file a link leads to, after the person said yes to its path.
+async fn make(s: Arc<State>, call: Call, p: FilesMakeParams) -> Result<FilesMakeResult, HandlerError> {
+    let near = near(&s, &call, p.file, p.generation)?;
+    only_with_write(&s, &near.0)?;
+    let foreign = openers::foreign(&near.0.opener);
+    let made = look_near(&s, near, move |near| near.make(&p.path, &p.makes, foreign)).await?;
+    let path = made.map_err(|why| {
+        let mut e = refused(why);
+        match why {
+            Refusal::NotFound | Refusal::NotDir => e.message = "the folder for that file is not there".into(),
+            Refusal::Exists => e.message = "something has that name already".into(),
+            Refusal::Denied => e.message = "agentloft makes no file there for a link".into(),
+            Refusal::Stale => e.message = "the folder for that file is another one by now".into(),
+            Refusal::Failed => e.message = "the file could not be made".into(),
+            _ => {}
+        }
+        e
+    })?;
+    Ok(FilesMakeResult { path })
+}
+
+/// `files.addPicture`: told now when it is plain already that it cannot be, before the bytes are sent. Saving them
+/// looks again.
+async fn add_picture(
+    s: Arc<State>,
+    call: Call,
+    p: FilesAddPictureParams,
+) -> Result<FilesAddPictureResult, HandlerError> {
+    let (file, root, _) = near(&s, &call, p.file, p.generation)?;
+    only_with_write(&s, &file)?;
+    let foreign = openers::foreign(&file.opener);
+    let adding = Adding { file, root, name: p.name, size: p.size, foreign };
+    let (fence, check) = (s.transfers.fence.clone(), adding.clone());
+    on_disk(move || check.may_begin(&*fence)).await?;
+    Ok(FilesAddPictureResult { token: s.transfers.expect_picture(call.connection, &call.outbox, adding)? })
+}
+
 /// A pane shows another file, or is gone: what belonged to the file before goes with it.
 pub(crate) fn panes_changed(s: &State) {
     s.plugins.views.files_changed();
@@ -860,11 +969,7 @@ async fn save(s: Arc<State>, call: Call, p: FilesSaveParams) -> Result<FilesSave
     let file = pane(&s, p.file, p.generation)?;
     let own = Own::of(&file.path);
     let spot = if own.is_some() { None } else { Some(spot(&s, &file)?) };
-    // The windows see to it that a page without `write` saves nothing; this is the same rule, whatever they do.
-    if !openers::writes(&s.plugins, &file.opener) {
-        let e = WireError::new(ErrorCode::Refused, "what opens this file here only shows it").because("viewOnly");
-        return Err(e.into());
-    }
+    only_with_write(&s, &file)?;
     let Some(spot) = spot else {
         let own = own.expect("one without a spot is a plugin's own");
         return save_own(&s, &call, file, own, p.revision).await;
@@ -897,6 +1002,9 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
     r.add_later::<FilesBeside>(Limit::DEFAULT, |s, call, p| Box::pin(beside(s.clone(), call, p)));
     r.add_later::<FilesPicture>(Limit::DEFAULT, |s, call, p| Box::pin(picture(s.clone(), call, p)));
+    r.add_later::<FilesFollow>(Limit::DEFAULT, |s, call, p| Box::pin(follow(s.clone(), call, p)));
+    r.add_later::<FilesMake>(Limit::DEFAULT, |s, call, p| Box::pin(make(s.clone(), call, p)));
+    r.add_later::<FilesAddPicture>(Limit::DEFAULT, |s, call, p| Box::pin(add_picture(s.clone(), call, p)));
     r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, call, p| Box::pin(offered(s.clone(), call, p)));
     r.add_later::<FilesOpenWith>(Limit::DEFAULT, |s, call, p| Box::pin(open_with(s.clone(), call, p)));
     // A big folder on a slow disk takes its time to count.

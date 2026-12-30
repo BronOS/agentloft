@@ -1,6 +1,8 @@
 //! What lies near an open file (ADR 0079), against a real daemon: `files.beside` says which files are there,
-//! `files.picture` gives a token for a picture. A plugin's page makes these calls through its window, so what it may
-//! not have and what is not there are one answer, and nobody but a window of the person's has any.
+//! `files.picture` gives a token for a picture, `files.follow` opens a link, `files.make` makes the file for one that
+//! leads nowhere, and `files.addPicture` takes a picture into `images/`. A plugin's page makes these calls through its
+//! window, so what it may not have and what is not there are one answer, and nobody but a window of the person's has
+//! any.
 
 use serde_json::{Value, json};
 
@@ -65,7 +67,42 @@ fn pane(file: &Value, with: Value) -> Value {
     all
 }
 
+/// A plugin with an opener that writes .md files, and one for every text.
+fn docs_plugin(dir: &std::path::Path) {
+    plugins::editor_plugin(dir);
+    let manifest = std::fs::read_to_string(dir.join("plugin.json")).unwrap();
+    let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
+    manifest["id"] = json!("dev.test.docs");
+    let of = |id: &str, files: Value| json!({"id": id, "title": id, "view": "text", "files": files, "write": true});
+    manifest["contributes"]["openers"] = json!([of("docs", json!([".md"])), of("any", json!(["*"]))]);
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+}
+
+fn images(folder: &Folder) -> Vec<String> {
+    let all = std::fs::read_dir(folder.0.join("project/docs/images")).unwrap();
+    let mut all: Vec<_> = all.map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    all.sort();
+    all
+}
+
 impl World {
+    /// The open file is one that a plugin's page shows and writes, and that plugin has no right at all.
+    async fn with_docs(mut self) -> World {
+        let dir = self.folder.0.join("docs-plugin");
+        docs_plugin(&dir);
+        let approved = plugins::link_and_approve(&self.d, &dir, Some(&self.project)).await;
+        assert!(approved.get("result").is_some(), "{approved}");
+        let closed = self.owner.call("files.close", pane(&self.file, json!({}))).await;
+        assert!(closed.get("result").is_some(), "{closed}");
+        self.file = open(&mut self.owner, &self.project, "docs/a.md").await;
+        assert_eq!(self.file["opener"]["plugin"], "dev.test.docs", "{}", self.file);
+        self
+    }
+    /// The token for a picture.
+    async fn adding(&mut self, name: &str, size: usize) -> String {
+        let got = self.owner.call("files.addPicture", pane(&self.file, json!({"name": name, "size": size}))).await;
+        got["result"]["token"].as_str().unwrap_or_else(|| panic!("{got}")).to_string()
+    }
     async fn there(&mut self, file: &Value, paths: &[&str]) -> Vec<bool> {
         let got = self.owner.call("files.beside", pane(file, json!({"paths": paths}))).await;
         serde_json::from_value(got["result"]["there"].clone()).unwrap_or_else(|_| panic!("{got}"))
@@ -83,6 +120,12 @@ impl World {
         let done = self.owner.call(method, params).await;
         assert!(done.get("result").is_some(), "{done}");
     }
+}
+
+async fn put(d: &Daemon, token: &str, origin: &str, bytes: &'static [u8]) -> (u16, Value) {
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let got = http.put(format!("{}/u/{token}", d.origin())).header("origin", origin).body(bytes).send().await.unwrap();
+    (got.status().as_u16(), serde_json::from_slice(&got.bytes().await.unwrap()).unwrap_or(Value::Null))
 }
 
 async fn get(d: &Daemon, picture: &Value) -> Option<Vec<u8>> {
@@ -130,10 +173,14 @@ async fn not_there_and_not_allowed_are_one_answer() {
 
 #[tokio::test]
 async fn only_a_window_of_the_person_s_asks() {
-    let mut w = world("beside-who").await;
+    let mut w = world("beside-who").await.with_docs().await;
     let calls = [
         ("files.beside", pane(&w.file, json!({"paths": ["b.md"]}))),
         ("files.picture", pane(&w.file, json!({"path": "images/Bild ü 1.png"}))),
+        ("files.follow", pane(&w.file, json!({"path": "b.md"}))),
+        // The person's comes last, and nobody made it before.
+        ("files.make", pane(&w.file, json!({"path": "new.md", "makes": "docs/new.md"}))),
+        ("files.addPicture", pane(&w.file, json!({"name": "a.png", "size": 8}))),
     ];
     let invite = json!({"project": w.project, "name": "Dana", "scope": "all", "tabs": [], "expires": "day"});
     let invite = w.owner.call("access.invite", invite).await;
@@ -175,7 +222,13 @@ async fn an_older_pane_and_too_much_are_refused() {
     let mut w = world("beside-old").await;
     let mut older = w.file.clone();
     older["generation"] = json!(w.file["generation"].as_u64().unwrap() + 1);
-    for (method, with) in [("files.beside", json!({"paths": ["b.md"]})), ("files.picture", json!({"path": "x"}))] {
+    for (method, with) in [
+        ("files.beside", json!({"paths": ["b.md"]})),
+        ("files.picture", json!({"path": "x"})),
+        ("files.follow", json!({"path": "b.md"})),
+        ("files.make", json!({"path": "x.md", "makes": "docs/x.md"})),
+        ("files.addPicture", json!({"name": "x", "size": 8})),
+    ] {
         let no = w.owner.call(method, pane(&older, with)).await;
         assert_eq!(no["error"]["reason"], "changed", "{method}: {no}");
     }
@@ -218,6 +271,9 @@ async fn near_a_file_that_a_plugin_keeps_is_nothing() {
         ("files.beside", json!({"paths": ["x.png", "/top.svg"]})),
         ("files.picture", json!({"path": "x.png"})),
         ("files.picture", json!({"path": "/top.svg"})),
+        ("files.follow", json!({"path": "/docs/b.md"})),
+        ("files.make", json!({"path": "x.md", "makes": "docs/x.md"})),
+        ("files.addPicture", json!({"name": "x", "size": 8})),
     ] {
         let no = w.owner.call(method, pane(&file, with)).await;
         assert_eq!(no["error"].to_string(), NOTHING, "{method}");
@@ -294,4 +350,78 @@ async fn a_folder_that_is_allowed_gives_until_it_is_taken_back() {
     assert_eq!(w.picture(&file, "ok.png").await["error"].to_string(), NOTHING);
     let asks = w.owner.call("files.beside", pane(&outside, json!({"paths": ["x.png"]}))).await;
     assert!(asks.get("error").is_some(), "{asks}");
+}
+
+#[tokio::test]
+async fn a_link_opens_its_file_and_the_plugin_gets_only_its_kind() {
+    let mut w = world("beside-follow").await.with_docs().await;
+    let file = w.file.clone();
+    let follow = |path: &str| pane(&file, json!({"path": path, "line": 2, "split": true}));
+    // Its `*` is for what the person opens with it, and `x.png` is a link to `.env`.
+    for path in ["../.env", "x.png"] {
+        let got = w.owner.call("files.follow", follow(path)).await;
+        let opened = &got["result"]["opened"]["file"];
+        assert_eq!((&opened["path"], &opened["opener"]["kind"]), (&json!(".env"), &json!("card")), "{got}");
+    }
+    let got = w.owner.call("files.follow", follow("b.md")).await;
+    let opened = &got["result"]["opened"]["file"];
+    assert_eq!((&opened["path"], &opened["opener"]["plugin"]), (&json!("docs/b.md"), &json!("dev.test.docs")), "{got}");
+    assert_eq!((&opened["line"], &opened["preview"]), (&json!(2), &json!(false)), "{got}");
+
+    let got = w.owner.call("files.follow", follow("new.md")).await;
+    assert_eq!(got["result"], json!({"kind": "missing", "makes": "docs/new.md"}));
+    for path in ["../../no/secret.md", "out.png", "../.git/new.md"] {
+        let got = w.owner.call("files.follow", follow(path)).await;
+        assert_eq!(got["result"], json!({"kind": "missing"}), "{path}");
+    }
+    let make = pane(&file, json!({"path": "new.md", "makes": "docs/new.md"}));
+    let made = w.owner.call("files.make", make.clone()).await;
+    assert_eq!(made["result"], json!({"path": "docs/new.md"}), "{made}");
+    assert_eq!(std::fs::read(w.folder.0.join("project/docs/new.md")).unwrap(), b"");
+    let again = w.owner.call("files.make", make).await;
+    assert_eq!(again["error"]["reason"], "exists", "{again}");
+}
+
+#[tokio::test]
+async fn a_picture_comes_whole_or_not_at_all() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut w = world("beside-add").await.with_docs().await;
+    let (origin, before) = (w.d.origin(), images(&w.folder));
+
+    let token = w.adding("shot.png", PNG.len()).await;
+    assert_eq!(put(&w.d, &token, "http://evil.example", PNG).await.0, 403);
+    assert_eq!(put(&w.d, &token, &origin, PNG).await, (200, json!({"path": "images/shot.png"})));
+    assert_ne!(put(&w.d, &token, &origin, PNG).await.0, 200, "once");
+    let token = w.adding("shot.png", PNG.len()).await;
+    assert_eq!(put(&w.d, &token, &origin, PNG).await, (200, json!({"path": "images/shot (2).png"})));
+    assert_eq!(std::fs::read(w.folder.0.join("project/docs/images/shot (2).png")).unwrap(), PNG);
+    for name in ["shot.png", "shot (2).png"] {
+        std::fs::remove_file(w.folder.0.join("project/docs/images").join(name)).unwrap();
+    }
+
+    let svg = b"<svg onload='x()'></svg>";
+    let token = w.adding("a.svg", svg.len()).await;
+    let (status, no) = put(&w.d, &token, &origin, svg).await;
+    assert!(status >= 400 && no["error"]["reason"] == "notPicture", "{status} {no}");
+    // Cut off: the socket closes with half of it sent.
+    let token = w.adding("half.png", PNG.len()).await;
+    let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", w.d.port)).await.unwrap();
+    let (port, long) = (w.d.port, PNG.len());
+    let head = format!(
+        "PUT /u/{token} HTTP/1.1\r\nhost: localhost:{port}\r\norigin: {origin}\r\ncontent-length: {long}\r\n\r\n"
+    );
+    raw.write_all(head.as_bytes()).await.unwrap();
+    raw.write_all(&PNG[..9]).await.unwrap();
+    raw.shutdown().await.unwrap();
+    let mut answer = Vec::new();
+    let _ = raw.read_to_end(&mut answer).await;
+    assert!(!answer.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
+    assert_ne!(put(&w.d, &token, &origin, PNG).await.0, 200, "its token was for that one");
+    // Its window is gone: the daemon hears of it in a moment.
+    let token = w.adding("late.png", PNG.len()).await;
+    let World { folder, d, owner, .. } = w;
+    drop(owner);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_ne!(put(&d, &token, &origin, PNG).await.0, 200);
+    assert_eq!(images(&folder), before, "and nothing is left of any");
 }

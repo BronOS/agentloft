@@ -39,6 +39,14 @@ impl Spot {
         self.outside.as_ref().filter(|o| !o.change).map(|o| o.folder.as_path())
     }
 
+    /// The path a pane keeps for the file there: relative to its project, or whole outside it.
+    pub fn kept(&self) -> Option<String> {
+        match &self.outside {
+            None => Some(self.path.clone()),
+            Some(_) => self.folder.join(&self.path).to_str().map(str::to_string),
+        }
+    }
+
     /// Whether the project may still show what is there, now that `allowed` are its folders.
     pub fn still(&self, allowed: &[Allowed]) -> bool {
         self.outside.as_ref().is_none_or(|o| allowed.iter().any(|a| a.folder == o.folder))

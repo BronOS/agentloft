@@ -48,6 +48,9 @@ use crate::router::ConnectionId;
 
 #[path = "copy.rs"]
 mod copy;
+#[path = "picture.rs"]
+mod picture;
+pub use picture::Adding;
 
 /// The most bytes of one file.
 pub const FILE_BYTES: u64 = 2 << 30;
@@ -365,6 +368,8 @@ struct Inner {
     temps: Arc<dyn SaveTemps>,
     tokens: Tokens<(u32, u32)>,
     book: Mutex<Book>,
+    /// Held while a picture is saved ([`Uploads::add_picture`]).
+    pictures: Mutex<()>,
     #[cfg(test)]
     room: Mutex<Option<u64>>,
 }
@@ -380,6 +385,7 @@ impl Uploads {
             temps,
             tokens: Tokens::at_most(PER_CONNECTION * UPLOAD_FILES_MAX as usize),
             book: Mutex::default(),
+            pictures: Mutex::default(),
             #[cfg(test)]
             room: Mutex::default(),
         }))
@@ -447,7 +453,6 @@ impl Uploads {
             return Err(Why::NoSpace.wire());
         }
         let taken = taken(&dir, &mut items).map_err(Why::wire)?;
-        let clock = Clock { began: Instant::now(), touched: None, coming: 0, held: false };
         let id = {
             let mut book = lock_of(&inner.book);
             if book.uploads.values().filter(|u| u.connection == connection).count() >= PER_CONNECTION {
@@ -456,21 +461,7 @@ impl Uploads {
             }
             book.last = book.last.wrapping_add(1);
             let id = book.last;
-            let upload = Upload {
-                id,
-                connection,
-                into,
-                copies,
-                started: AtomicBool::new(false),
-                items,
-                folders: Mutex::default(),
-                made: Mutex::default(),
-                clock: Mutex::new(clock),
-                typed: Arc::default(),
-                sooner: Notify::new(),
-                over: AtomicBool::new(false),
-            };
-            book.uploads.insert(id, Arc::new(upload));
+            book.uploads.insert(id, Arc::new(Upload::new(id, connection, into, copies, items)));
             id
         };
         tokio::spawn(Inner::watch(Arc::downgrade(inner), id));
@@ -593,6 +584,17 @@ impl Uploads {
         lock_of(&self.0.book).uploads.len()
     }
 
+    /// For the tests: a panic while a picture is saved.
+    #[cfg(test)]
+    pub fn panic_at_a_picture(&self) {
+        let inner = self.0.clone();
+        let panics = std::thread::spawn(move || {
+            let _alone = inner.pictures.lock();
+            panic!("while a picture is saved");
+        });
+        assert!(panics.join().is_err() && self.0.pictures.is_poisoned());
+    }
+
     /// For the tests: what the disk has free.
     #[cfg(test)]
     pub fn set_room(&self, free: u64) {
@@ -632,6 +634,23 @@ impl Drop for Arriving {
 }
 
 impl Upload {
+    fn new(id: u32, connection: ConnectionId, into: Into, copies: bool, items: Vec<Item>) -> Upload {
+        Upload {
+            id,
+            connection,
+            into,
+            copies,
+            started: AtomicBool::new(false),
+            items,
+            folders: Mutex::default(),
+            made: Mutex::default(),
+            clock: Mutex::new(Clock { began: Instant::now(), touched: None, coming: 0, held: false }),
+            typed: Arc::default(),
+            sooner: Notify::new(),
+            over: AtomicBool::new(false),
+        }
+    }
+
     fn goes_on(&self) -> bool {
         !self.over.load(Ordering::Acquire) && (self.into.may)()
     }
@@ -693,19 +712,23 @@ impl Inner {
         }
     }
 
-    /// Nothing of what is not in its place is left when it answers, and what is stays, but for a drop that is not whole, or
-    /// that the person gave up (`discard`).
     fn end(&self, id: u32, discard: bool) -> Vec<PlacedFile> {
         let Some(upload) = lock_of(&self.book).uploads.remove(&id) else { return Vec::new() };
-        upload.over.store(true, Ordering::Release);
         upload.sooner.notify_one();
         self.tokens.end(|(of, _)| *of == id);
+        self.settle(&upload, discard)
+    }
+
+    /// Ends an upload that is in the book no more. Nothing of what is not in its place is left when it answers, and
+    /// what is stays, but for a drop that is not whole, or that the person gave up (`discard`).
+    fn settle(&self, upload: &Upload, discard: bool) -> Vec<PlacedFile> {
+        upload.over.store(true, Ordering::Release);
         let mut there = Vec::new();
         for (file, item) in (0u32..).zip(&upload.items) {
             // A piece being written is over first.
             let mut state = lock_of(&item.state);
             if let State::Placed(real) = &*state {
-                there.push(PlacedFile { file, path: path_of(&upload, real) });
+                there.push(PlacedFile { file, path: path_of(upload, real) });
             } else if let State::Coming(temp) = std::mem::replace(&mut *state, State::Gone) {
                 temp.remove(&*self.temps);
             }

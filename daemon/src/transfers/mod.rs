@@ -1,11 +1,12 @@
 //! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes
 //! with it: `GET /d/<token>` for a file open in a project, a picture near it or a download, `PUT /u/<token>` for the
-//! text of a save or a piece of an upload. A plugin's picture (ADR 0074) goes by `/d/` as well.
+//! text of a save, a piece of an upload or a picture added beside a file. A plugin's picture (ADR 0074) goes by `/d/`
+//! as well.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireError, is_invisible};
+use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, PictureAdded, Target, WireError, is_invisible};
 use tokio::time::Instant;
 
 use crate::auth::front_door::Place;
@@ -30,13 +31,14 @@ mod zip;
 use own::{Kept, OwnReading, OwnWriting};
 use read::Reading;
 use tokens::{Held, Tokens};
+use upload::Adding;
 use write::Writing;
 
 /// The pictures one window may be about to fetch: a page that lists every plugin asks for all of them at once.
 const PICTURES_PER_CONNECTION: usize = 512;
 
 /// A sign in a name that nobody sees, or that turns the text around it: never shown, written or typed as it is.
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     c.is_control() || is_invisible(c)
 }
 
@@ -49,6 +51,7 @@ pub struct Transfers {
     /// Pictures near open files: a page that shows many leaves the other files' reads their places.
     near: Tokens<Reading>,
     writes: Tokens<Writing>,
+    adding: Tokens<Adding>,
     own_reads: Tokens<OwnReading>,
     own_writes: Tokens<OwnWriting>,
     /// Each a file that is read whole, and only when its request comes.
@@ -58,6 +61,13 @@ pub struct Transfers {
     pub drops: drops::Drops,
     saves: AtomicU32,
     pub replaced: replaced::Replaced,
+}
+
+/// Whether the holder may still use the file, and the pane still shows it, under this name: one that moved on takes its
+/// tokens with it.
+fn stands(panes: &dyn FilePanes, outbox: &Outbox, file: FileId, generation: u32, path: &str) -> bool {
+    let shown = panes.file(file).is_some_and(|f| f.generation == generation && f.path == path);
+    shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
 }
 
 impl Transfers {
@@ -78,6 +88,7 @@ impl Transfers {
             reads: Tokens::default(),
             near: Tokens::default(),
             writes: Tokens::default(),
+            adding: Tokens::default(),
             own_reads: Tokens::at_most(own::READS),
             own_writes: Tokens::default(),
             pictures: Tokens::at_most(PICTURES_PER_CONNECTION),
@@ -114,6 +125,27 @@ impl Transfers {
         self.writes.mint(connection, outbox, writing, Instant::now())
     }
 
+    /// A token for a picture to add, for the caller on `connection`.
+    pub fn expect_picture(&self, at: ConnectionId, outbox: &Outbox, adding: Adding) -> Result<String, WireError> {
+        self.adding.mint(at, outbox, adding, Instant::now())
+    }
+
+    /// Spends a token for a picture brought from `place`.
+    pub fn take_picture(&self, token: &str, place: Place) -> Option<Held<Adding>> {
+        let held = self.adding.take(token, place, Instant::now())?;
+        self.shows(&held.outbox, &held.of.file).then_some(held)
+    }
+
+    /// Saves the picture whose bytes came for a token. `None`: it is good for nothing any more, and nothing was saved.
+    /// Blocking.
+    pub fn add_picture(&self, held: &Held<Adding>, bytes: &[u8]) -> Option<Result<PictureAdded, WireError>> {
+        let (panes, outbox, file) = (self.panes.clone(), held.outbox.clone(), held.of.file.clone());
+        let may = Arc::new(move || stands(&*panes, &outbox, file.id, file.generation, &file.path));
+        let done = may().then(|| self.uploads.add_picture(held, may.clone(), bytes))?;
+        // It may have ended between two looks at it.
+        (done.is_ok() || may()).then_some(done)
+    }
+
     /// [`Transfers::offer`], of a file a plugin keeps itself.
     pub fn offer_own(&self, at: ConnectionId, outbox: &Outbox, file: &FileInfo, of: Kept) -> Result<String, WireError> {
         self.own_reads.mint(at, outbox, OwnReading { file: file.clone(), of }, Instant::now())
@@ -143,11 +175,8 @@ impl Transfers {
         self.saves.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Whether the holder may still use the file, and the pane still shows it, under this name: one that moved on takes its
-    /// tokens with it.
     fn stands(&self, outbox: &Outbox, file: FileId, generation: u32, path: &str) -> bool {
-        let shown = self.panes.file(file).is_some_and(|f| f.generation == generation && f.path == path);
-        shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
+        stands(&*self.panes, outbox, file, generation, path)
     }
 
     /// Spends a token for reading brought from `place`; `true` with that of a picture near an open file.
@@ -197,6 +226,7 @@ impl Transfers {
         self.reads.forget(connection);
         self.near.forget(connection);
         self.writes.forget(connection);
+        self.adding.forget(connection);
         self.own_reads.forget(connection);
         self.own_writes.forget(connection);
         self.pictures.forget(connection);

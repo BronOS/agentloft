@@ -44,6 +44,7 @@ impl World {
             typed: false,
             by: Opener::Shell,
             asks: None,
+            beside: None,
         }
     }
 

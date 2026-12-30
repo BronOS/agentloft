@@ -75,7 +75,8 @@ may do comes from the pane's opener, never from a right in the manifest:
 - `files.beside { file, generation, paths }` → for each path: there, or not. The page gets no more.
 - `files.picture { file, generation, path }` → `{ token, length, type }`, the token as in `files.read`.
 - `files.follow { file, generation, path, line?, split? }` → the file opened, or that it is not there and whether it can be made.
-- `files.make { file, generation, path }` → an empty file, made only when nothing has its name.
+- `files.make { file, generation, path, makes }` → an empty file, made only when nothing has its name, and only at `makes`: the path the person
+  said yes to, as `files.follow` gave it.
 - `files.addPicture { file, generation, name, size }` → a token for the bytes; the name it got comes with their answer.
 - One function finds a path from a pane's file: joined as text with the file's folder (`/` in front: the project's), `..` taken away as text, a
   path that climbs out of the project (or of the file's allowed folder) refused; then the disk's links are followed and the end must lie in the project or an allowed folder,
@@ -118,16 +119,16 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
   `daemon/src/transfers/{upload,write}.rs`, `daemon/src/router.rs`, `daemon/tests/{files_beside,agent_grant}.rs`,
   `docs/design/020-files/design.md`, generated files
 
-- [ ] the ADR and design 020 say the owner's decision: a plugin's own opener takes a followed link of a kind its manifest names, one file for one click
-- [ ] tests of the refusals first: `.env` and `*` never land in the plugin's own view; no command and no system app without `terminals.open`;
+- [x] the ADR and design 020 say the owner's decision: a plugin's own opener takes a followed link of a kind its manifest names, one file for one click
+- [x] tests of the refusals first: `.env` and `*` never land in the plugin's own view; no command and no system app without `terminals.open`;
       making and adding without `write`, outside the project, in `.git`, and each name that can make something run; a name that is taken
-- [ ] `files.follow`; a file open already comes up where it is, at the line, and is not moved
-- [ ] `split`: a file not open yet opens in a tab that stays and goes beside this one's by `layout.move`'s rules; from an overlay or a panel, when
+- [x] `files.follow`; a file open already comes up where it is, at the line, and is not moved
+- [x] `split`: a file not open yet opens in a tab that stays and goes beside this one's by `layout.move`'s rules; from an overlay or a panel, when
       the split is full, or when a terminal opens it, it stays a tab
-- [ ] `files.make`: made only when nothing is there, also when the name appears meanwhile
-- [ ] `files.addPicture`: the bytes must be a picture (SVG is not taken), at most 20 MiB, into `images/` beside the file, with the ending of
+- [x] `files.make`: made only when nothing is there, also when the name appears meanwhile
+- [x] `files.addPicture`: the bytes must be a picture (SVG is not taken), at most 20 MiB, into `images/` beside the file, with the ending of
       what they are; a taken name becomes `name (2).png`; cut off or cancelled leaves nothing
-- [ ] tests of what works; suites green before task 3
+- [x] tests of what works; suites green before task 3
 
 ### Task 3: The page's side of it [model: opus]
 
@@ -140,7 +141,8 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
       than 200 paths; a message with a bad shape; a read-only file
 - [ ] `picture` and `hasFiles`; reads end with their page, as `text` and `bytes` do
 - [ ] ➕ the window fetches fewer than 8 pictures at once and asks again after a 429: it has 8 places for pictures' bytes on their way
-- [ ] `openLink`; not there: core's dialog "There is no `docs/x.md`. Make it?" only when it can be made, else a notice in words
+- [ ] `openLink`; not there: core's dialog "There is no `docs/x.md`. Make it?" only when it can be made, else a notice in words;
+      ➕ `files.make` gets the `makes` that the dialog showed, and `stale` means asking again
 - [ ] `openLink` with an `http(s)` address: a page of the Browser (`browser.open`), beside the file with `split`; no other scheme
 - [ ] `kept` and `keep`: in the window's memory, by pane and generation, gone with the pane; over 1 KiB refused
 - [ ] `savePicture`: the name's last part only; one act, one picture; when the window knows of no act (a drop, the menu's Paste) it asks, as

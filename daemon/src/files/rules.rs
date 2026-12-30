@@ -141,6 +141,11 @@ fn names(offer: &Offer, name: &str) -> bool {
     offer.opener.files.iter().any(|kind| kind != ANY && kinds.contains(&kind.to_lowercase().as_str()))
 }
 
+/// Whether this opener's manifest names the kind of the file at `path`, by an ending or a whole name. Not by [`ANY`].
+pub fn names_kind(offer: &Offer, path: &str) -> bool {
+    names(offer, &name_of(path).to_lowercase())
+}
+
 fn is(offer: &Offer, opener: &FileOpener) -> bool {
     matches!(opener, FileOpener::Plugin { plugin, opener } if *plugin == offer.plugin && *opener == offer.opener.id)
 }

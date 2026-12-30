@@ -125,6 +125,12 @@ to bring back a file it has typed text for, whatever opens its kind now):
 - **A plugin gains nothing by it.** Its call never lands in a view of its own, unless its file right covers that path
   anyway: else a click in its page would hand it `.env`. And it never starts the person's command or the system's app,
   unless it may open terminals: else it could write a file and have it run. The next opener below is taken.
+  - **A followed link is looser in one point** (`files.follow`, ADR 0079; Oleg decided it on 2026-12-30): with no file right, a
+    plugin's own opener takes a file that its page links to when the manifest names that kind by an ending or a whole name,
+    one file for one click. Never by `*`, so `.env` stays out of reach, and never a file that can make something run
+    (`.envrc`, `.git`, `.claude`). The command and the system's app stay as above.
+  - With `split` a file that is not open yet goes beside the page in a tab that stays, by the rules of `layout.move`. One that is
+    open comes up where it is. From an overlay or a panel, in a full split, and for a terminal it is a tab.
 - `aloft file open <path>[:line]`, and a short core skill that tells agents to use it when the person should see a file.
 - **Decision: what the person types in their own shell is their own act.** `aloft file open` typed at the prompt of a
   shell in agentloft brings the file in front and gives it the keys, over the shell it was typed in. Behind it, the
@@ -279,6 +285,8 @@ section 5, so there is one way for file bytes.
   name, or a name beside it. 2 GB a file, 2,000 files at once, 1 GB of disk kept free; 100 files dropped on a terminal,
   where each is a path that is typed. What was left by a crash is removed at the next start, but for somebody else's
   text, as for a save. A cancel leaves nothing. Names are checked; `.git` is refused.
+- **A picture for an open file** (`files.addPicture`, ADR 0079) comes whole, 20 MiB at most, and goes by the same way into `images/`
+  beside the file, never over another.
 - The tree's page hands files over with `view.upload(files, { folder })`. Core asks about taken names, runs it, and
   tells the page how far it is. From half a second on there is a line with Cancel, also while the files are still
   counted. It needs the plugin's right to write in the project.

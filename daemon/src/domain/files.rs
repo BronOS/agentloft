@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use agentloft_protocol::{
     Docked, FileChoice, FileClosed, FileClosedData, FileId, FileInfo, FileOpener, FilePaneChanged, FilePaneData,
-    FilePlace, Layout, LayoutRefusal, MoveTo, Opener, Overlay, ProjectId, TerminalId,
+    FilePlace, Layout, LayoutRefusal, Leaf, MoveTo, Opener, Overlay, ProjectId, Side, TerminalId,
 };
 use rusqlite::{Connection, params};
 
@@ -128,6 +128,16 @@ fn put(l: &Layout, file: FileId, place: FilePlace, opener: Opener) -> Result<Lay
     .map_err(LayoutError::Refused)
 }
 
+/// [`put`] of a new file into a tab beside the pane of `other`, by the rules of `layout.move`: that pane may be an
+/// overlay or in a panel, gone, or in a split that is full. Then it is a tab of its own.
+fn put_beside(l: &Layout, file: FileId, other: FileId, opener: Opener) -> Result<Layout, LayoutError> {
+    let to = MoveTo::Beside { pane: Leaf::File { file: other }, side: Side::Right };
+    match layout::insert(l, Docked::File { file }, &to, &mut layouts::new_node) {
+        Ok(after) => Ok(after),
+        Err(_) => put(l, file, FilePlace::Tab, opener),
+    }
+}
+
 /// Refuses what was meant for the pane at another `generation`: it shows another file now.
 fn still(file: &FileInfo, generation: u32) -> Result<(), DomainError> {
     match file.generation == generation {
@@ -211,9 +221,9 @@ impl SqlDomains {
 
 impl FilePanes for SqlDomains {
     fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
-        let NewFile { project, path, opener, line, place, preview, opened_by, typed, by, asks } = new;
-        // What an agent shows stays, and so does what covers the window.
-        let preview = preview && opened_by.is_none() && place == FilePlace::Tab;
+        let NewFile { project, path, opener, line, place, preview, opened_by, typed, by, asks, beside } = new;
+        // What an agent shows stays, and so does what covers the window or goes beside another.
+        let preview = preview && opened_by.is_none() && place == FilePlace::Tab && beside.is_none();
         let line = line.filter(|n| *n > 0);
         let agent = u32::from(opened_by.is_some());
         let typed_in = opened_by.filter(|_| typed);
@@ -256,7 +266,10 @@ impl FilePanes for SqlDomains {
                     .filter(|id| *id > 0)
                     .map(FileId)
                     .ok_or_else(|| DomainError::Store("no file ids left".into()))?;
-                let after = put(&before, id, place, by)?;
+                let after = match beside.filter(|_| place == FilePlace::Tab) {
+                    Some(other) => put_beside(&before, id, other, by)?,
+                    None => put(&before, id, place, by)?,
+                };
                 (
                     FileInfo {
                         id,

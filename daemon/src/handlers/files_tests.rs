@@ -936,3 +936,6 @@ async fn a_folder_is_located_only_to_be_shown() {
         locate(out, true).await.unwrap_err();
     }
 }
+
+#[path = "files_beside_tests.rs"]
+mod beside;

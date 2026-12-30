@@ -674,7 +674,9 @@ mod tests {
             "trash.answer" => json!({"ask": 1, "trash": true}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
             "files.beside" => json!({"file": 1, "generation": 1, "paths": ["a"]}),
-            "files.picture" => json!({"file": 1, "generation": 1, "path": "a"}),
+            "files.picture" | "files.follow" => json!({"file": 1, "generation": 1, "path": "a"}),
+            "files.make" => json!({"file": 1, "generation": 1, "path": "a", "makes": "a"}),
+            "files.addPicture" => json!({"file": 1, "generation": 1, "name": "a.png", "size": 8}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
             | "room.hide" => json!({"room": 1}),
