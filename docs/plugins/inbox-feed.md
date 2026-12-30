@@ -225,11 +225,12 @@ before a view is there, the reader opens the mail.
 **The switch.** Both views have a strip above their page: the issue's name and `Mail`. A press is the person's click in that view, so its plugin
 hands it to the other one (`{ hand: true }`), and closes its own view once the other is there:
 
-- to the mail: `open({ id, where, agent: null, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } })`. `about` is what the mail is about, and `id` the
+- to the mail: `open({ id, where, agent, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } })`. `about` is what the mail is about, and `id` the
   item's in the tracker's list, left out when it is not in there. A source that does not know `about` shows the mail without the strip.
 - to the issue: `openFor` as above.
 
-`where` is the kind of view the press was in. Each needs `"uses": { "inbox-feed": "^1.0" }` for it.
+`where` is the kind of view the press was in, and `agent` the one that this view was opened with, so Send stays the same on both sides. Each
+needs `"collects": ["inbox-feed"]` for it: with `uses` it would reach only the one provider that the project picked.
 
 **Read marks.** `setRead` takes `until`, a time: what happened after it is news still, so an item with something newer is refused with the reason
 `news`, and nothing is said to the person about that. Marking the mail marks the item it is about with `until` the mail's `time`, and marking the item in a
