@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-29, 0.9.0: a server of the person's own)
+# Handoff: what is next (2026-12-29, 0.10.0: panes move along their split)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -14,6 +14,15 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.10.0: panes move along their split
+
+- Move left, right, up or down in the split: in a pane's menu, and with the keys that focus the pane there plus Shift.
+- The README is for people who do not know agentloft; building is `docs/building.md`.
+- "Open a project" loads when it is first asked for: the main chunk had passed its 300 kB and is at 299.1, so the next feature in it has to
+  move something out too.
+
+Run: the client's, keymap's and desktop's unit tests, and the specs of splits, keys, tab rows, menus and projects. No full suites.
 
 ## 0.9.0: a server of the person's own
 

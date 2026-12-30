@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import { ASK_AFTER_MS } from './FolderField.tsx'
-import { OpenProject } from './dialogs.tsx'
+import { OpenProject } from './OpenProject.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {

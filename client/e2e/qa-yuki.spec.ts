@@ -62,7 +62,8 @@ test('Q3: no Mac wording on a Linux daemon and a non-Mac browser', async ({ page
   await page.getByRole('banner').getByRole('button', { name: /^Project/ }).click()
   await page.getByRole('menuitem', { name: /Open a folder/ }).click()
   seen['Open a project'] = await page.getByRole('dialog').innerText()
-  await page.keyboard.press('Escape')
+  // Not Esc: with the folders listed by then, the first one closes only their list.
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
   await page.getByRole('button', { name: 'Share' }).click()
   seen['Share'] = await page.getByRole('dialog').innerText()
   await page.keyboard.press('Escape')

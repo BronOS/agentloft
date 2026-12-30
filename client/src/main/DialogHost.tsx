@@ -15,13 +15,14 @@ import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { filesOf, topOfFile, topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
-import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, OpenProject, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
+import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { lineName } from './argv.ts'
 import { giveBack } from './covered.ts'
 import { isLone } from './tabs.ts'
 
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
+const OpenProject = lazyDialog(() => import('./OpenProject.tsx').then((m) => m.OpenProject))
 const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
 
 let current: Ask | null = null
@@ -62,6 +63,9 @@ export function DialogHost() {
   const { project, tabs, files, rooms, guest, actions, layout, notice, panelStore } = useWin()
   const here = useHere()
   const [justOpened, setJustOpened] = useState<string[]>([])
+  /** Loaded when it is first asked for, then kept: a path half typed is there when it opens again. */
+  const [opensProjects, setOpensProjects] = useState(false)
+  if (asked?.kind === 'openProject' && !opensProjects) setOpensProjects(true)
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
   const back = () => {
     done()
@@ -121,15 +125,19 @@ export function DialogHost() {
       ) : null}
       {guest ? null : (
         <>
-          <OpenProject
-            open={asked?.kind === 'openProject'}
-            onClose={done}
-            justOpened={justOpened}
-            onOpened={(p) => {
-              if (p.folder) setJustOpened((j) => [p.folder!, ...j.filter((f) => f !== p.folder)])
-              actions.openProject(p.id)
-            }}
-          />
+          {opensProjects ? (
+            <Suspense fallback={null}>
+              <OpenProject
+                open={asked?.kind === 'openProject'}
+                onClose={done}
+                justOpened={justOpened}
+                onOpened={(p) => {
+                  if (p.folder) setJustOpened((j) => [p.folder!, ...j.filter((f) => f !== p.folder)])
+                  actions.openProject(p.id)
+                }}
+              />
+            </Suspense>
+          ) : null}
           <CommandDialog
             open={asked?.kind === 'command'}
             onClose={done}

@@ -58,7 +58,7 @@ other and keep running, notes on a plugin's page, the tabs in the centre's card,
 shown when it comes on, the mark on the room member whose tab is shown, pictures of plugins, and a tab taking a size nobody owns. In 0.7.0 (ADR 0075): a plugin's command
 that goes on as the caller's own, Check now in Discover. In 0.8.0 (ADR 0076): the key to the plugins' secrets can live in the Mac's keychain (`aloft secrets`), and the
 Mac's app is signed and notarised. In 0.9.0 (ADR 0077): a setting for the address of a server of the person's own, asked for before a plugin
-may use it (`ctx.net.server`). Open
+may use it (`ctx.net.server`). In 0.10.0: a pane moves along its split (its menu, and the focus keys with Shift), and the README for people. Open
 items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
