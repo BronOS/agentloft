@@ -33,9 +33,6 @@ process.stdout.write(`cask "agentloft" do
       ]
 
   caveats <<~EOS
-    The app is not notarised, so the first time you open it macOS asks you to allow it. If it offers
-    no way to, use System Settings > Privacy & Security > "Open Anyway".
-
     agentloft goes on in the background when the app is closed. After an upgrade the app asks before
     it restarts it. Before you uninstall, run: aloft service uninstall
   EOS
