@@ -1,5 +1,5 @@
-// Settings › Plugins › Installed: every plugin with its switch for this project, what needs the owner (an update that
-// asks for more, a moved tag, a revoked or stopped plugin), and Add (from a folder, git, Discover).
+// Settings › Plugins › Installed: every plugin with its switch for this project, what needs the owner (an update, a
+// moved tag, a revoked or stopped plugin), and Add (from a folder, git, Discover).
 
 import type { BundledPlugin, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -83,6 +83,49 @@ export function AddMenu({ open, trusted }: { open: ReturnType<typeof useFlows>['
   )
 }
 
+/** The installed plugins that the index has a newer version of. Update… fetches it and shows what is new before anything changes. */
+export function Updates({ plugins, env, open }: { plugins: readonly PluginInfo[]; env: FlowEnv; open: ReturnType<typeof useFlows>['open'] }): ReactNode {
+  return plugins.map((p) =>
+    p.update ? (
+      <div key={p.id} className="pl-update">
+        <Notice
+          tone="info"
+          icon="download"
+          title={`Update ready: ${p.name} ${p.update.version}`}
+          actions={[{ label: 'Update…', primary: true, onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why) }]}
+        >
+          {`You have ${p.version}. You see what is new before it installs, and its data stays.`}
+        </Notice>
+      </div>
+    ) : null,
+  )
+}
+
+/** Fetches the index now. What it finds comes as each plugin's own update; the words say how it ended. */
+function CheckUpdates({ api, ready: n }: { api: FlowEnv['api']; ready: number }): ReactNode {
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
+  const check = () => {
+    if (state === 'busy') return
+    setState('busy')
+    api.indexList(true).then(
+      () => setState('done'),
+      (e: unknown) => {
+        setState('idle')
+        toast(`Not checked: ${why(e)}`, { error: true })
+      },
+    )
+  }
+  return (
+    <>
+      <output className="al-help">{state === 'done' ? (n ? `${n === 1 ? '1 update is' : `${n} updates are`} ready.` : 'No updates.') : ''}</output>
+      {/* Not `disabled` while it checks: that would take the keyboard's place away. */}
+      <button type="button" aria-disabled={state === 'busy'} onClick={check}>
+        {state === 'busy' ? 'Checking…' : 'Check for updates'}
+      </button>
+    </>
+  )
+}
+
 /** What a plugin's row or page says needs the owner: revoked, waiting for approval, a moved tag. */
 export function PluginNotices({ p, env, open }: { p: PluginInfo; env: FlowEnv; open: ReturnType<typeof useFlows>['open'] }): ReactNode {
   const out: ReactNode[] = []
@@ -138,35 +181,22 @@ export function Installed({
   const here = env.project
   const toggle = (p: PluginInfo, project: ProjectId, on: boolean) =>
     void env.api.enable(p.id, project, on).catch((e: unknown) => toast(`Not changed: ${why(e)}`, { error: true }))
-  const updates = plugins.filter((p) => p.update)
   const waiting = useBundled(env, plugins)
   return (
     <>
       <Head
         title="Plugins"
         sub={`${plugins.length} installed.${here ? ` The switch turns a plugin on or off in ${here.name}; its page has the rest.` : ''}`}
-        right={<AddMenu open={open} trusted={trusted} />}
+        right={
+          <div className="pl-acts">
+            <CheckUpdates api={env.api} ready={plugins.filter((p) => p.update).length} />
+            <AddMenu open={open} trusted={trusted} />
+          </div>
+        }
       />
       <PluginTabs at="installed" installed={plugins.length} />
       {secrets}
-      {updates.map((p) => (
-        <div key={p.id} className="pl-update">
-          <Notice
-            tone={p.update!.widens ? 'warn' : 'info'}
-            icon="download"
-            title={`Update ready: ${p.name} ${p.update!.version}${p.update!.widens ? ' asks for more' : ''}`}
-            actions={[
-              {
-                label: p.update!.widens ? 'Review the update…' : 'Update',
-                primary: true,
-                onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why),
-              },
-            ]}
-          >
-            {p.update!.widens ? `${p.version} keeps running until you look.` : 'Same permissions as before.'}
-          </Notice>
-        </div>
-      ))}
+      <Updates plugins={plugins} env={env} open={open} />
       {plugins.length === 0 && waiting.length === 0 ? (
         <div className="al-empty">
           <b>No plugins yet</b>

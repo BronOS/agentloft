@@ -1,12 +1,12 @@
 // Discover's Check now: the index is fetched again when the person asks, and a fetch that fails keeps the list. And a search there
 // for a plugin that is installed says so.
 
-import { mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import type { Daemon } from './fixture.ts'
-import { copyPlugin, indexRepo, linkAndApprove, pluginDaemon, signInTrusted } from './goals/plugin-helpers.ts'
+import { copyPlugin, gitPlugin, indexRepo, linkAndApprove, pluginDaemon, signInTrusted } from './goals/plugin-helpers.ts'
 
 let daemon: Daemon
 let outside: string
@@ -50,4 +50,44 @@ test('Check now lists what the index has by now; when it cannot be read, the lis
   await expect(page.getByText('No plugin matches')).toHaveCount(0)
   await page.locator('.have-note').getByRole('link', { name: 'Test provider' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Test provider' })).toBeVisible()
+})
+
+test('an update that the index lists is said, shows what is new, and is installed', async ({ context, page }) => {
+  const version = (v: string) => (dir: string) => {
+    const path = join(dir, 'plugin.json')
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), version: v }, null, 2))
+  }
+  const repo = gitPlugin(outside, 'test.provider', 'v1.0.0', version('1.0.0'))
+  const client = await daemon.trusted()
+  const { stage } = await client.call('plugin.stage', { source: { kind: 'git', url: repo, tag: 'v1.0.0' } })
+  const { plugin } = await client.call('plugin.approve', { stage })
+  await signInTrusted(context, page, daemon)
+  await page.goto(`${daemon.url}/settings/plugins`)
+  const check = page.getByRole('button', { name: 'Check for updates' })
+  await check.click()
+  await expect(page.getByText('No updates.')).toBeVisible()
+
+  gitPlugin(outside, 'test.provider', 'v1.1.0', version('1.1.0'))
+  indexRepo(outside, [{ ...entry(plugin.id, plugin.name), repo, tag: 'v1.1.0', version: '1.1.0' }])
+  await check.click()
+  await expect(page.getByText('1 update is ready.')).toBeVisible()
+  const ready = page.getByText(`Update ready: ${plugin.name} 1.1.0`)
+  await expect(ready).toBeVisible()
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await page.screenshot({ path: test.info().outputPath(`updates-${colorScheme}.png`) })
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+  }
+  await page.setViewportSize({ width: 420, height: 800 })
+  await page.screenshot({ path: test.info().outputPath('updates-narrow.png') })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('link', { name: 'Discover' }).click()
+  await expect(ready).toBeVisible()
+
+  await page.getByRole('button', { name: 'Update…' }).click()
+  const dialog = page.getByRole('dialog', { name: `Update ${plugin.name} to 1.1.0?` })
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click()
+  await expect(page.getByText(`${plugin.name} updated to 1.1.0`)).toBeVisible()
+  await expect(ready).toHaveCount(0)
+  expect((await client.call('plugin.list', {})).plugins.find((p) => p.id === plugin.id)?.version).toBe('1.1.0')
 })

@@ -2973,11 +2973,7 @@ takes?: Array<string>, };
 
 export type PluginState = "ok" | "needsApproval" | "revoked";
 
-export type UpdateInfo = { version: string, 
-/**
- * Approving it asks again.
- */
-widens: boolean, stage?: StageId, };
+export type UpdateInfo = { version: string, };
 
 export type TagMoved = { commit: string, };
 

@@ -40,6 +40,10 @@ index lives, and what uninstall removes.
   opens and daily while an owner's client is connected, so a revocation stops a plugin without anyone opening
   Discover. The default index is a public git repo, its address a setting only an owner may change.
 - **Revocation:** a revoked plugin is stopped and the person is told why.
+- **What is newer:** at each read of the index the daemon compares it with what is installed, and says a newer version
+  that comes from the plugin's own repository (Settings › Plugins, its badge, "Check for updates"). The index names only
+  the version: what is new is read from the plugin's manifest once the person presses Update…, and nothing changes
+  before they approve.
 - **Updates:** a widening (hosts, folders, programs, rights, service links, guest awareness) asks again and the old
   version runs until it is approved; a narrowing applies at once.
 - **Uninstall** removes the package, grants, enablement, picks and settings. Storage, the data folder, secrets and the

@@ -378,6 +378,42 @@ async fn a_linked_update_is_staged_from_its_folder() {
     assert_eq!(r.plugins.record(&id).unwrap().manifest.capabilities.run, ["sh"]);
 }
 
+/// A newer version in the index is said of the installed plugin, from the index or its repository's address; its stage
+/// is that version, and once approved nothing is said any more.
+#[tokio::test]
+async fn an_update_in_the_index_is_said_and_staged() {
+    for from_git in [false, true] {
+        let (index, plugin) = (Repo::new(), Repo::new());
+        tagged(&plugin, &manifest("dev.i.new", "1.0.0", json!({})), "v1");
+        let list = |version: &str, tag: &str| {
+            let entry = json!({ "id": "dev.i.new", "name": "New", "repo": url(&plugin), "tag": tag, "version": version,
+                "sdk": "^1.0" });
+            index.write("index.json", &json!({ "version": 1, "plugins": [entry], "revoked": [] }).to_string());
+            index.commit();
+        };
+        list("1.0.0", "v1");
+        let r = rig_with(&[], false, Some(url(&index)));
+        let source = match from_git {
+            true => json!({ "kind": "git", "url": url(&plugin), "tag": "v1" }),
+            false => json!({ "kind": "index", "id": "dev.i.new" }),
+        };
+        approve(&r, &stage(&r, source).await.unwrap(), json!({})).await.unwrap();
+        let said = async || r.call(&owner(), "plugin.list", json!({})).await.unwrap()["plugins"][0]["update"].clone();
+        r.call(&owner(), "plugin.index.list", json!({ "refresh": true })).await.unwrap();
+        assert_eq!(said().await, json!(null), "the same version");
+
+        tagged(&plugin, &manifest("dev.i.new", "1.1.0", json!({ "capabilities": { "run": ["sh"] } })), "v2");
+        list("1.1.0", "v2");
+        r.call(&owner(), "plugin.index.list", json!({ "refresh": true })).await.unwrap();
+        assert_eq!(said().await, json!({ "version": "1.1.0" }));
+        let staged = stage(&r, json!({ "kind": "update", "plugin": "dev.i.new" })).await.unwrap();
+        assert_eq!((&staged["plugin"]["version"], &staged["installed"]["version"]), (&json!("1.1.0"), &json!("1.0.0")));
+        assert_eq!(staged["permissions"].as_array().unwrap().len(), 1, "what is new is asked");
+        approve(&r, &staged, json!({})).await.unwrap();
+        assert_eq!(said().await, json!(null), "up to date");
+    }
+}
+
 #[tokio::test]
 async fn a_revoked_plugin_stops_when_the_index_says_so() {
     let index = Repo::new();

@@ -62,14 +62,26 @@ describe('Installed', () => {
     expect((screen.getByRole('menuitem', { name: /From a folder on this computer/, hidden: true }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('an update that asks for more is reviewed in core’s approval', async () => {
+  it('an update is reviewed in core’s approval', async () => {
     const f = fakeApi()
-    render(<Installed plugins={[plugin({ update: { version: '0.9.0', widens: true } })]} env={envOf(f.api)} trusted />)
-    expect(screen.getByText('Update ready: Reviewer 0.9.0 asks for more')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Review the update…' }))
+    render(<Installed plugins={[plugin({ update: { version: '0.9.0' } })]} env={envOf(f.api)} trusted />)
+    expect(screen.getByText('Update ready: Reviewer 0.9.0')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Update…' }))
     await settle()
     expect(f.calls).toEqual([['stage', { kind: 'update', plugin: 'reviewer' }]])
     expect(screen.getByRole('heading', { name: 'Install Reviewer?' })).toBeTruthy()
+  })
+
+  it('Check for updates fetches the index, and says what it found', async () => {
+    const f = fakeApi()
+    const page = (update?: { version: string }) => <Installed plugins={[plugin(update ? { update } : {})]} env={envOf(f.api)} trusted />
+    const { rerender } = render(page())
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+    await settle()
+    expect(f.calls).toEqual([['indexList', true]])
+    expect(screen.getByText('No updates.')).toBeTruthy()
+    rerender(page({ version: '0.9.0' }))
+    expect(screen.getByText('1 update is ready.')).toBeTruthy()
   })
 
   it('a moved tag says the old commit keeps running', () => {

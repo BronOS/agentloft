@@ -13,7 +13,7 @@ import { Group, Head, Row, Switch } from '../parts.tsx'
 import { SourceLine } from './Approve.tsx'
 import { Fields } from './Fields.tsx'
 import { useFlows, type FlowEnv } from './flows.tsx'
-import { PluginNotices } from './Installed.tsx'
+import { PluginNotices, Updates } from './Installed.tsx'
 import { Log } from './Log.tsx'
 import { PermList } from './Permissions.tsx'
 import { PluginCard, Screenshot } from './Pictures.tsx'
@@ -151,6 +151,7 @@ export function PluginPage({
         </p>
       ) : null}
       <div className="page-notes">
+        <Updates plugins={[p]} env={env} open={open} />
         <PluginNotices p={p} env={env} open={open} />
         {stopped ? (
           <Notice

@@ -8,7 +8,7 @@ import { Icon, Notice } from '../../ui/kit.tsx'
 import { Head } from '../parts.tsx'
 import { stageThen, useFlows, type FlowEnv } from './flows.tsx'
 import { IndexDialog } from './IndexDialog.tsx'
-import { PluginTabs } from './Installed.tsx'
+import { PluginTabs, Updates } from './Installed.tsx'
 import { PluginCard } from './Pictures.tsx'
 import type { IndexEntry, PluginApi, PluginInfo } from './shapes.ts'
 import './plugins.css'
@@ -48,6 +48,7 @@ function useIndex(api: PluginApi, round = 0): { index: Index | null; error: stri
 export function Discover({ plugins, env, saved = '' }: { plugins: readonly PluginInfo[]; env: FlowEnv; saved?: string }): ReactNode {
   const [round, setRound] = useState(0)
   const [changing, setChanging] = useState(false)
+  const { open, node } = useFlows(env)
   const { index, error, busy } = useIndex(env.api, round)
   const [query, setQuery] = useState('')
   const installed = new Set(plugins.map((p) => p.id))
@@ -79,6 +80,7 @@ export function Discover({ plugins, env, saved = '' }: { plugins: readonly Plugi
           {change}
         </p>
       ) : null}
+      <Updates plugins={plugins} env={env} open={open} />
       {/* What Check now does, for who does not see it. A failure is said by its notice. */}
       <output className="al-sr">
         {round === 0 ? '' : busy ? 'Checking the plugin index' : error ? '' : `The plugin index is checked. ${avail.length === 1 ? '1 plugin is' : `${avail.length} plugins are`} listed.`}
@@ -143,6 +145,7 @@ export function Discover({ plugins, env, saved = '' }: { plugins: readonly Plugi
           ))}
         </div>
       )}
+      {node}
       {hidden.length ? (
         <p className="hidden-note">
           <Icon name="info" />

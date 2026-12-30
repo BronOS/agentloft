@@ -104,6 +104,7 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .plug-tabs a[aria-current='page'] { color: var(--al-fg); }
 .plug-tabs a[aria-current='page']::after { content: ''; position: absolute; inset: auto 8px -1px; border-bottom: 2px solid var(--al-accent); }
 .pl-update { margin-bottom: 10px; }
+.pl-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .pl-item + .pl-item { border-top: 1px solid var(--al-border); }
 .pl-item > .al-notice { margin: 0 14px 12px 124px; }
 /* A phone, or a narrow window beside the nav: the switch and the buttons go under the words. */

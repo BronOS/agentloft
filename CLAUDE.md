@@ -267,6 +267,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `ctx.net.server` reaches only the origin the person saved in a `server` setting, never agentloft's own ports here, a redirect's target or
   for a guest's cause (ADR 0077; `daemon/src/plugins/server_tests.rs`, `a_saved_server_is_the_only_one_a_backend_asks`,
   `daemon/tests/plugins_reach.rs`; `client/e2e/plugin-server.spec.ts`).
+- An update is only a newer version from the plugin's own repository, never for a linked folder
+  (`an_update_is_newer_and_from_the_same_repository`, `daemon/src/plugins/index.rs`; `client/e2e/plugin-discover.spec.ts`).
 - A plugin's secret, a secret setting and a sign-in's refresh token are kept only sealed
   (`daemon/tests/no_secret_anywhere.rs`).
 - The plugin API within a major only grows (`only_additions_within_a_major`, `api_json_is_current`,

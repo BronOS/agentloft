@@ -138,15 +138,11 @@ pub enum PluginState {
     Revoked,
 }
 
-/// An update the daemon found.
+/// A newer version that the index lists. What it asks for is read from its own manifest when it is staged, never from
+/// the index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UpdateInfo {
     pub version: String,
-    /// Approving it asks again.
-    pub widens: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub stage: Option<StageId>,
 }
 
 /// The pinned tag now names another commit.

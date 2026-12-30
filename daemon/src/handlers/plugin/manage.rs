@@ -13,7 +13,7 @@ use agentloft_protocol::{
     PluginPanelOpenResult, PluginPick, PluginRemoved, PluginRemovedData, PluginScope, PluginSetup, PluginSource,
     PluginStage, PluginStaged, PluginState, PluginUninstall, PluginVisibility, ProjectId, SecretBackend, SecretState,
     SecretsChanged, SecretsInfo, SecretsMigrate, SecretsUnlock, SecretsWhy, SetupInfo, StageId, StageSource, Staged,
-    StagedPlugin, StopReason, TagMoved, ViewHost, WireError,
+    StagedPlugin, StopReason, TagMoved, UpdateInfo, ViewHost, WireError,
 };
 use futures_util::FutureExt;
 
@@ -438,19 +438,15 @@ async fn stage_source(s: &Arc<State>, owner: &Identity, source: StageSource) -> 
                     let approving = Approving::Pending { plugin: plugin.clone(), hash: hash.clone() };
                     return stage(&m, owner, &manifest, hash, row.source.clone(), approving);
                 }
-                PluginSource::Git { .. } => {
-                    return Err(WireError::new(ErrorCode::BadParams, "stage the git plugin's new tag to update it"));
-                }
                 PluginSource::Bundled { .. } => {
                     return Err(WireError::new(ErrorCode::Refused, "a bundled plugin updates with agentloft"));
                 }
-                PluginSource::Index { id, .. } => {
+                PluginSource::Index { url, .. } | PluginSource::Git { url, .. } => {
                     let cache = index(s, &m, false).await?;
-                    let entry =
-                        cache.index.entries.iter().find(|e| e.id == id).cloned().ok_or_else(|| {
-                            WireError::new(ErrorCode::Refused, "the index no longer lists this plugin")
-                        })?;
-                    (entry.repo, entry.tag, Some(PluginId(id)))
+                    let entry = cache.index.listed(&plugin.0, &url).cloned().ok_or_else(|| {
+                        WireError::new(ErrorCode::Refused, "the index does not list this plugin from its repository")
+                    })?;
+                    (entry.repo, entry.tag, Some(plugin))
                 }
             }
         }
@@ -650,12 +646,16 @@ fn index_url(s: &State) -> Result<String, WireError> {
 
 /// How often [`keep_index_fresh`] looks whether the index is due.
 const INDEX_CHECK_SECS: u64 = 3600;
+/// Its first look after the start, when nothing is fetched yet.
+const INDEX_FIRST_SECS: u64 = 5 * 60;
 
-/// Keeps the index fresh while an owner client is connected, so a revocation acts without anyone opening Discover:
-/// every hour it fetches when the last fetch is a day old. Ends with the daemon.
+/// Keeps the index fresh while an owner client is connected, so a revocation acts and an update shows without anyone
+/// opening Discover: soon after the start and every hour it fetches when the last fetch is a day old. Ends with the daemon.
 pub async fn keep_index_fresh(s: std::sync::Weak<State>) {
+    let mut wait = INDEX_FIRST_SECS;
     loop {
-        tokio::time::sleep(Duration::from_secs(INDEX_CHECK_SECS)).await;
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        wait = INDEX_CHECK_SECS;
         let Some(s) = s.upgrade() else { return };
         index_tick(&s).await;
     }
@@ -704,7 +704,13 @@ async fn index(s: &Arc<State>, m: &Arc<Plugins>, refresh: bool) -> Result<IndexS
         // Its own task: a caller that goes away mid-stop never leaves a plugin stopped but not recorded revoked.
         let (rs, rm, ri) = (s.clone(), m.clone(), idx.clone());
         let _ = tokio::spawn(async move { revoke_listed(&rs, &rm, &ri).await }).await;
-        *m.index.lock().expect("index") = Some(IndexCache { index: idx, commit, url, at: now });
+        let old = m.index.lock().expect("index").replace(IndexCache { index: idx, commit, url, at: now });
+        for row in m.installed() {
+            let was = old.as_ref().and_then(|c| update_in(&c.index, &row));
+            if was != update_of(m, &row) {
+                changed_info(s, m, &row.id);
+            }
+        }
     }
     let cache = m.index.lock().expect("index");
     let c = cache.as_ref().ok_or_else(|| WireError::new(ErrorCode::Failed, "the index is not fetched"))?;
@@ -728,6 +734,15 @@ fn index_error(url: &str, e: index::FetchIndexError) -> WireError {
     };
     eprintln!("agentloft-daemon: plugin index {url}: {e}");
     WireError::new(ErrorCode::Failed, words)
+}
+
+/// The newer version of an installed plugin that the index last read lists.
+fn update_of(m: &Plugins, row: &PluginRow) -> Option<UpdateInfo> {
+    update_in(&m.index.lock().expect("index").as_ref()?.index, row)
+}
+
+fn update_in(idx: &index::Index, row: &PluginRow) -> Option<UpdateInfo> {
+    idx.update(&row.id.0, &row.version, &row.source).map(|e| UpdateInfo { version: e.version.clone() })
 }
 
 /// What one `index.list` answers from.
@@ -1104,7 +1119,7 @@ pub(super) fn info(s: &State, m: &Plugins, row: &PluginRow, project: Option<&Pro
         guests_held_by: Some(m.guests_held_by(&row.id)).filter(|held| !held.is_empty()),
         state,
         revoked_reason: row.revoked_reason.clone(),
-        update: None,
+        update: update_of(m, row),
         tag_moved: row.tag_moved.clone().map(|commit| TagMoved { commit }),
         guest_aware: manifest.guests.as_ref().is_some_and(|g| g.aware),
         hosts,

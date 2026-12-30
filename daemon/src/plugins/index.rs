@@ -188,14 +188,27 @@ impl Index {
             S::Index { commit, .. } => commit,
             S::Git { url, commit, .. } => {
                 // The same repository however it is written, as install compares origins.
-                let repo = super::install::repo_key(url);
-                if !self.entries.iter().any(|e| e.id == id && super::install::repo_key(&e.repo) == repo) {
-                    return None;
-                }
+                self.listed(id, url)?;
                 commit
             }
         };
         self.revocation(id, Some(commit))
+    }
+
+    /// The entry that updates the plugin `id`, installed at `version` from `source`: a newer version in the repository
+    /// it came from (ADR 0030: an id stays bound to its first origin). A linked folder and a bundled plugin have none.
+    pub fn update(&self, id: &str, version: &str, source: &agentloft_protocol::PluginSource) -> Option<&Entry> {
+        use agentloft_protocol::PluginSource as S;
+        let (S::Index { url, .. } | S::Git { url, .. }) = source else { return None };
+        let entry = self.listed(id, url)?;
+        (Version::parse(&entry.version)? > Version::parse(version)? && self.revocation(id, None).is_none())
+            .then_some(entry)
+    }
+
+    /// The entry for `id`, when it names the repository at `url`.
+    pub fn listed(&self, id: &str, url: &str) -> Option<&Entry> {
+        let repo = super::install::repo_key(url);
+        self.entries.iter().find(|e| e.id == id && super::install::repo_key(&e.repo) == repo)
     }
 
     /// Why `id` at `commit` is revoked, if it is.
@@ -378,6 +391,30 @@ mod tests {
             assert_eq!(index.revokes("dev.a.b", &git(url)), Some("bad"), "{url}");
         }
         assert_eq!(index.revokes("dev.a.b", &git("https://github.com/x/fork")), None, "another repository");
+    }
+
+    /// Only a newer version from the plugin's own repository is an update: not the same or an older one, another
+    /// repository's, a withdrawn plugin's, nor one for a folder of this computer.
+    #[test]
+    fn an_update_is_newer_and_from_the_same_repository() {
+        use agentloft_protocol::PluginSource as S;
+        let mut e = entry("dev.a.b", "^1.0");
+        e["version"] = json!("1.10.0");
+        let index = |revoked: Value| {
+            parse(json!({"version": 1, "plugins": [e], "revoked": revoked}).to_string().as_bytes(), &one_dev(), false)
+                .unwrap()
+        };
+        let git = |url: &str| S::Git { url: url.into(), tag: "v1".into(), commit: "c".into() };
+        let same = git("https://GitHub.com/x/y.git");
+        let up = |v: &str, s: &S| index(json!([])).update("dev.a.b", v, s).map(|e| e.version.clone());
+        assert_eq!(up("1.9.3", &same).as_deref(), Some("1.10.0"));
+        for v in ["1.10.0", "1.10.1", "2.0.0"] {
+            assert_eq!(up(v, &same), None, "{v}");
+        }
+        assert_eq!(up("1.0.0", &git("https://github.com/x/fork")), None);
+        assert_eq!(up("1.0.0", &S::Linked { path: "/x/y".into() }), None);
+        assert_eq!(index(json!([])).update("dev.a.c", "1.0.0", &same), None);
+        assert_eq!(index(json!([{"id": "dev.a.b", "reason": "bad"}])).update("dev.a.b", "1.0.0", &same), None);
     }
 
     #[test]

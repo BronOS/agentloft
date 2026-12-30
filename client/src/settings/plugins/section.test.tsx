@@ -25,7 +25,7 @@ afterEach(() => {
 describe('Settings › Plugins', () => {
   it('the nav lists each installed plugin under Plugin settings, marked off where it is off', () => {
     renderInApp(<Settings section="plugins" />, {
-      plugins: [plugin(), plugin({ id: 'dev.x.notes', name: 'Notes', on: [] }), plugin({ id: 'dev.x.new', name: 'New', update: { version: '2.0.0', widens: false } })],
+      plugins: [plugin(), plugin({ id: 'dev.x.notes', name: 'Notes', on: [] }), plugin({ id: 'dev.x.new', name: 'New', update: { version: '2.0.0' } })],
     })
     const aside = screen.getByLabelText('Settings')
     const list = within(aside)
