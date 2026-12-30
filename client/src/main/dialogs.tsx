@@ -459,7 +459,7 @@ export function closeOneTab(tab: TabInfo, inShell?: string): CloseOne {
   }
 }
 
-/** Asked before closing one tab (a terminal or a plugin's view), as its project or the setting says: the tab named,
+/** Asked before closing one terminal tab, as its project or the setting says: the tab named,
  * what closing stops when it is running something, and a way not to be asked again in this project. Cancel is the
  * safe answer and has the keys. */
 export function CloseTab({ what, onCancel, onClose }: { what: CloseOne | null; onCancel: () => void; onClose: (neverAgain: boolean) => void }) {

@@ -281,7 +281,7 @@ async function closing(one: TabInfo | TabInfo[], setting?: AskBeforeClose, own?:
 }
 
 /** Closing plugin view 7 (its page saved, or `dirty`), under the setting and the project's own value. */
-function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?: boolean; asked?: boolean } = {}) {
+function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?: boolean } = {}) {
   const asked: Ask[] = []
   const closed: unknown[] = []
   const m = model([])
@@ -309,7 +309,7 @@ function closingView(setting?: AskBeforeClose, own?: AskBeforeClose, o: { dirty?
     openProject: () => {},
     showTab: () => {},
   })
-  actions.closeView(7, o.asked ? { asked: true } : undefined)
+  actions.closeView(7)
   return { asked, closed: closed.length > 0 }
 }
 
@@ -365,14 +365,10 @@ describe('closing one tab asks first', () => {
     expect(await closing(tab(1), 'always', 'whenRunning')).toMatchObject({ asked: false, closed: true })
   })
 
-  it('a plugin view asks only under Always, and never when its page asks about unsaved changes', { timeout: 2000 }, () => {
-    expect(closingView('always')).toEqual({ asked: [{ kind: 'closeViewAsk', placement: 7 }], closed: false })
-    expect(closingView('never', 'always').asked).toHaveLength(1)
-    expect(closingView()).toEqual({ asked: [], closed: true })
-    expect(closingView('whenRunning')).toEqual({ asked: [], closed: true })
-    expect(closingView('always', 'never')).toEqual({ asked: [], closed: true })
+  it('a plugin view never asks here, whatever the setting and the project say', { timeout: 2000 }, () => {
+    for (const setting of [undefined, 'never', 'whenRunning', 'always'] as const)
+      for (const own of [undefined, 'never', 'whenRunning', 'always'] as const) expect(closingView(setting, own), `${setting}, ${own}`).toEqual({ asked: [], closed: true })
     expect(closingView('always', undefined, { dirty: true }), 'the daemon asks the page instead').toEqual({ asked: [], closed: true })
-    expect(closingView('always', undefined, { asked: true })).toEqual({ asked: [], closed: true })
   })
 
   it('an answered question closes it', { timeout: 2000 }, () => {

@@ -54,10 +54,10 @@ export interface Actions {
    */
   close(terminals: number[], o?: { asked?: boolean }): void
   /**
-   * Closes a plugin view; one its page marked not saved asks first (the daemon asks the page), and under Always every
-   * other one asks here. `asked`: the person already said yes.
+   * Closes a plugin view, whatever "Ask before closing a tab" says: nothing runs in it that closing would stop. One its
+   * page marked not saved asks first (the daemon asks the page).
    */
-  closeView(placement: number, o?: { asked?: boolean }): void
+  closeView(placement: number): void
   /** Opens an empty page of the Browser (or its home page), where the settings say, or in the panel named. */
   openPage(side?: Zone): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
@@ -420,11 +420,8 @@ export function createActions(d: ActionDeps): Actions {
       }
       for (const t of terminals) closeOne(t)
     },
-    closeView(placement, o = {}) {
+    closeView(placement) {
       const p = d.project()
-      // A page with unsaved changes has its own question, from the daemon: never two.
-      const dirty = d.model().views[placement]?.dirty === true
-      if (p && !o.asked && !dirty && askValue(p, d.model().settings) === 'always') return d.ask({ kind: 'closeViewAsk', placement })
       if (p) d.call('view.close', { project: p.id, placement }).catch(fail('The view was not closed.'))
     },
     async openPage(side) {

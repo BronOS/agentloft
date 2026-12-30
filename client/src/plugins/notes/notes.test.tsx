@@ -222,7 +222,7 @@ describe('Send', () => {
     expect(more).toEqual([])
     expect(sent).toMatchObject({ terminal: 9, placement: 5, typed: ITEM_LINE })
     expect(sent!.text).toMatch(/begins (\d{10}) =====\nKind: mail, from the plugin Gmail\nTitle: Invoice 7\n\nDear all\n===== The item ends \1 =====$/)
-    expect(x.closed).toHaveBeenCalledExactlyOnceWith(5, { asked: true })
+    expect(x.closed).toHaveBeenCalledExactlyOnceWith(5)
     expect(x.pick).toHaveBeenCalledWith('p1', 9)
     expect(screen.getByText(/The mail waits for the new Claude tab/)).toBeTruthy()
   })
