@@ -14,15 +14,15 @@ and checks of `inbox-feed.md` hold here too: ids, revs, times, clean text, `was`
 
 | Method | Takes | Answers |
 |---|---|---|
-| `describe` | nothing | `{ name, groups, state, marks }` |
+| `describe` | nothing | `{ name, groups, state }` |
 | `snapshot` | `{ after? }` | `{ list, total, items, next?, state }`: verdicts, 200 a page |
 | `wrong` | `{ source, id, rev, group, note?, keep? }` | `null` |
 | `undo` | `{ source, id, rev }` | `null` |
 | `again` | nothing | `null`: tries now what waits, for the person's click on "Try now" |
 
 **`describe`**: `groups` is `[{ id, name }]` in the order Inbox shows them, 1 to 20; `id` as an item's, at most 32 characters, `name` at most 60. **The
-first group is what needs the person now**: the number on Inbox's icon counts it. `marks` is `{ did, would }`: how many items the sorter marked read
-today, and how many unread ones it would mark if it were allowed to. A `sync` follows when any of it changes.
+first group is what needs the person now**: the number on Inbox's icon counts it. A `sync` follows when any of it changes.
+How many it marked read today, or would mark, Inbox counts from the verdicts' `mark`.
 
 **The state** is `{ state, text, at }`: `ok`; `setup` when the person has something to set first; `error` when it cannot sort just now. `text` is one line for
 the person. **When it is not `ok`, its verdicts still stand**, and Inbox says so above the list.
@@ -40,6 +40,7 @@ the person. **When it is not `ok`, its verdicts still stand**, and Inbox says so
 | `due` | | 80 | a deadline as the sender wrote it |
 | `by` | needed | | `model`, or `person` after a correction |
 | `mark` | | | `would`: it would mark it read. `did`: it did |
+| `markedAt` | with `did` | | when: ISO 8601 in UTC |
 
 An item without a verdict for its `rev` stands in "Not sorted yet", above the groups. Nothing is hidden, and an item that is read leaves the list
 whatever a verdict says.
