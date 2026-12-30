@@ -1,16 +1,11 @@
 ---
-worth: yes
+worth: later
 added: 2026-12-30
 ---
-# Gmail has some of what the reviews of Jira and Chat found
+# Gmail: an open tab is known by the thread's id alone
 
-Found by reading `agentloft-gmail` at 60d1f97 for the defects fixed in its siblings; none was reproduced there.
+`agentloft-gmail`, `backend/mails.js`: a tab with a mail is known by the thread, not by the account too, as in Jira. After a change of the
+account an old tab could only meet a thread of the same id in the other one, which is most unlikely. A new key would lose the notes on every
+open mail. To settle: whether the plugin gets more than one account; then the key needs it anyway.
 
-- `backend/source.js:470`: with the store of secrets locked at the start, nothing tries again until something else wakes it.
-- `backend/main.ts:122`, `backend/mails.js:189,345`: an open tab is known by the thread's id alone, not by the account too.
-- `backend/hosts.js:92`, `backend/saying.js:59`: a link whose words name another subdomain, or `https` for `http`, gets no warning in one place.
-- `backend/mails.js:126`, `backend/main.ts:169`: Mark read in an opened mail marks the whole conversation, also a mail not drawn yet. The
-  contract allows it; Jira and Chat now mark only what was drawn.
-- `backend/source.js:279`, `backend/readstate.js:56`: a mark of many mails makes the list anew for each.
-
-The first is the one a person can meet: a restart with the keychain locked. The fixes are in `agentloft-jira` (4c6006e, 7472197).
+The other findings of those reviews are fixed in v1.1.0. A link to another subdomain gets no warning on purpose: newsletters use them.
