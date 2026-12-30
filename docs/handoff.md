@@ -24,6 +24,9 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 All suites passed on the branch before 0.8.0 was merged into it; on the merged code only the tests of what the two share.
 
+Released on 2026-12-29, on GitHub and Homebrew, by `docs/releasing.md`: the Linux packages from GitHub, the Mac's package and app from the
+owner's Mac, accepted by Apple and checked from the `.dmg`. Not run: the desktop's window tests, a real install and update (`--service`).
+
 ## 0.8.0: the keychain, and a signed Mac app
 
 - The key to the plugins' secrets can live in the Mac's keychain (ADR 0076): `aloft secrets`, `aloft secrets migrate keychain`. Nothing
