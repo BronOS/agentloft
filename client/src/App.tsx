@@ -31,7 +31,7 @@ export function App({ session }: { session: Session }) {
   const dark = useSyncExternalStore(watchSystemScheme, systemDark)
   const settings = view.model?.settings ?? null
   // The look and the keys are this client's own.
-  const { theme: chosen, scheme, closeButton, preset, pluginKeys } = useOwn()
+  const { theme: chosen, scheme, closeButton, preset, commandKeys, pluginKeys } = useOwn()
   const theme = knownTheme(chosen)
   const unseeded = useUnseeded()
   useEffect(() => {
@@ -55,15 +55,16 @@ export function App({ session }: { session: Session }) {
     return () => clearTimeout(t)
   }, [owner, ready])
 
-  // The keys: this client's scheme and its keys for plugins' actions, and the shortcuts of the daemon's New tab menu.
+  // The keys: this client's scheme and its own keys, for commands and for plugins' actions, and the shortcuts of the daemon's New tab menu.
   useEffect(() => {
     setWhere({
       preset,
       otherPreset: where().mac ? PRESETS.other : PRESETS.mac,
       entries: (settings?.newTabMenu ?? []).flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+      keys: commandKeys,
       plugins: pluginKeys,
     })
-  }, [settings, preset, pluginKeys])
+  }, [settings, preset, commandKeys, pluginKeys])
 
   switch (view.status.kind) {
     case 'signedOut':

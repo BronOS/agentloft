@@ -16,6 +16,13 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
+## In `main`, for the next release
+
+- A person's own key for any of the app's commands: Settings › Keyboard › Change (ADR 0078, mock-up `docs/ux/screens/shortcuts.html`).
+- A tab that closes gives way to the tab the person came from, and a window opens on the tab they left (`client/src/main/trail.ts`).
+- A pane's moves along its split are under Split in its menu.
+- The question before a room ends loads when it is first asked for: the main chunk is at 299.6 of its 300 kB.
+
 ## 0.10.1: black terminals
 
 - A tab switch draws on a new WebGL context, and the desktop app keeps `app.log` beside the daemon's log. The cause is not known yet:

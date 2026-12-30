@@ -20,6 +20,13 @@ test('a plugin key is one chord for one action', () => {
   }
 })
 
+test('a command’s own key is a chord with Ctrl, Alt or ⌘, or none', () => {
+  const s = key('', 'KeyR').shortcut
+  const good = { moveLeft: s, newTab: null, laterCommand: s }
+  assert.deepEqual(merge(null, { commandKeys: good }, true).commandKeys, good)
+  for (const bad of [[], 'x', null, { newTab: 'Ctrl+T' }, { newTab: { ...s, ctrl: false } }]) assert.deepEqual(merge(null, { commandKeys: bad }, true).commandKeys, {})
+})
+
 test('what an earlier version kept still loads, and panels make room as they do by default', () => {
   const { panelsMakeRoom, centreWidth, centreHeight, ...before } = { ...clientDefaults(true), termSize: 16 }
   assert.deepEqual([panelsMakeRoom, centreWidth, centreHeight], [true, 720, 300])

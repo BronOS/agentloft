@@ -1,6 +1,15 @@
 /* Settings › Keyboard: a table of keys with the browser's column (as the mock-up's settings.html). Scoped to the
    page's groups, so the plain `.kb-row` elsewhere keeps its two columns. */
 .al-set-group .kb-row { grid-template-columns: minmax(0, 1fr) 150px 170px; }
+/* A command's row has its Change at the end. */
+.al-set-group .kb-row:has(> :nth-child(4)) { grid-template-columns: minmax(0, 1fr) 150px 110px 64px; }
+/* Too narrow for the columns: the command, and its keys under it. */
+@media (width < 700px) {
+  .al-set-group .kb-row:has(> :nth-child(4)) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px; }
+  .al-set-group .kb-row:has(> :nth-child(4)) > :first-child { grid-column: 1 / -1; }
+}
+.al-set-group .kb-row > button { justify-self: end; }
+.al-set-group .kb-row.own > .keys:nth-child(2) kbd { border-color: var(--al-accent); background: var(--al-accent-soft); }
 .al-set-group .kb-row small { display: block; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .al-set-group .kb-head { padding-block: 6px; font-size: var(--al-text-s); color: var(--al-fg-subtle); font-weight: 600; }
 .al-set-group .kb-row .same { color: var(--al-fg-subtle); font-size: var(--al-text-s); }

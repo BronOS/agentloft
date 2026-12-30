@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" class="al">
+<meta charset="utf-8"><title>Your own shortcuts</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="../system/al.css">
+<script src="../system/themes.js"></script>
+<style>
+/* Approved on 2026-12-30 (Oleg); built so. Settings › Keyboard, with a Change on every row. The page works: record keys in it. */
+[data-theme=light] { color-scheme: light; --al-bg:#faf8f6;--al-bg-bar:#f2eeea;--al-bg-menu:#ffffff;--al-surface-1:#ffffff;--al-surface-2:#ffffff;--al-surface-3:#f3efeb;--al-fg:#2a2523;--al-fg-muted:#5e5650;--al-fg-subtle:#6f665f;--al-border:#e4ded8;--al-border-strong:#d2c9c1;--al-accent:#b5562f;--al-accent-hover:#a14b28;--al-accent-fg:#ffffff;--al-accent-soft:rgb(196 99 63 / 0.11);--al-focus:#b5562f }
+[data-theme=dark] { color-scheme: dark; --al-bg:#1a1817;--al-bg-bar:#211f1d;--al-bg-menu:#2a2725;--al-surface-1:#211f1d;--al-surface-2:#2a2725;--al-surface-3:#33302d;--al-fg:#ece6e1;--al-fg-muted:#aaa29c;--al-fg-subtle:#a0978f;--al-border:#2e2a27;--al-border-strong:#3e3935;--al-accent:#d97757;--al-accent-hover:#e5896b;--al-accent-fg:#1c1411;--al-accent-soft:rgb(217 119 87 / 0.16);--al-focus:#e08a6c }
+body { margin: 0; min-height: 100vh; overflow: auto; background: var(--al-bg); color: var(--al-fg); font: 14px/1.45 var(--al-font-ui, system-ui) }
+main { max-width: 760px; margin: 0 auto; padding: 24px 24px 80px }
+.top { display: flex; align-items: start; gap: 12px } .top > div { flex: 1 }
+h1 { font-size: 20px; margin: 0 0 4px } h2 { font-size: 14px; margin: 26px 0 8px } p { margin: 0; color: var(--al-fg-muted) }
+.card { border: 1px solid var(--al-border); border-radius: 10px; background: var(--al-surface-1); overflow: hidden }
+.r { display: grid; grid-template-columns: minmax(0,1fr) 150px 118px 76px; gap: 12px; align-items: center; padding: 8px 8px 8px 14px; min-height: 30px }
+.r + .r { border-top: 1px solid var(--al-border) }
+.r small { display: block; color: var(--al-fg-subtle); font-size: 12px }
+.r.h { color: var(--al-fg-subtle); font-size: 12px; font-weight: 600; min-height: 0; padding-block: 6px }
+.r .none, .r .same { color: var(--al-fg-subtle); font-size: 12px }
+.r.mine kbd.k { border-color: var(--al-accent); background: var(--al-accent-soft) }
+.r button { justify-self: end }
+.scheme { display: flex; align-items: center; gap: 12px; padding: 12px 14px } .scheme > div { flex: 1 } .scheme small { display: block; color: var(--al-fg-subtle) }
+.own { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--al-border); color: var(--al-fg-muted) } .own span { flex: 1 } .own[hidden] { display: none }
+dialog { width: min(460px, calc(100vw - 32px)); box-sizing: border-box; padding: 0; border: 1px solid var(--al-border-strong); border-radius: 12px; background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 18px 60px rgb(0 0 0 / .35) }
+dialog::backdrop { background: rgb(0 0 0 / .4) }
+dialog > div { padding: 16px 18px } dialog h3 { margin: 0; font-size: 15px }
+.body { display: grid; gap: 12px; padding-top: 0 !important }
+.foot { display: flex; gap: 8px; border-top: 1px solid var(--al-border); padding-block: 12px !important } .foot .sp { flex: 1 }
+.rec { width: 100%; height: 38px; justify-content: flex-start; text-align: start; border: 1px dashed var(--al-border-strong); background: var(--al-surface-1); font-weight: 400 }
+.rec:focus { outline: 0; border: 1px solid var(--al-accent); box-shadow: 0 0 0 3px var(--al-accent-soft) } .rec .ph { color: var(--al-fg-subtle) }
+.msg { border-radius: 8px; padding: 9px 12px; border: 1px solid var(--al-border-strong); background: var(--al-surface-3) } .msg b { display: block } .msg:empty { display: none }
+.msg[data-t=ok] { background: none; border-color: transparent; padding: 0; color: var(--al-fg-muted) } .msg[data-t=no] { border-color: #c4453c }
+.hint { font-size: 12px; color: var(--al-fg-subtle) }
+</style>
+<body data-theme="light"><main>
+<div class="top"><div><h1>Keyboard</h1><p>Every key here also has a button or a menu item. Change any key to one of your own.</p></div><button id="th" type="button">Dark</button></div>
+<h2>Scheme</h2>
+<div class="card"><div class="scheme"><div>Scheme<small>A whole set of keys. Your own keys stay when you change it.</small></div><select aria-label="Scheme"><option>⌘ keys · default</option><option>Ctrl keys</option><option>Ctrl+Shift keys</option></select></div>
+<div class="own" id="own" hidden><span></span><button type="button" id="all">Reset all…</button></div></div>
+<div id="list"></div>
+</main>
+<dialog id="d" aria-labelledby="dt"><div><h3 id="dt"></h3></div>
+<div class="body"><button type="button" class="rec" id="rec" aria-label="Key"></button><div class="msg" id="msg" aria-live="polite"></div><span class="hint" id="hint"></span></div>
+<div class="foot"><button type="button" id="def"></button><button type="button" id="no">No key</button><span class="sp"></span><button type="button" id="cancel">Cancel</button><button type="button" class="al-primary" id="save">Save</button></div></dialog>
+<script>
+// key: how it is shown; web: the key in a browser where it differs. set: 'arrows' | 'digits' change as one.
+const A = [
+ ['Tabs', [['New tab','⌘T','⌥⌘T'],['Close tab','⌘W','⌥⌘W'],['Switch tab','⌃⇥','⌃⇧]','Most recent first'],['Search all tabs','⇧⌘A'],['Go to project 1 … 9','⌘1…9',null,null,'digits']]],
+ ['Splits', [['Split right','⇧⌘D'],['Split down','⌥⇧⌘D'],['Focus the pane left, right, above or below','⌥⌘←→↑↓',null,null,'arrows'],['Move the pane left, right, up or down in its split','⌥⇧⌘←→↑↓',null,null,'arrows']]],
+ ['Panels and overlays', [['Left panel','⌘B'],['Bottom panel','⌘J'],['Right panel','⌥⌘B'],['Hide or show the overlays','⌃`',null,'The quick terminal’s key, set in the New tab menu','link']]],
+ ['App', [['Settings','⌘,'],['Open a project','⌘O'],['Command palette','⇧⌘P','⌥⇧⌘P']]],
+ ['In a terminal', [['Copy','⌘C'],['Paste','⌘V'],['Clear the screen','⌘K']]]]
+const rows = A.flatMap(([area, l]) => l.map(([label, key, web, note, set]) => ({ area, label, def: key, web, note, set, own: undefined })))
+const $ = (id) => document.getElementById(id), keyOf = (r) => (r.own === undefined ? r.def : r.own)
+const el = (t, p, ...k) => { const e = Object.assign(document.createElement(t), p); e.append(...k); return e }
+const TAIL = { arrows: '←→↑↓', digits: '1…9' }
+function draw() {
+  $('list').replaceChildren(...A.flatMap(([area], i) => [el('h2', { textContent: area }), el('div', { className: 'card' },
+    ...(i ? [] : [el('div', { className: 'r h' }, el('span'), el('span', { textContent: 'Key' }), el('span', { textContent: 'In a browser' }), el('span'))]),
+    ...rows.filter((r) => r.area === area).map((r) => {
+      const k = keyOf(r), mine = r.own !== undefined
+      const name = el('span', {}, r.label); if (mine) name.append(el('small', { textContent: `Yours. The default is ${r.def}` })); else if (r.note) name.append(el('small', { textContent: r.note }))
+      const b = el('button', { type: 'button', className: 'al-small al-ghost', textContent: r.set === 'link' ? 'Open' : 'Change', onclick: () => r.set === 'link' ? alertLine() : open(r) }); b.setAttribute('aria-label', `${b.textContent}: ${r.label}`)
+      return el('div', { className: 'r' + (mine ? ' mine' : '') }, name, k ? el('span', {}, el('kbd', { className: 'k', textContent: k })) : el('span', { className: 'none', textContent: 'no key' }),
+        !k ? el('span') : r.web && !mine ? el('span', {}, el('kbd', { textContent: r.web })) : el('span', { className: 'same', textContent: 'same' }), b)
+    }))]))
+  const n = rows.filter((r) => r.own !== undefined).length
+  $('own').hidden = !n; $('own').firstElementChild.textContent = n === 1 ? '1 key is your own.' : `${n} keys are your own.`
+}
+const alertLine = () => { $('own').hidden = false; $('own').firstElementChild.textContent = 'This would open Settings › New tab menu.' }
+let cur, val, take
+const same = (r, k) => keyOf(r) === k
+function judge() {
+  take = null; const m = $('msg'); m.dataset.t = 'ok'; m.replaceChildren(); let bad = false
+  const say = (t, h, p) => { m.dataset.t = t; m.replaceChildren(el('b', { textContent: h }), p) }
+  if (val === null) m.textContent = 'It will have no key. The button or menu item still works.'
+  else if (val === cur.def) m.textContent = `${val} is the default.`
+  else if (/^[^⌃⌥⌘]*$/.test(val)) { bad = true; say('no', `${val} alone would stop you typing it`, 'Add ⌘, ⌃ or ⌥.') }
+  else if (/^⌃[CDZ]$/.test(val)) { bad = true; say('no', `${val} always goes to the program`, 'Pick another.') }
+  else if (/^⌘[QHM]$/.test(val)) { bad = true; say('no', `macOS uses ${val}`, 'Pick another.') }
+  else if ((take = rows.find((r) => r !== cur && same(r, val)) ?? null)) say('take', `${val} is “${take.label}” now`, take.own === undefined ? 'If you take it, that command has no key until you give it another.' : 'If you take it, that command has no key.')
+  else if (val !== keyOf(cur)) m.textContent = `${val} is free.`
+  $('save').textContent = take && !bad ? 'Take it' : 'Save'; $('save').disabled = bad || val === keyOf(cur)
+  $('rec').replaceChildren(val ? el('kbd', { textContent: val }) : el('span', { className: 'ph', textContent: 'Press the keys…' }))
+}
+function open(r) {
+  cur = r; val = keyOf(r); $('dt').textContent = r.label; $('def').textContent = `Default ${r.def}`; $('def').disabled = false
+  $('hint').textContent = r.set === 'arrows' ? 'Hold the keys you want and press any arrow: all four change together.' : r.set === 'digits' ? 'Hold the keys you want and press any number: 1 to 9 change together.' : 'Click the field, then press the keys. Esc closes.'
+  judge(); $('d').showModal(); $('rec').focus()
+}
+const N = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Comma: ',', Period: '.', Slash: '/', Backquote: '`', Tab: '⇥', BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Space: 'Space', Enter: '↩', Semicolon: ';', Quote: "'", Backslash: '\\' }
+$('rec').onkeydown = (e) => {
+  if (/^(Shift|Control|Alt|Meta|CapsLock)/.test(e.code) || (['Escape', 'Tab'].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey)) return
+  e.preventDefault()
+  const mods = `${e.ctrlKey ? '⌃' : ''}${e.altKey ? '⌥' : ''}${e.shiftKey ? '⇧' : ''}${e.metaKey ? '⌘' : ''}`
+  if (cur.set) {
+    if (!(cur.set === 'arrows' ? /^Arrow/ : /^Digit[1-9]/).test(e.code)) { $('msg').dataset.t = 'no'; $('msg').replaceChildren(el('b', { textContent: cur.set === 'arrows' ? 'Press an arrow with them' : 'Press a number with them' })); return }
+    val = mods + TAIL[cur.set]
+  } else val = mods + (N[e.code] ?? e.code.replace(/^(Key|Digit)/, ''))
+  judge()
+}
+$('def').onclick = () => { val = cur.def; judge(); $('rec').focus() }
+$('no').onclick = () => { val = null; judge() }
+$('cancel').onclick = () => $('d').close()
+$('save').onclick = () => { if (take) take.own = null; cur.own = val === cur.def ? undefined : val; $('d').close(); draw() }
+$('all').onclick = () => { rows.forEach((r) => (r.own = undefined)); draw() }
+$('th').onclick = (e) => { const dark = document.body.dataset.theme === 'light'; document.body.dataset.theme = dark ? 'dark' : 'light'; e.target.textContent = dark ? 'Light' : 'Dark' }
+// One key is changed already, to show how that looks.
+rows.find((r) => r.label === 'Left panel').own = '⌃⌘L'
+draw()
+</script></body></html>

@@ -6,11 +6,14 @@
 import type { MenuItemConstructorOptions } from 'electron'
 import { COMMANDS, isTerminalCommand, type CommandId } from '@agentloft/sdk/commands.ts'
 import { accelerator, type Where } from '@agentloft/sdk/keymap.ts'
+import type { CommandKeys } from '@agentloft/sdk/client-settings.ts'
 import type { Preset } from '@agentloft/sdk/protocol.gen.ts'
 
 export interface MenuDeps {
   preset: Preset
   otherPreset: Preset
+  /** The person's own keys for commands. */
+  keys?: CommandKeys
   projects: { id: string; name: string }[]
   command(id: CommandId): void
   openProject(id: string): void
@@ -20,7 +23,7 @@ export interface MenuDeps {
 const VIEW: CommandId[] = ['newTab', 'newTabMenu', 'closeTab', 'nextTab', 'previousTab', 'searchTabs', 'splitRight', 'splitDown', 'bottomPanel', 'rightPanel', 'overlays']
 
 export function template(d: MenuDeps): MenuItemConstructorOptions[] {
-  const w: Where = { mac: true, desktop: true, preset: d.preset, otherPreset: d.otherPreset, entries: [], overlay: 'none' }
+  const w: Where = { mac: true, desktop: true, preset: d.preset, otherPreset: d.otherPreset, entries: [], overlay: 'none', ...(d.keys ? { keys: d.keys } : {}) }
   const item = (id: CommandId): MenuItemConstructorOptions => {
     const key = accelerator(id, w)
     return {

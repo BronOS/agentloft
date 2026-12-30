@@ -351,10 +351,11 @@ function personAsked(sender: number, active: boolean): boolean {
 
 function buildMenu(): void {
   if (!mac) return Menu.setApplicationMenu(null)
-  const preset = own?.now()?.preset ?? PRESETS.mac
+  const mine = own?.now()
+  const preset = mine?.preset ?? PRESETS.mac
   const otherPreset = PRESETS.other
   const projects = model.projects.filter((p) => p.open).map((p) => ({ id: p.id, name: p.name }))
-  const t = template({ preset, otherPreset, projects, command, openProject, quit: () => void explicitQuit() })
+  const t = template({ preset, otherPreset, keys: mine?.commandKeys ?? {}, projects, command, openProject, quit: () => void explicitQuit() })
   Menu.setApplicationMenu(Menu.buildFromTemplate(t))
 }
 

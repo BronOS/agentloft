@@ -8,15 +8,17 @@ import { Dialog } from '../ui/dialog.tsx'
 import { endCloses, saveEndCloses } from './endCloses.ts'
 
 export function CloseRoom({
+  open,
   room,
   hides,
-  onCancel,
+  onClose,
   onHide,
   onEnd,
 }: {
+  open: boolean
   room: RoomInfo | null
   hides: boolean
-  onCancel: () => void
+  onClose: () => void
   onHide: (room: number) => void
   /** `close`: the members' tabs to close with it. */
   onEnd: (room: number, close: number[]) => void
@@ -40,13 +42,13 @@ export function CloseRoom({
   const stay = n === 0 ? 'Nobody can join it any more' : `${n === 1 ? 'Its agent' : `Its ${n} agents`} can’t send messages here any more`
   return (
     <Dialog
-      open={room !== null}
-      onClose={onCancel}
+      open={open}
+      onClose={onClose}
       title={`${hides ? 'Close the room' : 'End the room'} “${room?.title ?? ''}”?`}
       width={460}
       foot={
         <>
-          <button type="button" {...(hides ? {} : { 'data-autofocus': true })} onClick={onCancel}>
+          <button type="button" {...(hides ? {} : { 'data-autofocus': true })} onClick={onClose}>
             Cancel
           </button>
           {hides ? (

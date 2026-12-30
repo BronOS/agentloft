@@ -184,12 +184,23 @@ export function ShortcutField({
   where: w,
   verdict: v,
   label = 'Shortcut',
+  words,
+  free = true,
+  clear = true,
+  help = 'Optional. Recorded by the key’s place on the keyboard, so it works with any layout.',
 }: {
   value: Shortcut | null
   onChange: (s: Shortcut | null) => void
   where: Where
   verdict: Verdict
   label?: string
+  /** The key as it is shown, where it stands for several. */
+  words?: string | null
+  /** Whether to say that a key with no note is free. */
+  free?: boolean
+  /** Whether it has its own Clear. */
+  clear?: boolean
+  help?: string
 }) {
   const id = useId()
   const [listening, setListening] = useState(false)
@@ -218,10 +229,11 @@ export function ShortcutField({
           onKeyDown={onKey}
           onFocus={() => setListening(true)}
           onBlur={() => setListening(false)}
+          data-autofocus={clear ? undefined : ''}
         >
-          {value ? <Keys s={value} where={w} /> : <span className="ph">{listening ? 'Press the keys…' : 'Click, then press the keys'}</span>}
+          {value ? words ? <span className="keys"><kbd>{words}</kbd></span> : <Keys s={value} where={w} /> : <span className="ph">{listening ? 'Press the keys…' : 'Click, then press the keys'}</span>}
         </button>
-        {value ? (
+        {value && clear ? (
           <button type="button" className="al-small al-ghost" onClick={() => onChange(null)}>
             Clear
           </button>
@@ -233,14 +245,14 @@ export function ShortcutField({
             {n.text}
           </Notice>
         ))}
-        {value && v.notes.length === 0 ? (
+        {value && free && v.notes.length === 0 ? (
           <div className="kok">
             <Icon name="check" />
-            {show(value, w)} is free
+            {words ?? show(value, w)} is free
           </div>
         ) : null}
       </div>
-      <span className="al-help">Optional. Recorded by the key’s place on the keyboard, so it works with any layout.</span>
+      <span className="al-help">{help}</span>
     </div>
   )
 }

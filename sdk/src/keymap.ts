@@ -37,6 +37,8 @@ export interface Where {
   notes?: boolean
   /** The project this window shows; an entry of another project has no key here. */
   project?: string | null
+  /** The person's own keys for commands, over the preset's; null: none (Settings › Keyboard). */
+  keys?: Partial<Record<CommandId, Shortcut | null>>
   /** The keys the person gave plugins' palette actions (Settings › Keyboard). A plugin brings no key of its own. */
   plugins?: readonly { plugin: string; action: string; shortcut: Shortcut }[]
 }
@@ -92,8 +94,8 @@ function coreMatches(chord: Shortcut, e: Key, ev: Shortcut): boolean {
   return letter ? letterOf(e) === letter[1] : chord.code === e.code
 }
 
-/** The keys a core command answers to here: the browser's where a browser keeps the app's own. */
-function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean): Shortcut[] {
+/** The keys the preset gives a core command here: the browser's where a browser keeps the app's own. */
+function presetKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean): Shortcut[] {
   const c = COMMANDS[id]
   const app = c.keys[preset]
   const browser = (mac ? c.browserMac?.[preset] : undefined) ?? c.browser?.[preset]
@@ -105,11 +107,41 @@ function coreKeys(id: CommandId, preset: Preset, mac: boolean, desktop: boolean)
   return chords.filter((x): x is string => x !== null).map(parse)
 }
 
+/** The key the person gave a command, as it acts here; null: none (removed, a program's, or one this browser keeps).
+ * Undefined: they gave it none. */
+function ownKey(id: CommandId, w: Keyed): Shortcut | null | undefined {
+  // The overlays' key is the quick terminal entry's.
+  const s = id === 'overlays' ? undefined : w.keys?.[id]
+  if (!s) return s
+  const k = chord(s, w.preset)
+  return k && !w.desktop && browserKeeps(k, w.mac) ? null : k
+}
+
+type Keyed = Pick<Where, 'preset' | 'mac' | 'desktop' | 'keys'>
+
+/** The keys a core command answers to here: the person's own, else the preset's, less any they gave another command. */
+function coreKeys(id: CommandId, w: Keyed): Shortcut[] {
+  const mine = ownKey(id, w)
+  if (mine !== undefined) return mine ? [mine] : []
+  const given = Object.keys(w.keys ?? {}).flatMap((x) => ownKey(x as CommandId, w) ?? [])
+  return presetKeys(id, w.preset, w.mac, w.desktop).filter((k) => !given.some((g) => same(g, k)))
+}
+
+/** The preset's key of a command in the app, whatever the person gave it. */
+export const presetKey = (id: CommandId, w: Pick<Where, 'preset' | 'mac'>): Shortcut | null => presetKeys(id, w.preset, w.mac, true)[0] ?? null
+
+/** The command that has this key here, in the app or in a browser, not counting `but`. */
+export function holderOf(s: Shortcut, w: Where, but: readonly CommandId[] = []): CommandId | null {
+  const k = chord(s, w.preset)
+  if (!k) return null
+  return COMMAND_IDS.find((id) => !but.includes(id) && [true, false].some((desktop) => coreKeys(id, { ...w, desktop }).some((c) => same(c, k)))) ?? null
+}
+
 /** Every chord the app takes in a window like this one: its commands' (a terminal's own excepted) and the New tab
  * menu's entries'. A plugin page forwards these to the app instead of using them; the key for notes only one that takes
  * them (`w.notes`). */
 export function appKeys(w: Where): Shortcut[] {
-  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id) && (id !== 'fileNotes' || w.notes)).flatMap((id) => coreKeys(id, w.preset, w.mac, w.desktop))
+  const out = COMMAND_IDS.filter((id) => !isTerminalCommand(id) && (id !== 'fileNotes' || w.notes)).flatMap((id) => coreKeys(id, w))
   for (const e of w.entries) {
     const c = chord(e.shortcut, w.preset)
     if (c) out.push(c)
@@ -161,7 +193,12 @@ export function resolve(e: Key, w: Where): Hit | null {
   const ev = fromEvent(e)
   // Space alone, pressed or held, is dictation's.
   if (e.code === 'Space' && !ev.ctrl && !ev.alt && !ev.meta) return null
-  const core = COMMAND_IDS.find((id) => coreKeys(id, w.preset, w.mac, w.desktop).some((k) => coreMatches(k, e, ev)))
+  // The person's own keys first, and by place, as an entry's.
+  const core =
+    COMMAND_IDS.find((id) => {
+      const k = ownKey(id, w)
+      return k ? same(k, ev) : false
+    }) ?? COMMAND_IDS.find((id) => ownKey(id, w) === undefined && coreKeys(id, w).some((k) => coreMatches(k, e, ev)))
   if (core === 'fileNotes') return w.notes ? { kind: 'command', id: core } : null
   if (core !== undefined) {
     // Over an overlay, only what acts on it or in a terminal; every other key goes to the program.
@@ -249,7 +286,7 @@ function activeKey(id: CommandId, w: Where): Shortcut | null {
     const quick = w.entries.find((x) => x.entry === QUICK)
     return quick ? chord(quick.shortcut, w.preset) : null
   }
-  return coreKeys(id, w.preset, w.mac, w.desktop)[0] ?? null
+  return coreKeys(id, w)[0] ?? null
 }
 
 /** A command's key in the device's words, for menus and buttons; `null`: it has none here. */
@@ -279,7 +316,7 @@ export function accelerator(id: CommandId, w: Where): string | null {
   const k = activeKey(id, { ...w, desktop: true })
   if (!k) return null
   const m = /^(?:Key([A-Z])|Digit(\d))$/.exec(k.code)
-  const key = m ? (m[1] ?? m[2]!) : ACCEL_KEYS[k.code]
+  const key = m ? (m[1] ?? m[2]!) : /^F\d{1,2}$/.test(k.code) ? k.code : ACCEL_KEYS[k.code]
   if (key === undefined) return null
   return [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && (w.mac ? 'Command' : 'Super'), key]
     .filter(Boolean)
@@ -340,6 +377,8 @@ export const TAKEN: Record<Preset, string[]> = {
 /** Keys a browser keeps for its own tabs and windows: there an entry with one has no key. */
 function browserKeeps(s: Shortcut, mac: boolean): boolean {
   if (s.code === 'Tab') return s.ctrl
+  // A Mac's browsers go from tab to tab with ⌥⌘← and ⌥⌘→.
+  if (mac && (s.code === 'ArrowLeft' || s.code === 'ArrowRight')) return s.meta && s.alt && !s.ctrl
   if (s.code !== 'KeyT' && s.code !== 'KeyW' && s.code !== 'KeyN') return false
   const main = mac ? s.meta && !s.ctrl : s.ctrl && !s.meta
   return main && !s.alt
@@ -362,7 +401,7 @@ export function conflicts(s: Shortcut, w: Where, self?: EntryId, scope?: MenuSco
       continue
     }
     const core = COMMAND_IDS.find((id) =>
-      [true, false].some((desktop) => coreKeys(id, preset, mac, desktop).some((c) => same(c, k))),
+      [true, false].some((desktop) => coreKeys(id, { preset, mac, desktop, ...(on === 'here' && w.keys ? { keys: w.keys } : {}) }).some((c) => same(c, k))),
     )
     if (core !== undefined) out.push({ on, what: { kind: 'core', id: core } })
     for (const x of w.entries) {

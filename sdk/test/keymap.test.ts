@@ -19,6 +19,7 @@ import {
   terminalKey,
   write,
   type Where,
+  holderOf,
 } from '../src/keymap.ts'
 
 const PRESETS: Preset[] = ['cmd', 'ctrl', 'ctrlShift']
@@ -464,4 +465,43 @@ describe('plugins’ keys', () => {
     assert.equal(resolve(press('Ctrl+Alt+KeyN'), where({ plugins: [note], overlay: 'keyless' })), null)
     assert.equal(resolve(press('Ctrl+Alt+KeyN'), where()), null)
   })
+})
+
+it('a person’s own key for a command is the only one it has, and wins over the preset’s', () => {
+  const sc = parse
+  const w = where({ mac: true, preset: 'cmd', otherPreset: 'ctrl', keys: { leftPanel: sc('Meta+KeyJ'), moveLeft: sc('Ctrl+Meta+ArrowLeft'), palette: null } })
+  assert.deepEqual(resolve(press('Meta+KeyJ'), w), { kind: 'command', id: 'leftPanel' })
+  assert.deepEqual(resolve(press('Ctrl+Meta+ArrowLeft'), w), { kind: 'command', id: 'moveLeft' })
+  for (const old of ['Meta+KeyB', 'Alt+Shift+Meta+ArrowLeft', 'Shift+Meta+KeyP']) assert.equal(resolve(press(old), w), null, old)
+  // The bottom panel's ⌘J is given away: it has none, and has it again with the key given back.
+  assert.equal(keyOf('bottomPanel', w), null)
+  assert.equal(keyOf('leftPanel', w), '⌘J')
+  assert.equal(keyOf('palette', w), null)
+  assert.equal(keyOf('bottomPanel', { ...w, keys: {} }), '⌘J')
+  assert.equal(accelerator('leftPanel', w), 'Command+J')
+  assert.equal(holderOf(sc('Meta+KeyJ'), w), 'leftPanel')
+  assert.equal(holderOf(sc('Meta+KeyJ'), w, ['leftPanel']), null)
+  // A plugin's page is told the same keys.
+  const told = appKeys(w).map(write)
+  assert.ok(told.includes('Meta+KeyJ') && !told.includes('Meta+KeyB') && !told.includes('Shift+Meta+KeyP'))
+})
+
+it('an own key: the overlays’ stays the quick terminal’s, a browser’s own is none there, and ⌘ is the preset’s main key', () => {
+  const quick = where({ keys: { overlays: parse('Ctrl+Alt+KeyQ') } })
+  assert.equal(keyOf('overlays', quick), 'Ctrl+`')
+  const t = where({ mac: true, preset: 'cmd', keys: { settings: parse('Meta+KeyN') } })
+  assert.equal(keyOf('settings', t), '⌘N')
+  assert.equal(keyOf('settings', { ...t, desktop: false }), null)
+  assert.equal(keyOf('settings', where({ preset: 'ctrlShift', keys: { settings: parse('Meta+KeyG') } })), 'Ctrl+Shift+G')
+  // One that would be Ctrl+C under the preset is the program's.
+  const c = where({ preset: 'ctrl', keys: { settings: parse('Meta+KeyC') } })
+  assert.equal(resolve(press('Ctrl+KeyC'), c), null)
+  assert.equal(keyOf('settings', c), null)
+})
+
+it('a terminal’s own command goes by the person’s key', () => {
+  const w = where({ mac: true, preset: 'cmd', keys: { clear: parse('Ctrl+Meta+KeyK') } })
+  assert.equal(terminalKey(press('Ctrl+Meta+KeyK'), w), 'clear')
+  // ⌘K is nobody's now, and still never sent to the shell.
+  assert.equal(terminalKey(press('Meta+KeyK'), w), 'app')
 })

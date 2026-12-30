@@ -2,6 +2,7 @@
 // on. A browser keeps them itself; the desktop app keeps them for all its windows. A client that has none yet starts
 // with the ones its daemon was given before clients kept their own.
 
+import type { CommandId } from './commands.ts'
 import type { CloseButton, PluginKey, Preset, Scheme, Settings, Shortcut, Theme } from './protocol.gen.ts'
 
 export interface ClientSettings {
@@ -22,9 +23,14 @@ export interface ClientSettings {
   centreHeight: number
   /** Which keys the app takes from programs. */
   preset: Preset
+  /** The person's own keys for the app's commands, over the scheme's; null: none. */
+  commandKeys: CommandKeys
   /** The person's own keys for plugins' palette actions. */
   pluginKeys: PluginKey[]
 }
+
+/** One not named here has its scheme's key. */
+export type CommandKeys = Partial<Record<CommandId, Shortcut | null>>
 
 /** The overlay size's steps, in percent of the window. */
 export const OVERLAY_SIZES = [100, 90, 80, 70, 60] as const
@@ -47,6 +53,7 @@ export function clientDefaults(mac: boolean): ClientSettings {
     centreWidth: 720,
     centreHeight: 300,
     preset: mac ? PRESETS.mac : PRESETS.other,
+    commandKeys: {},
     pluginKeys: [],
   }
 }
@@ -72,6 +79,10 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === 'objec
 /** With Ctrl, Alt or ⌘, as the recorder makes them: a plain key is the program's. */
 const shortcut = (v: unknown): v is Shortcut => object(v) && text(v.code, 32) && bool(v.ctrl) && bool(v.alt) && bool(v.shift) && bool(v.meta) && (v.ctrl || v.alt || v.meta)
 
+/** A command this build does not have may be named (a later version's): it is kept, and no key is it. */
+const commandKeys = (v: unknown): v is CommandKeys =>
+  object(v) && Object.keys(v).length <= 100 && Object.entries(v).every(([id, s]) => text(id, 32) && (s === null || shortcut(s)))
+
 /** At most `MAX_PLUGIN_KEYS`, one action a chord and one chord an action: any other list is none. */
 function pluginKeys(v: unknown): v is PluginKey[] {
   if (!Array.isArray(v) || v.length > MAX_PLUGIN_KEYS) return false
@@ -94,6 +105,7 @@ const CHECKS: { [K in keyof ClientSettings]: (v: unknown) => v is ClientSettings
   centreWidth: within(CENTRE_WIDTH),
   centreHeight: within(CENTRE_HEIGHT),
   preset: oneOf<Preset>('cmd', 'ctrl', 'ctrlShift'),
+  commandKeys,
   pluginKeys,
 }
 

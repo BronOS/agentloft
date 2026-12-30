@@ -8,7 +8,6 @@ import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
 import { TrashQuestion } from '../files/Trash.tsx'
-import { CloseRoom } from '../rooms/CloseRoom.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
@@ -23,6 +22,7 @@ import { isLone } from './tabs.ts'
 
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
 const OpenProject = lazyDialog(() => import('./OpenProject.tsx').then((m) => m.OpenProject))
+const CloseRoom = lazyDialog(() => import('../rooms/CloseRoom.tsx').then((m) => m.CloseRoom))
 const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
 
 let current: Ask | null = null
@@ -66,6 +66,9 @@ export function DialogHost() {
   /** Loaded when it is first asked for, then kept: a path half typed is there when it opens again. */
   const [opensProjects, setOpensProjects] = useState(false)
   if (asked?.kind === 'openProject' && !opensProjects) setOpensProjects(true)
+  /** The same. */
+  const [closesRooms, setClosesRooms] = useState(false)
+  if ((asked?.kind === 'closeRoom' || asked?.kind === 'endRoom') && !closesRooms) setClosesRooms(true)
   /** A dialog that asked about the terminal on screen gives the keys back to it, not to the row or button that asked. */
   const back = () => {
     done()
@@ -178,19 +181,24 @@ export function DialogHost() {
               if (trash) endTrashQuestion(trash.ask.ask)
             }}
           />
-          <CloseRoom
-            room={closingRoom && !closingRoom.ended ? closingRoom : null}
-            onCancel={done}
-            onHide={(r) => {
-              back()
-              actions.hideRoom(r)
-            }}
-            hides={asked?.kind === 'closeRoom'}
-            onEnd={(r, close) => {
-              back()
-              actions.endRoom(r, { hide: asked?.kind === 'closeRoom', close })
-            }}
-          />
+          {closesRooms ? (
+            <Suspense fallback={null}>
+              <CloseRoom
+                open={closingRoom !== undefined && !closingRoom.ended}
+                room={closingRoom && !closingRoom.ended ? closingRoom : null}
+                onClose={done}
+                onHide={(r) => {
+                  back()
+                  actions.hideRoom(r)
+                }}
+                hides={asked?.kind === 'closeRoom'}
+                onEnd={(r, close) => {
+                  back()
+                  actions.endRoom(r, { hide: asked?.kind === 'closeRoom', close })
+                }}
+              />
+            </Suspense>
+          ) : null}
           <CloseMany
             tabs={closing.length > 1 ? closing : null}
             inShells={inShells}

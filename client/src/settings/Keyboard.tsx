@@ -1,12 +1,12 @@
 // Settings › Keyboard: this client's scheme, every app key with the browser's stand-in, the Ctrl keys a
-// scheme takes from programs, the New tab menu's own shortcuts as they act on this computer, and the keys given to
+// scheme takes from programs, the person's own key for any of them (CommandKey.tsx), the New tab menu's own shortcuts as they act on this computer, and the keys given to
 // plugins' palette commands.
 
-import type { EntryPlace, MenuEntry, Preset, Settings } from '@agentloft/sdk/protocol.gen.ts'
-import { PRESETS, type ClientSettings } from '@agentloft/sdk/client-settings.ts'
+import type { EntryPlace, MenuEntry, Preset, Settings, Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { PRESETS, type ClientSettings, type CommandKeys } from '@agentloft/sdk/client-settings.ts'
 import { COMMANDS, type Command, type CommandId } from '@agentloft/sdk/commands.ts'
-import { chord, conflicts, keyOf, show, TAKEN, type Where } from '@agentloft/sdk/keymap.ts'
-import type { ReactNode } from 'react'
+import { chord, conflicts, holderOf, keyOf, presetKey, show, TAKEN, type Where } from '@agentloft/sdk/keymap.ts'
+import { useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
 import { where as current } from '../keys.ts'
 import { setOwn, useOwn } from '../own.ts'
@@ -14,7 +14,9 @@ import { navigate } from '../router.ts'
 import { Notice } from '../ui/kit.tsx'
 import './keyboard.css'
 import { Group, Head, Row } from './parts.tsx'
+import { CommandKeyDialog, rowWords, type TableRow } from './CommandKey.tsx'
 import { paletteCommands, PluginKeysSection } from './PluginKeys.tsx'
+import { Dialog } from '../ui/dialog.tsx'
 
 export const SCHEMES: Record<Preset, { name: string; help: string }> = {
   cmd: { name: '⌘ keys', help: 'App keys use ⌘ (Super on Linux), so every Ctrl key stays with the program.' },
@@ -30,9 +32,6 @@ export const PLACES: Record<EntryPlace, string> = {
   right: 'Right panel',
   overlay: 'Overlay',
 }
-
-/** One row of the table: a command, or several shown as one ("Go to project 1 … 9", the four arrows). */
-type TableRow = { label: string; note?: string; ids: CommandId[]; join?: 'range' | 'arrows' }
 
 const PROJECTS: CommandId[] = ['project1', 'project2', 'project3', 'project4', 'project5', 'project6', 'project7', 'project8', 'project9']
 const ROWS: TableRow[] = [
@@ -62,14 +61,27 @@ function one(id: CommandId): TableRow {
   return c.note ? { label: c.label, note: c.note, ids: [id] } : { label: c.label, ids: [id] }
 }
 
-/** The keys of a row, as kbd text: one per command, or one for a range or the arrows. */
+/** The keys of a row, as kbd text: one per command, or one for a range or the arrows. Null: none of them has one. */
 function rowKeys(r: TableRow, w: Where): string[] | null {
-  const keys = r.ids.map((id) => keyOf(id, w))
-  if (keys.some((k) => k === null)) return null
-  const first = keys[0]!
-  if (r.join === 'range') return [`${first}…9`]
-  if (r.join === 'arrows') return [first.replace('←', '←→↑↓')]
-  return keys as string[]
+  const keys = r.ids.flatMap((id) => keyOf(id, w) ?? [])
+  if (!keys.length) return null
+  // Of four arrows a browser may keep two.
+  if (r.join === 'arrows' && keys.length < r.ids.length) return [keys[0]!.slice(0, -1) + keys.map((k) => k.at(-1)).join('')]
+  return r.join ? [rowWords(r, keys[0]!)] : keys
+}
+
+/** What a row says of its keys: they are the person's own, or another command was given one of them. */
+function rowNote(r: TableRow, w: Where, own: CommandKeys): string | undefined {
+  const usual = r.ids.map((id) => presetKey(id, w))
+  const words = (k: Shortcut) => show(k, { mac: w.mac, preset: 'cmd' })
+  if (r.ids.some((id) => own[id] !== undefined)) return usual[0] ? `Yours. The default is ${rowWords(r, words(usual[0]))}` : 'Yours'
+  const lost = usual.flatMap((k) => {
+    const by = k && holderOf(k, w, r.ids)
+    return k && by && own[by] ? [{ k, by }] : []
+  })
+  if (!lost.length) return r.note
+  const label = ROWS.find((x) => x.ids.includes(lost[0]!.by))!.label
+  return `“${label}” has ${lost.length === r.ids.length ? rowWords(r, words(lost[0]!.k)) : lost.map((x) => words(x.k)).join(', ')}`
 }
 
 function Keys({ keys, lost }: { keys: string[]; lost?: boolean }) {
@@ -98,11 +110,12 @@ export function takenWords(p: Preset, mac: boolean): string[] {
 
 /** This window's `Where`, with this client's scheme and the daemon's entries as they are now. The other kind of
  * computer's scheme is that client's own business: its default stands for it. */
-export function whereFrom(s: Settings, own: Pick<ClientSettings, 'preset'>, base: Where = current()): Where {
+export function whereFrom(s: Settings, own: Pick<ClientSettings, 'preset' | 'commandKeys'>, base: Where = current()): Where {
   return {
     ...base,
     preset: own.preset,
     otherPreset: base.mac ? PRESETS.other : PRESETS.mac,
+    keys: own.commandKeys,
     entries: s.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
     overlay: 'none',
   }
@@ -133,11 +146,15 @@ const choose = (preset: Preset) => setOwn({ preset })
 export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
   const { model } = useApp()
   const own = useOwn()
+  const [editing, setEditing] = useState<TableRow | null>(null)
+  const [resetting, setResetting] = useState(false)
   const s = model.settings
   if (!s) return null
   const w = whereFrom(s, own)
   const usual = w.mac ? PRESETS.mac : PRESETS.other
   const taken = takenWords(w.preset, w.mac)
+  const mine = ROWS.filter((r) => r.ids.some((id) => own.commandKeys[id] !== undefined)).length
+  const commands = paletteCommands(model.actions, model.plugins)
   const areas = [...new Set(ROWS.map((r) => COMMANDS[r.ids[0]!].area))]
   const browser = { ...w, desktop: false }
   const app = { ...w, desktop: true }
@@ -145,8 +162,8 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
   const withKeys = s.newTabMenu.filter((e) => e.shortcut)
   return (
     <>
-      <Head title="Keyboard" sub="Every key here also has a button or a menu item: no chord is required to reach anything." />
-      <Group title="Scheme" desc="A scheme is a whole set of keys.">
+      <Head title="Keyboard" sub="Every key here also has a button or a menu item. Change any of them to one of your own." />
+      <Group title="Scheme" desc="A scheme is a whole set of keys. Your own keys stay when you change it.">
         <Row
           id="sch-here"
           label="Scheme"
@@ -161,6 +178,13 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
             ))}
           </select>
         </Row>
+        {mine ? (
+          <Row label={mine === 1 ? '1 key is your own' : `${mine} keys are your own`}>
+            <button type="button" onClick={() => setResetting(true)}>
+              Reset all…
+            </button>
+          </Row>
+        ) : null}
         {taken.length ? (
           <div style={{ padding: '0 14px 14px' }}>
             <Notice
@@ -194,10 +218,29 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
                 <span />
                 <span>Key</span>
                 <span>In a browser</span>
+                <span />
               </div>
             ) : null}
             {ROWS.filter((r) => COMMANDS[r.ids[0]!].area === area).map((r) => (
-              <TableLine key={r.label} label={r.label} note={r.note} keys={rowKeys(r, app)} browser={rowKeys(r, browser)} />
+              <TableLine
+                key={r.label}
+                label={r.label}
+                note={rowNote(r, w, own.commandKeys)}
+                keys={rowKeys(r, app)}
+                browser={rowKeys(r, browser)}
+                own={r.ids.some((id) => own.commandKeys[id] !== undefined)}
+                action={
+                  r.ids[0] === 'overlays' ? (
+                    <button type="button" className="al-small al-ghost" aria-label="Open the New tab menu, where the overlays’ key is set" onClick={() => navigate({ page: 'settings', section: 'new-tab' })}>
+                      Open
+                    </button>
+                  ) : (
+                    <button type="button" className="al-small al-ghost" aria-label={`Change: ${r.label}`} onClick={() => setEditing(r)}>
+                      Change
+                    </button>
+                  )
+                }
+              />
             ))}
           </div>
         </section>
@@ -233,36 +276,81 @@ export function Keyboard({ sub }: { sub?: string | undefined } = {}) {
         </div>
       </section>
       <PluginKeysSection
-        commands={paletteCommands(model.actions, model.plugins)}
+        commands={commands}
         keys={own.pluginKeys}
         w={w}
         entryLabel={labelOf}
         save={(pluginKeys) => setOwn({ pluginKeys })}
         focus={sub === 'plugins'}
       />
+      {editing ? (
+        <CommandKeyDialog
+          row={editing}
+          rows={ROWS}
+          w={w}
+          now={own.commandKeys}
+          entryLabel={labelOf}
+          pluginLabel={(p) => {
+            const c = commands.find((x) => x.plugin === p.plugin && x.action === p.action)
+            return c ? `${c.pluginName} › ${c.label}` : `${p.plugin} › ${p.action}`
+          }}
+          onSave={(commandKeys) => {
+            setOwn({ commandKeys })
+            setEditing(null)
+          }}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
+      <Dialog
+        open={resetting}
+        onClose={() => setResetting(false)}
+        title="Reset all keys?"
+        width={420}
+        foot={
+          <>
+            <button type="button" onClick={() => setResetting(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="al-primary"
+              data-autofocus
+              onClick={() => {
+                setOwn({ commandKeys: {} })
+                setResetting(false)
+              }}
+            >
+              Reset all
+            </button>
+          </>
+        }
+      >
+        The app’s commands go back to the scheme’s keys. The New tab menu’s and the plugins’ keys stay.
+      </Dialog>
       <p className="kb-note">agentloft never uses a held Space, so dictation in Claude Code keeps working.</p>
     </>
   )
 }
 
-function TableLine({ label, note, keys, browser }: { label: string; note: string | undefined; keys: string[] | null; browser: string[] | null }) {
+function TableLine({ label, note, keys, browser, own, action }: { label: string; note: string | undefined; keys: string[] | null; browser: string[] | null; own: boolean; action: ReactNode }) {
   const same = keys === null ? browser === null : browser !== null && keys.join() === browser.join()
   return (
-    <div className="kb-row" data-find={label}>
+    <div className={own ? 'kb-row own' : 'kb-row'} data-find={label}>
       <span>
         {label}
         {note ? <small>{note}</small> : null}
       </span>
-      {keys ? <Keys keys={keys} /> : <span className="same">none</span>}
+      {keys ? <Keys keys={keys} /> : <span className="same">no key</span>}
       {same ? (
-        <span className="same">same</span>
+        <span className="same">{keys ? 'same' : ''}</span>
       ) : browser === null ? (
-        <span className="same" title="Its Alt stand-in is another command’s key, so in a browser it has none: use the button.">
+        <span className="same" title="A browser keeps this key, or its stand-in is another command’s: use the button.">
           button only
         </span>
       ) : (
         <Keys keys={browser} />
       )}
+      {action}
     </div>
   )
 }
