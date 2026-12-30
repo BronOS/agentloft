@@ -69,16 +69,19 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         let s = s.clone();
         Box::pin(async move {
             let m = manager(&s).map_err(HandlerError)?;
-            let to = p.to == SecretBackend::Keychain;
+            let (to, by) = (p.to == SecretBackend::Keychain, call.identity.clone());
             let moved = tokio::task::spawn_blocking(move || {
-                let done = m.secrets.migrate(to);
-                done.map(|()| secrets_info(&m))
+                m.secrets.migrate(to).map(|()| {
+                    let info = secrets_info(&m);
+                    // Said here: a move goes on when its caller no longer waits.
+                    crate::audit::secrets_moved(&by, info.backend);
+                    info
+                })
             });
             let info = moved
                 .await
                 .map_err(|_| HandlerError::failed("the secrets could not be moved"))?
                 .map_err(|e| HandlerError(crate::plugins::secret_store::wire(e)))?;
-            crate::audit::secrets_moved(&call.identity, info.backend);
             Ok(info)
         })
     });

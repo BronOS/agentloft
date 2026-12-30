@@ -72,6 +72,8 @@ mod mac {
     use security_framework::base::Error;
     use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
     use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};
+    use security_framework::os::macos::keychain_item::SecKeychainItem;
+    use security_framework::os::macos::passwords::{SecKeychainItemPassword, find_generic_password};
 
     use super::{Key, Keychain, KeychainError};
 
@@ -95,6 +97,17 @@ mod mac {
 
         pub fn at(file: &Path) -> Mac {
             Mac { file: Some(file.to_path_buf()), _quiet: SecKeychain::disable_user_interaction().ok() }
+        }
+
+        /// The item, in any keychain macOS searches: the person may have made another one the default since. Never for a build
+        /// that may not use the keychain, which macOS would ask about.
+        fn find(&self, id: &str) -> Result<(SecKeychainItemPassword, SecKeychainItem), KeychainError> {
+            self.usable().map_err(KeychainError::Failed)?;
+            match &self.file {
+                Some(_) => find_generic_password(Some(&[self.open()?]), SERVICE, id),
+                None => find_generic_password(None, SERVICE, id),
+            }
+            .map_err(said)
         }
 
         fn open(&self) -> Result<SecKeychain, KeychainError> {
@@ -129,7 +142,7 @@ mod mac {
         }
 
         fn get(&self, id: &str) -> Result<Key, KeychainError> {
-            let (value, _) = self.open()?.find_generic_password(SERVICE, id).map_err(said)?;
+            let (value, _) = self.find(id)?;
             Key::try_from(value.as_ref()).map_err(|_| KeychainError::Failed("the keychain's item is not a key".into()))
         }
 
@@ -138,7 +151,7 @@ mod mac {
         }
 
         fn delete(&self, id: &str) -> Result<(), KeychainError> {
-            let (_, item) = self.open()?.find_generic_password(SERVICE, id).map_err(said)?;
+            let (_, item) = self.find(id)?;
             item.delete();
             // `delete` does not say how it went.
             match self.get(id) {

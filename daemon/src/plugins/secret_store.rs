@@ -156,6 +156,28 @@ pub enum Why {
     Damaged,
 }
 
+/// How a move ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Went {
+    Moved,
+    /// The new file is in place, but maybe not after a crash.
+    MovedUnsure,
+    Stayed,
+    /// Which of the two files is there cannot be told.
+    Unknown,
+}
+
+impl Went {
+    /// After a write that failed: what the file on the disk says.
+    fn after(on_disk: Option<Place>, was: &Place, place: &Place) -> Went {
+        match on_disk {
+            Some(at) if at == *place => Went::MovedUnsure,
+            Some(at) if at == *was => Went::Stayed,
+            _ => Went::Unknown,
+        }
+    }
+}
+
 /// The store.
 pub struct Secrets {
     dir: PathBuf,
@@ -221,7 +243,8 @@ impl Secrets {
 
     /// Tries a locked store again. macOS may ask the person; the store opens when they allow it.
     pub fn unlock(&self) {
-        let _one = self.moving.lock().expect("secrets move");
+        // A move under way may wait for the person: the store is open then, and nobody waits here.
+        let Ok(_one) = self.moving.try_lock() else { return };
         {
             let mut inner = self.inner.lock().expect("secrets lock");
             if matches!(inner.open, Ok(_) | Err(Why::Asking)) {
@@ -267,6 +290,14 @@ impl Secrets {
         Some(wait)
     }
 
+    /// Deletes the key of a place the store does not use.
+    fn forget(&self, place: &Place) {
+        match place {
+            Place::File => drop(fs::remove_file(self.dir.join(KEY_FILE))),
+            Place::Keychain(id) => drop(self.keychain.delete(id)),
+        }
+    }
+
     /// Moves the key into the keychain, or back into the key file. The secrets stay, sealed again with a new key, so a copy of
     /// the old one opens nothing that is written from now on. Cut off anywhere, the store is still whole in one of the two places.
     pub fn migrate(&self, to_keychain: bool) -> Result<(), SecretError> {
@@ -293,28 +324,43 @@ impl Secrets {
             write_whole(&self.dir, KEY_FILE, &key)?;
             Place::File
         };
-        {
+        let went = {
             let mut inner = self.inner.lock().expect("secrets lock");
             let Inner { place: at, open: Ok(open) } = &mut *inner else { return Err(SecretError::Locked) };
-            if let Err(e) = seal(&self.dir, &place, &key, &open.secrets) {
-                // The rename may have happened all the same: what is on disk decides.
-                let on_disk = fs::read(self.dir.join(SEALED_FILE)).ok().and_then(|bytes| Place::of(&bytes));
-                if on_disk.as_ref() != Some(&place) {
-                    drop(inner);
-                    match &place {
-                        Place::Keychain(id) => drop(self.keychain.delete(id)),
-                        Place::File => drop(fs::remove_file(self.dir.join(KEY_FILE))),
+            let sealed = seal(&self.dir, &place, &key, &open.secrets);
+            let on_disk = || match fs::read(self.dir.join(SEALED_FILE)) {
+                Ok(bytes) => Place::of(&bytes),
+                // No secret was ever kept: a store with its key in a file.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Place::File),
+                Err(_) => None,
+            };
+            let went = match sealed {
+                Ok(()) => Went::Moved,
+                Err(e) => match Went::after(on_disk(), &was, &place) {
+                    // The rename is there: once it is surely on the disk, the old key may go.
+                    Went::MovedUnsure if sync_dir(&self.dir).is_ok() => Went::Moved,
+                    Went::MovedUnsure => Went::MovedUnsure,
+                    Went::Stayed => {
+                        drop(inner);
+                        self.forget(&place);
+                        return Err(e);
                     }
-                    return Err(e);
-                }
-            }
+                    _ => {
+                        // Nobody knows which key the file needs: both stay, and the store is locked until it can be read.
+                        inner.open = Err(Why::Damaged);
+                        drop(inner);
+                        self.changed.send_modify(|n| *n += 1);
+                        return Err(e);
+                    }
+                },
+            };
             open.key = Some(key);
             *at = place;
-        }
-        // The old key is of no use now; one that stays opens nothing.
-        match &was {
-            Place::File => drop(fs::remove_file(self.dir.join(KEY_FILE))),
-            Place::Keychain(id) => drop(self.keychain.delete(id)),
+            went
+        };
+        // Until the new file is surely on the disk, a crash may bring the old one back, which needs the old key.
+        if went == Went::Moved {
+            self.forget(&was);
         }
         self.changed.send_modify(|n| *n += 1);
         Ok(())
@@ -938,6 +984,34 @@ mod tests {
         assert_eq!(unsigned.migrate(true), Err(SecretError::Unusable("not signed".into())));
         assert_eq!((unsigned.place(), unsigned.get(&token()).unwrap().as_deref()), (Place::File, Some("v")));
         assert_eq!(store.get(&token()).unwrap().as_deref(), Some("v"));
+    }
+
+    /// After a failed write no key goes unless the file on the disk says which of the two it needs.
+    #[test]
+    fn a_failed_write_deletes_no_key_in_doubt() {
+        let (was, place) = (Place::File, Place::Keychain("a".repeat(ID_LEN)));
+        assert_eq!(Went::after(Some(was.clone()), &was, &place), Went::Stayed);
+        assert_eq!(Went::after(Some(place.clone()), &was, &place), Went::MovedUnsure);
+        assert_eq!(Went::after(None, &was, &place), Went::Unknown);
+        assert_eq!(Went::after(Some(Place::Keychain("b".repeat(ID_LEN))), &was, &place), Went::Unknown);
+    }
+
+    /// A move that waits for the person holds nobody who asks to unlock.
+    #[test]
+    fn unlock_does_not_wait_for_a_move() {
+        let (dir, chain) = (folder(), Arc::new(Fake::default()));
+        let store = Arc::new(Secrets::open(dir.path(), chain.clone()));
+        let (answer, wait) = mpsc::channel();
+        *chain.wait.lock().unwrap() = Some(wait);
+        let moving = store.clone();
+        let done = std::thread::spawn(move || moving.migrate(true));
+        while chain.items.lock().unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        store.unlock();
+        assert_eq!(store.why(), None);
+        answer.send(()).unwrap();
+        done.join().unwrap().unwrap();
     }
 
     /// The real keychain calls, on a keychain file of the test's own.

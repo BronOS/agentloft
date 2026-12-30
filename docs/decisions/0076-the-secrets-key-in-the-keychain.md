@@ -11,7 +11,8 @@ on a throwaway keychain: a second build was refused what the first had put there
 - **The sealed file's first line says where its key is**: `agentloft-secrets-1`, the key file; `agentloft-secrets-2` and an id, the
   keychain's item of that id. One rename puts the secrets and that line in place, so a move cut off anywhere leaves a store that
   opens, and no setting can disagree with the file. An older agentloft finds a file it does not know: locked, and untouched.
-- **A move makes a new key.** The old one opens nothing written from then on.
+- **A move makes a new key.** The old one opens nothing written from then on. It is deleted only once the new file is surely on
+  the disk; in doubt both keys stay.
 - **Only `aloft secrets migrate` moves it**, from the local shell (the capability `secrets.move`): not an agent, not a browser, not
   the desktop app's own page.
 - **Only a build signed with an Apple certificate may use the keychain** (`anchor apple generic`). Another says why not.
