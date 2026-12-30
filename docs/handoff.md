@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-29, 0.10.0: panes move along their split)
+# Handoff: what is next (2026-12-29, 0.10.1: black terminals)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -14,6 +14,13 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.10.1: black terminals
+
+- A tab switch draws on a new WebGL context, and the desktop app keeps `app.log` beside the daemon's log. The cause is not known yet:
+  `docs/backlog/terminals-black-in-the-app-until-settings.md`.
+
+By the owner's word no tests were run for this release, only the check that the packed app opens.
 
 ## 0.10.0: panes move along their split
 
