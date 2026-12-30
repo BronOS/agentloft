@@ -15,11 +15,12 @@ use crate::files::allowed::{self, Allowed, Found, Lost, Rule, Spot};
 use crate::files::beside::Near;
 use crate::files::openers::Offer;
 use crate::files::own::{self, Own};
-use crate::files::rules::{By, May, With};
+use crate::files::rules::{By, May, Rules, With};
 use crate::files::{self, BYTES_MAX, EDIT_MAX, Look, command, openers, rules};
 use crate::plugins::fence::Refusal;
 use crate::plugins::files::Stop;
 use crate::plugins::ports::Granted;
+use crate::plugins::record::PluginRecord;
 use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::{Open, State};
@@ -186,6 +187,10 @@ impl ByPlugin {
 /// The terminal it is opened from, and whether the person typed it there.
 type From = Option<(TerminalId, bool)>;
 
+/// Whether a program may be started for a file: `None` never, else if it says so right before the start, after all that
+/// was waited for.
+type Start<'a> = Option<&'a dyn Fn() -> bool>;
+
 /// The person's command to run for a file.
 struct Run<'a> {
     project: &'a ProjectId,
@@ -193,6 +198,7 @@ struct Run<'a> {
     argv: &'a [String],
     place: FilePlace,
     from: From,
+    start: Start<'a>,
 }
 
 /// What a program gets of the file: nothing while it is not there, or not the person's yes to its folder.
@@ -229,7 +235,7 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
     };
     let tabs = s.model.terminal_records();
     if let Some(id) = runs_for(&tabs, project, &new.launch, new.file.as_ref().expect("set above"))
-        && bring_up(s, call, project, id, run.from, true)?
+        && bring_up(s, call, project, id, run.from, run.start)?
     {
         return Ok(id);
     }
@@ -239,7 +245,7 @@ fn run(s: &State, call: &Call, run: Run<'_>) -> Result<TerminalId, HandlerError>
         return Err(LayoutError::Refused(LayoutRefusal::Full { cap: MAX_FILES as u32 }).into());
     }
     // Waits for one that is on its way out, and starts anew.
-    let (id, there) = s.open_by(call.identity.clone(), new)?;
+    let (id, there) = s.open_while(call.identity.clone(), new, &|| run.start.is_some_and(|may| may()))?;
     if let Some((from, typed)) = run.from.filter(|_| there) {
         s.records.file_opened_again(id, from, typed);
     }
@@ -252,30 +258,32 @@ fn runs(s: &State, id: TerminalId) -> bool {
 
 /// Whether its command ended with its tab still there. One that is only starting has not.
 fn has_ended(s: &State, id: TerminalId) -> bool {
-    s.is_dormant(id) || s.terminal(id).is_some_and(|live| live.exited().is_some())
+    let ended = s.is_dormant(id) || s.terminal(id).is_some_and(|live| live.exited().is_some());
+    #[cfg(test)]
+    tests::looked();
+    ended
 }
 
 /// Shows the terminal that has the file, started again if its command had ended; false when its tab is on its way out.
-/// Opened from a terminal it stays where it is, as a pane does. Without `start` one that has ended is left alone: false.
+/// Opened from a terminal it stays where it is, as a pane does. Without a `start` one that has ended is left alone: false.
 fn bring_up(
     s: &State,
     call: &Call,
     project: &ProjectId,
     id: TerminalId,
     from: From,
-    start: bool,
+    start: Start<'_>,
 ) -> Result<bool, HandlerError> {
-    if !start && has_ended(s, id) {
-        return Ok(false);
-    }
-    if !s.is_leaving(id)
-        && has_ended(s, id)
-        && let Err(e) = s.restart(id, s.appearance(call.connection))
-        // Else another window started it, or it closed, in this very moment.
-        && !s.is_leaving(id)
-        && has_ended(s, id)
-    {
-        return Err(e.into());
+    // Looked at once, so that one that ends after it is only shown.
+    if !s.is_leaving(id) && has_ended(s, id) {
+        let Some(may) = start else { return Ok(false) };
+        if let Err(e) = s.restart_while(id, s.appearance(call.connection), may)
+            // Else another window started it, or it closed, in this very moment.
+            && !s.is_leaving(id)
+            && has_ended(s, id)
+        {
+            return Err(e.into());
+        }
     }
     if s.is_leaving(id) {
         return Ok(false);
@@ -314,7 +322,7 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     }
     let show =
         Show { project: p.project, file, line: p.line, place: p.place, keep: p.keep, pane: p.pane, from, beside: None };
-    show_file(&s, &call, show, &offers, starts)
+    show_file(&s, &call, show, &offers, &s.file_panes.rules()?, starts.then_some(&|| true))
 }
 
 /// A file to show, found already.
@@ -332,11 +340,17 @@ struct Show {
     beside: Option<FileId>,
 }
 
-/// Shows a file with what the person has for its kind, of these `offers`, or brings it up where it is open. Only with
-/// `starts` does that run a program.
-fn show_file(s: &State, call: &Call, show: Show, offers: &[Offer], starts: bool) -> Result<FilesOpened, HandlerError> {
+/// Shows a file with what the person has for its kind by their `rules`, of these `offers`, or brings it up where it is
+/// open. Only as `start` says does that run a program.
+fn show_file(
+    s: &State,
+    call: &Call,
+    show: Show,
+    offers: &[Offer],
+    rules: &Rules,
+    start: Start<'_>,
+) -> Result<FilesOpened, HandlerError> {
     let Show { project, file, line, place, keep, pane, from, beside } = show;
-    let rules = s.file_panes.rules()?;
     // One from a terminal never covers what the person has in front, whatever its opener says: they may have gone on to
     // something else, and the window where they have not brings it up.
     let place = |own: FilePlace| if from.is_some() { FilePlace::Tab } else { place.unwrap_or(own) };
@@ -346,14 +360,14 @@ fn show_file(s: &State, call: &Call, show: Show, offers: &[Offer], starts: bool)
         let for_it = |t: &TerminalRecord| t.project == project && t.file.as_ref().is_some_and(|f| f.path == file.path);
         let running = s.model.terminal_records().into_iter().find(|t| for_it(t) && runs(s, t.id));
         if let Some(t) = running
-            && bring_up(s, call, &project, t.id, from, starts)?
+            && bring_up(s, call, &project, t.id, from, start)?
         {
             return Ok(FilesOpened::Terminal { terminal: t.id, path: file.path });
         }
-        let may = if starts { may(call, offers) } else { May::plugins(offers) };
-        match rules::pick(&rules, may, &file.path, file.text) {
+        let may = if start.is_some() { may(call, offers) } else { May::plugins(offers) };
+        match rules::pick(rules, may, &file.path, file.text) {
             (FileOpener::Command { argv }, own) => {
-                let it = Run { project: &project, file: &file, argv: &argv, place: place(own), from };
+                let it = Run { project: &project, file: &file, argv: &argv, place: place(own), from, start };
                 return Ok(FilesOpened::Terminal { terminal: run(s, call, it)?, path: file.path });
             }
             (FileOpener::System, _) => return Ok(FilesOpened::System { path: file.path }),
@@ -362,7 +376,7 @@ fn show_file(s: &State, call: &Call, show: Show, offers: &[Offer], starts: bool)
     }
     let (with, own) = match file.asks {
         Some(_) => (FileOpener::Card, FilePlace::Tab),
-        None => rules::pick(&rules, May::plugins(offers), &file.path, file.text),
+        None => rules::pick(rules, May::plugins(offers), &file.path, file.text),
     };
     let new = NewFile {
         project,
@@ -566,7 +580,9 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
         }
         With::Command(argv) => {
             // Started first: a program that is not there leaves the pane as it is, and is nobody's choice.
-            let terminal = run(&s, &call, Run { project: &project, file: &file, argv, place: p.place, from: None })?;
+            let start: Start<'_> = Some(&|| true);
+            let it = Run { project: &project, file: &file, argv, place: p.place, from: None, start };
+            let terminal = run(&s, &call, it)?;
             choose()?;
             if let Some(pane) = pane {
                 // Gone or another file's by now: nothing of this one is left to close.
@@ -656,8 +672,8 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
         let size = if folder { download::measure(&root, &path, &stop)? } else { kind.len() };
         let leaf = download::said(Path::new(&path).file_name().unwrap_or_default());
         let name = if folder { format!("{leaf}.zip") } else { leaf };
-        let kept = if outside { spot.folder.join(&path).display().to_string() } else { path.clone() };
         spot.path = path;
+        let kept = spot.kept().ok_or_else(|| refused(Refusal::BadPath))?;
         Ok(download::Wanted { project: p.project, path: kept, spot, name, folder, size, own: None })
     })
     .await?;
@@ -668,16 +684,14 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
     Ok(FilesDownloadResult { download, token, name, path })
 }
 
-/// Ends the project's downloads that its folders do not allow any more, all of them once the project is gone, and what
-/// was given out of pictures there.
+/// Ends the project's downloads that its folders do not allow any more, all of them once the project is gone. What was
+/// given out of open files and the pictures near them asks for itself ([`crate::transfers::Transfers::gives`]).
 pub fn end_downloads(s: &State, project: &ProjectId) {
     let folder = s.model.project(project).map(|p| p.folder);
     let allowed = s.folders.folders_of(project);
     s.transfers.downloads.taken_back(project, |wanted| {
         folder.as_ref().is_some_and(|folder| allowed::spot(folder, &allowed, &wanted.path).is_some())
     });
-    let panes: Vec<FileId> = s.file_panes.files_of(project).iter().map(|f| f.id).collect();
-    s.transfers.end_near(&panes, |spot| spot.still(&allowed));
 }
 
 /// The openers usable in some project.
@@ -777,6 +791,7 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
                 mark: look.mark.clone(),
                 length,
                 digest: look.digest,
+                page: None,
             };
             let token = s.transfers.offer(call.connection, &call.outbox, reading)?;
             let cut = length < look.mark.size;
@@ -793,29 +808,46 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
     })
 }
 
-/// The pane whose page asks about what lies near its file, that project's folder, and the folders allowed there. The
-/// page is a plugin's: it gets this because the person opened the file with it, whatever its manifest says (ADR 0079).
-fn near(
-    s: &State,
-    call: &Call,
-    file: FileId,
-    generation: u32,
-) -> Result<(FileInfo, PathBuf, Vec<Allowed>), HandlerError> {
-    windows_only(call)?;
-    let file = pane(s, file, generation)?;
-    // Near a file whose folder is not allowed is nothing, nor near one that a plugin keeps itself: it is in no folder.
-    spot(s, &file)?;
-    let (folder, allowed) = (project(s, &file.project)?.folder, s.folders.folders_of(&file.project));
-    Ok((file, folder, allowed))
+/// A pane whose page asks about what lies near its file.
+struct Asks {
+    file: FileInfo,
+    /// The page's plugin.
+    page: Arc<PluginRecord>,
+    /// Its project's.
+    folder: PathBuf,
+    allowed: Vec<Allowed>,
 }
 
-/// Looks near the pane's file, off the async workers and in one of the pane's places.
+/// The pane, for a window of the person's. The page is a plugin's: it gets this because the person opened the file with
+/// it, whatever its manifest says (ADR 0079), and while that plugin is on in the project. It holds for this moment alone:
+/// after anything that was waited for, and right before something takes effect, it is asked again.
+fn near(s: &State, call: &Call, file: FileId, generation: u32) -> Result<Asks, HandlerError> {
+    windows_only(call)?;
+    let file = pane(s, file, generation)?;
+    if !s.transfers.shows(&call.outbox, &file) {
+        // Its device was removed, or its window went away.
+        return Err(HandlerError(WireError::new(ErrorCode::Refused, "this window may not use that file any more")));
+    }
+    // Near a file whose folder is not allowed is nothing, nor near one that a plugin keeps itself: it is in no folder.
+    spot(s, &file)?;
+    let page = openers::page(&s.plugins, &file.project, &file.opener).ok_or_else(|| {
+        HandlerError(WireError::new(ErrorCode::Refused, "only the page of a plugin that is on here may ask for that"))
+    })?;
+    let (folder, allowed) = (project(s, &file.project)?.folder, s.folders.folders_of(&file.project));
+    Ok(Asks { file, page, folder, allowed })
+}
+
+/// Looks near the pane's file, off the async workers and in one of the pane's places. That may be long to wait for, so
+/// what the page may see is asked after it.
 async fn look_near<R: Send + 'static>(
     s: &State,
-    (file, folder, allowed): (FileInfo, PathBuf, Vec<Allowed>),
+    call: &Call,
+    pane: (FileId, u32),
     look: impl FnOnce(Near<'_>) -> R + Send + 'static,
 ) -> Result<R, HandlerError> {
-    let (fence, place) = (s.transfers.fence.clone(), s.near.place(file.id, |id| s.file_panes.file(id).is_some()).await);
+    let place = s.near.place(pane.0).await;
+    let Asks { file, folder, allowed, .. } = near(s, call, pane.0, pane.1)?;
+    let fence = s.transfers.fence.clone();
     on_disk(move || {
         let _place = place;
         Ok(look(Near::of(&*fence, &folder, &allowed, &file.path)))
@@ -824,23 +856,27 @@ async fn look_near<R: Send + 'static>(
 }
 
 async fn beside(s: Arc<State>, call: Call, p: FilesBesideParams) -> Result<FilesBesideResult, HandlerError> {
-    let near = near(&s, &call, p.file, p.generation)?;
+    near(&s, &call, p.file, p.generation)?;
     if p.paths.len() > BESIDE_MAX {
         return Err(HandlerError::bad_params(format!("at most {BESIDE_MAX} paths at once")));
     }
-    s.near.ask(p.file, |id| s.file_panes.file(id).is_some())?;
-    let there = look_near(&s, near, move |near| p.paths.iter().map(|path| near.find(path).is_some()).collect());
-    Ok(FilesBesideResult { there: there.await? })
+    s.near.ask(p.file)?;
+    let look = move |near: Near<'_>| -> Vec<Option<Spot>> {
+        p.paths.iter().map(|path| near.find(path).map(|(spot, _)| spot)).collect()
+    };
+    let found = look_near(&s, &call, (p.file, p.generation), look).await?;
+    let allowed = near(&s, &call, p.file, p.generation)?.allowed;
+    Ok(FilesBesideResult { there: found.iter().map(|f| f.as_ref().is_some_and(|f| f.still(&allowed))).collect() })
 }
 
 async fn picture(s: Arc<State>, call: Call, p: FilesPictureParams) -> Result<FilesPictureResult, HandlerError> {
-    let near = near(&s, &call, p.file, p.generation)?;
-    let file = near.0.clone();
+    let file = near(&s, &call, p.file, p.generation)?.file;
     // Before the look: who has no room for a token does not get the disk read for one.
     s.transfers.room_near(call.connection)?;
-    let got = look_near(&s, near, move |near| near.picture(&p.path)).await?;
+    let got = look_near(&s, &call, (p.file, p.generation), move |near| near.picture(&p.path)).await?;
+    let allowed = near(&s, &call, p.file, p.generation)?.allowed;
     // One word for all of it: why there is none would say what is there.
-    let got = got.ok_or_else(|| refused(Refusal::NotFound))?;
+    let got = got.filter(|got| got.spot.still(&allowed)).ok_or_else(|| refused(Refusal::NotFound))?;
     let (kind, length) = (got.kind, got.mark.size);
     let reading = Reading {
         file: file.id,
@@ -850,35 +886,40 @@ async fn picture(s: Arc<State>, call: Call, p: FilesPictureParams) -> Result<Fil
         mark: got.mark,
         length,
         digest: got.digest,
+        page: Some(Arc::downgrade(&s)),
     };
     let token = s.transfers.offer_near(call.connection, &call.outbox, reading)?;
-    // Its folder may have been taken back while it was looked at.
-    end_downloads(&s, &file.project);
     Ok(FilesPictureResult { token, length: u32::try_from(length).expect("within 20 MiB"), kind })
 }
 
 /// `files.follow`: the person clicked a link in a plugin's page. Whatever the plugin may do with the project's files,
 /// it gets by this no more than its manifest names (design 020, section 4).
 async fn follow(s: Arc<State>, call: Call, p: FilesFollowParams) -> Result<FilesFollowed, HandlerError> {
-    let near = near(&s, &call, p.file, p.generation)?;
-    let from = near.0.clone();
-    let no_page = || HandlerError(WireError::new(ErrorCode::Refused, "only a plugin's page has links to follow"));
-    let FileOpener::Plugin { plugin, .. } = &from.opener else { return Err(no_page()) };
-    let record = s.plugins.registry.record(plugin).filter(|r| r.on.contains(&from.project)).ok_or_else(no_page)?;
-    let starts = record.rights.protocol.contains(&ProtocolRight::TerminalsOpen);
+    let from = near(&s, &call, p.file, p.generation)?.file;
     let (makes, foreign) = (openers::writes(&s.plugins, &from.opener), openers::foreign(&from.opener));
     let look =
         move |near: Near<'_>| near.linked(&p.path).ok_or_else(|| makes.then(|| near.makes(&p.path, foreign)).flatten());
-    let linked = match look_near(&s, near, look).await? {
-        Ok(linked) => linked,
+    let linked = look_near(&s, &call, (p.file, p.generation), look).await?;
+    // Read before the last look at what may be done: nothing is waited for between that and what comes of it.
+    let (mut offers, rules) = (openers::offers(&s.plugins, &from.project), s.file_panes.rules()?);
+    // While the disk was asked the page may have moved on, its plugin may have lost a right, and the person may have taken
+    // a folder back: a command would get the file's path.
+    let Asks { file: from, page, allowed, .. } = near(&s, &call, p.file, p.generation)?;
+    let starts = |page: &PluginRecord| page.rights.protocol.contains(&ProtocolRight::TerminalsOpen);
+    let linked = match linked {
+        Ok(linked) if linked.spot.still(&allowed) => linked,
+        Ok(_) => return Ok(FilesFollowed::Missing { makes: None }),
         Err(makes) => return Ok(FilesFollowed::Missing { makes }),
     };
-    // The page may have moved on while the disk was asked.
-    pane(&s, p.file, p.generation)?;
-    let mut offers = openers::offers(&s.plugins, &from.project);
+    let is_own = |o: &Offer| matches!(&from.opener, FileOpener::Plugin { plugin, .. } if o.plugin == *plugin);
     // Its own only for a kind it names, by the name of the file itself and no link's, and never for what can make
     // something run. `*` names nothing: a page's click would open `.env` for it.
-    offers.retain(|o| o.plugin != *plugin || (!linked.runs && rules::names_kind(o, &linked.found.path)));
+    offers.retain(|o| !is_own(o) || (!linked.runs && rules::names_kind(o, &linked.found.path)));
+    // A command may have to wait for the one before it to end: all of it is asked once more right before it starts.
+    let still = || {
+        let now = near(&s, &call, p.file, p.generation);
+        now.is_ok_and(|now| starts(&now.page) && linked.spot.still(&now.allowed))
+    };
     let show = Show {
         project: from.project,
         file: linked.found,
@@ -889,7 +930,12 @@ async fn follow(s: Arc<State>, call: Call, p: FilesFollowParams) -> Result<Files
         from: None,
         beside: p.split.then_some(from.id),
     };
-    Ok(FilesFollowed::Opened { opened: show_file(&s, &call, show, &offers, starts)? })
+    let opened = show_file(&s, &call, show, &offers, &rules, if starts(&page) { Some(&still) } else { None });
+    if opened.is_err() {
+        // The page's own end is told as that.
+        near(&s, &call, p.file, p.generation)?;
+    }
+    Ok(FilesFollowed::Opened { opened: opened? })
 }
 
 /// Refuses for a page that only shows its file. The windows see to it that such a page saves nothing; this is the same
@@ -903,10 +949,24 @@ fn only_with_write(s: &State, file: &FileInfo) -> Result<(), WireError> {
 
 /// `files.make`: the file a link leads to, after the person said yes to its path.
 async fn make(s: Arc<State>, call: Call, p: FilesMakeParams) -> Result<FilesMakeResult, HandlerError> {
-    let near = near(&s, &call, p.file, p.generation)?;
-    only_with_write(&s, &near.0)?;
-    let foreign = openers::foreign(&near.0.opener);
-    let made = look_near(&s, near, move |near| near.make(&p.path, &p.makes, foreign)).await?;
+    let file = near(&s, &call, p.file, p.generation)?.file;
+    only_with_write(&s, &file)?;
+    let foreign = openers::foreign(&file.opener);
+    // Asked again right before it is made. A file of the project is all it may be, so no allowed folder counts here. The
+    // disk may answer long after the caller was told `timeout`, or gave up: nothing is made then.
+    let waits = Arc::new(());
+    let (state, outbox, waited) = (s.clone(), call.outbox.clone(), Arc::downgrade(&waits));
+    let may = move || {
+        let writes = || openers::page_writes(&state.plugins, &file.project, &file.opener);
+        waited.strong_count() > 0 && state.transfers.shows(&outbox, &file) && writes()
+    };
+    let make = move |near: Near<'_>| near.make(&p.path, &p.makes, foreign, &may);
+    let made = look_near(&s, &call, (p.file, p.generation), make).await?;
+    drop(waits);
+    if made == Err(Refusal::Stale) {
+        // The page's own end is told as that.
+        only_with_write(&s, &near(&s, &call, p.file, p.generation)?.file)?;
+    }
     let path = made.map_err(|why| {
         let mut e = refused(why);
         match why {
@@ -929,12 +989,15 @@ async fn add_picture(
     call: Call,
     p: FilesAddPictureParams,
 ) -> Result<FilesAddPictureResult, HandlerError> {
-    let (file, root, _) = near(&s, &call, p.file, p.generation)?;
+    let Asks { file, folder: root, .. } = near(&s, &call, p.file, p.generation)?;
     only_with_write(&s, &file)?;
     let foreign = openers::foreign(&file.opener);
-    let adding = Adding { file, root, name: p.name, size: p.size, foreign };
+    let state = Arc::downgrade(&s);
+    let adding = Adding { file, root, name: p.name, size: p.size, foreign, state };
     let (fence, check) = (s.transfers.fence.clone(), adding.clone());
     on_disk(move || check.may_begin(&*fence)).await?;
+    // The disk was waited for. Saving asks all of it once more.
+    only_with_write(&s, &near(&s, &call, p.file, p.generation)?.file)?;
     Ok(FilesAddPictureResult { token: s.transfers.expect_picture(call.connection, &call.outbox, adding)? })
 }
 
@@ -942,6 +1005,7 @@ async fn add_picture(
 pub(crate) fn panes_changed(s: &State) {
     s.plugins.views.files_changed();
     s.transfers.watching.sweep();
+    s.near.keep(|id| s.file_panes.file(id).is_some());
 }
 
 /// `files.save` of a file a plugin keeps itself.

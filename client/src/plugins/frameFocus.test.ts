@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { acts } from './gesture.ts'
-import { crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
+import { ACTIVE_MS, acts } from './gesture.ts'
+import { actedIn, crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -28,66 +28,253 @@ function pageTakesFocus() {
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
 
-describe('the act that brought a page the keys is none in that page', () => {
+/** WebKit marks the frame as pressed; `late`: this window hears of it with the next drawing. */
+const marks = (f: HTMLElement) => f.dispatchEvent(Object.assign(new Event('animationstart', { bubbles: true }), { animationName: 'al-pressed' }))
+/** What came of the act used it up. */
+const used = () => {
+  acts.spend()
+  vi.advanceTimersByTime(100)
+}
+
+describe('an act that was surely made in this page (Safari: elsewhere the browser says it with the message)', () => {
   const word = { isActive: false }
+  let other: HTMLIFrameElement
+  let button: HTMLButtonElement
   beforeEach(() => {
-    vi.useRealTimers()
-    frame.setAttribute('sandbox', 'allow-scripts')
     Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
     HTMLInputElement.prototype.showPicker = () => void (word.isActive = false)
+    for (const f of [frame, (other = document.createElement('iframe'))]) f.setAttribute('sandbox', 'allow-scripts')
+    frame.after(other)
+    button = document.body.appendChild(document.createElement('button'))
+    // The clock of each test is its own.
+    acts.spend()
+    // This window has seen the pointer over a page, as it always does where it can.
+    over(other)
+    over(button)
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
   })
   afterEach(() => {
+    vi.unstubAllGlobals()
     word.isActive = false
     acts.spend()
     Reflect.deleteProperty(navigator, 'userActivation')
     Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
   })
-  const follow = () => acts.follow(word.isActive)
-  /** What the page is told of its focus, and asks for at once. */
-  const asOnFocus = (move: () => void) => {
-    const got: boolean[] = []
-    const ask = () => void (document.activeElement === frame && got.push(follow()))
-    frame.addEventListener('focus', ask)
+  /** A click in a page. `quick`: over before the frame was drawn as pressed. */
+  const clicks = (f: HTMLElement, { quick = false, focus = true } = {}) => {
+    over(f)
     word.isActive = true
-    move()
-    frame.removeEventListener('focus', ask)
-    return [...got, follow()]
+    if (focus) {
+      f.focus()
+      window.dispatchEvent(new FocusEvent('blur'))
+    }
+    if (!quick) marks(f)
+    vi.advanceTimersByTime(20)
   }
+  /** A press on core's own button. */
+  const core = (kind: 'mouse' | 'touch' = 'mouse') => {
+    over(button)
+    word.isActive = true
+    pointer('pointerdown', kind, button)
+    pointer('pointerup', kind, button)
+    button.click()
+  }
+  const both = () => [actedIn(frame), actedIn(other)]
 
-  it('a click on its tab, a dialog that closes, or Tab', () => {
-    expect(asOnFocus(() => giveFrameFocus(frame))).toEqual([false, false])
-    word.isActive = true
-    expect(follow(), 'the next click').toBe(true)
+  it('a click there, slow or quick, also right after a click on a tab, or in the page beside', () => {
+    core()
+    giveFrameFocus(frame)
+    expect(both(), 'the tab').toEqual([false, false])
+    clicks(frame)
+    expect(both()).toEqual([true, false])
+    used()
+    clicks(other)
+    expect(both()).toEqual([false, true])
+    used()
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
     term.focus()
-    expect(asOnFocus(() => frame.focus()).at(-1)).toBe(false)
-    acts.spend()
+    clicks(frame, { quick: true })
+    expect(both()).toEqual([true, false])
+  })
+
+  it('a click there after a dialog closed, which gave the keys to a page', () => {
+    button.focus()
+    core()
+    used()
+    giveFrameFocus(frame)
+    clicks(frame)
+    expect(both()).toEqual([true, false])
+  })
+
+  it('a click that leaves the keys where they are, as one on a button of an editor’s bar', () => {
+    clicks(other)
+    used()
+    clicks(frame, { focus: false })
+    expect(both()).toEqual([true, false])
+  })
+
+  it('a key there, once the click that brought the keys is over; not one in the page beside', () => {
+    core()
+    giveFrameFocus(frame)
+    expect(both()).toEqual([false, false])
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
+    expect(both()).toEqual([true, false])
+    // The mouse went over the page beside: where it may have been pressed too quickly to see, the person is asked.
+    word.isActive = false
+    over(other)
+    word.isActive = true
+    expect(both()).toEqual([false, false])
+  })
+
+  it('no act at all is none', () => {
+    clicks(frame)
+    word.isActive = false
+    expect(both()).toEqual([false, false])
+  })
+
+  it('attack: a page takes the keys while the person types here, before the guard has judged it', () => {
     term.focus()
     word.isActive = true
-    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
-    // As browsers do it: the element is the active one, and this window hears of it only by its own blur.
-    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(frame)
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))
+    frame.focus()
     window.dispatchEvent(new FocusEvent('blur'))
-    expect([word.isActive, follow()]).toEqual([false, false])
-    vi.restoreAllMocks()
+    expect([document.activeElement === frame, actedIn(frame)]).toEqual([true, false])
+    vi.advanceTimersByTime(20)
+    expect(actedIn(frame)).toBe(false)
   })
 
-  it('keys given a second time take nothing from a click made there since', () => {
-    giveFrameFocus(frame)
-    word.isActive = true
-    giveFrameFocus(frame)
-    expect(follow()).toBe(true)
+  it('attack: a press there is not the last act once the person did something here, though nothing came of it', () => {
+    for (const act of [() => core(), () => term.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))]) {
+      clicks(frame)
+      expect(both()).toEqual([true, false])
+      vi.advanceTimersByTime(1000)
+      word.isActive = true
+      act()
+      // The page only now follows its link.
+      vi.advanceTimersByTime(500)
+      expect(both()).toEqual([false, false])
+      used()
+      vi.advanceTimersByTime(ACTIVE_MS + 1)
+    }
+    // The next press there is an act there again.
+    clicks(frame)
+    expect(both()).toEqual([true, false])
   })
 
-  it('a press in the page that had them, on its way still, counts there once the keys are back', () => {
-    const tree = document.createElement('iframe')
-    frame.before(tree)
-    giveFrameFocus(tree)
-    over(tree)
+  it('attack: a press there is not the last act once the pointer or the keys went to another page, where this window sees none', () => {
+    for (const [what, goes] of [
+      ['a click too quick to see', () => clicks(other, { quick: true })],
+      ['the pointer', () => over(other)],
+      ['the keys, by that page’s word', () => saysHere(other, true)],
+    ] as const) {
+      term.focus()
+      clicks(frame)
+      saysHere(frame, true)
+      expect(both(), what).toEqual([true, false])
+      vi.advanceTimersByTime(1000)
+      goes()
+      word.isActive = true
+      // The first page only now follows its link.
+      vi.advanceTimersByTime(500)
+      expect(actedIn(frame), what).toBe(false)
+      used()
+      vi.advanceTimersByTime(ACTIVE_MS + 1)
+    }
+  })
+
+  it('attack: the end of a key pressed here is none in the page under the pointer, in an engine that speaks of it anew', () => {
+    const key = (type: 'keydown' | 'keyup') => {
+      word.isActive = true
+      term.dispatchEvent(new KeyboardEvent(type, { key: 'x', bubbles: true }))
+    }
+    term.focus()
+    over(frame)
+    key('keydown')
+    vi.advanceTimersByTime(100)
+    key('keyup')
+    // Five seconds after the one, and not yet after the other.
+    vi.advanceTimersByTime(ACTIVE_MS - 50)
+    expect(both()).toEqual([false, false])
+    // Nor where the key was used up before it went up.
+    key('keydown')
+    used()
+    key('keyup')
+    expect(both()).toEqual([false, false])
+  })
+
+  it.each(['mouse', 'touch'] as const)('attack: a page takes the keys after a press on core’s own control (%s), and the guard lets it', (kind) => {
+    core(kind)
+    over(frame)
+    pageTakesFocus()
+    expect([document.activeElement === frame, actedIn(frame)]).toEqual([true, false])
+    // Nor when it had them, pressed a moment before.
+    used()
+    clicks(frame)
+    used()
+    core(kind)
+    pageTakesFocus()
+    over(frame)
+    expect(actedIn(frame)).toBe(false)
+  })
+
+  it('attack: a page takes the keys from another in which the person clicks or types', () => {
+    clicks(other)
+    frame.focus()
+    expect(both()).toEqual([false, true])
+    used()
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
+    other.focus()
+    // Typing there, the pointer left over the one that takes the keys.
+    over(frame)
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
     word.isActive = true
+    frame.focus()
+    window.dispatchEvent(new FocusEvent('blur'))
+    vi.advanceTimersByTime(20)
+    expect(actedIn(frame)).toBe(false)
+  })
+
+  it('attack: a page that says that it has the keys when it has not, in a browser that stays on its frame', () => {
     giveFrameFocus(frame)
-    expect(follow()).toBe(false)
-    expect(crossed(tree, performance.now())).toBe(true)
-    expect(follow()).toBe(true)
+    saysHere(frame, true)
+    vi.advanceTimersByTime(ACTIVE_MS + 1)
+    // Safari: the document stays on the first, whatever is pressed.
+    clicks(other, { focus: false })
+    saysHere(other, true)
+    expect(document.activeElement).toBe(frame)
+    expect(both()).toEqual([false, true])
+    used()
+    // Typing in the second, with the pointer back over the first, and also when the click there was too quick to see.
+    for (const quick of [false, true]) {
+      clicks(other, { focus: false, quick })
+      used()
+      over(frame)
+      vi.advanceTimersByTime(ACTIVE_MS + 1)
+      word.isActive = true
+      expect(actedIn(frame), String(quick)).toBe(false)
+      word.isActive = false
+    }
+  })
+
+  it('one press is for one: a mark that comes after what was done for it is of the same press', () => {
+    term.focus()
+    clicks(frame, { quick: true })
+    expect(actedIn(frame)).toBe(true)
+    acts.spend()
+    marks(frame)
+    core()
+    expect(actedIn(frame)).toBe(false)
+  })
+
+  it('with a finger nothing is sure but what the engine marks: this window sees no tap in a page', () => {
+    off?.()
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    off = guardFrameFocus()
+    over(frame)
+    clicks(frame, { quick: true })
+    expect(actedIn(frame)).toBe(false)
+    clicks(frame)
+    expect(actedIn(frame)).toBe(true)
   })
 })
 

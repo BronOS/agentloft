@@ -38,6 +38,8 @@ pub const RESTORE_AT_ONCE: usize = 4;
 
 /// What `terminal.open` answers once the daemon has begun to exit.
 pub const SHUTTING_DOWN: &str = "the daemon is shutting down";
+/// [`State::open_while`], [`State::restart_while`].
+const NOT_ANY_MORE: &str = "it may not be opened any more";
 
 /// What a start answers whose tab was closed, or whose project was removed, while it started.
 pub const CLOSED: &str = "terminal closed";
@@ -415,6 +417,7 @@ impl State {
         let transfers = Arc::new(crate::transfers::Transfers::new(
             plugins.fence.clone(),
             file_panes.clone(),
+            folders.clone(),
             save_temps,
             fanout.clone(),
         ));
@@ -555,6 +558,17 @@ impl State {
 
     /// [`State::open_at`] for `by`. An agent's tab opens through its adapter (`crate::agents::start::open`), never here.
     pub fn open_by(&self, by: Identity, open: Open) -> Result<(TerminalId, bool), HandlerError> {
+        self.open_while(by, open, &|| true)
+    }
+
+    /// [`State::open_by`], where the program is started only if `may` still says so: asked right before it starts, when
+    /// nothing is waited for any more.
+    pub fn open_while(
+        &self,
+        by: Identity,
+        open: Open,
+        may: &dyn Fn() -> bool,
+    ) -> Result<(TerminalId, bool), HandlerError> {
         let Open { project, launch, title, frame_title, at, entry, size, colours, cwd, name: _, mode: _, file } = open;
         if let Launch::Agent { agent, .. } = &launch {
             return Err(HandlerError::failed(format!("the agent {} opens through its adapter", agent.0)));
@@ -606,7 +620,8 @@ impl State {
             if size.is_none() {
                 self.sizeless.lock().expect("sizeless lock").insert(id);
             }
-            let started = self.spawn(&record, dir.clone(), (viewport, colours), 1).and_then(|live| self.register(live));
+            let started =
+                self.spawn(&record, dir.clone(), (viewport, colours), 1, may).and_then(|live| self.register(live));
             if let Err(e) = started {
                 self.sizeless.lock().expect("sizeless lock").remove(&id);
                 let _ = self.records.remove_terminal(id);
@@ -757,7 +772,8 @@ impl State {
         };
         let id = record.id;
         // No tab is left that never ran: a failed start removes the record it was given.
-        let started = self.spawn(&record, dir, ((cols, rows), colours), 1).and_then(|live| self.register(live));
+        let started =
+            self.spawn(&record, dir, ((cols, rows), colours), 1, &|| true).and_then(|live| self.register(live));
         if let Err(e) = started {
             let _ = self.records.remove_terminal(id);
             return Err(e);
@@ -766,13 +782,15 @@ impl State {
         Ok(id)
     }
 
-    /// Starts a process for the tab, with its agent token, as run `run`. Not registered yet.
+    /// Starts a process for the tab, with its agent token, as run `run`, if `may` says so once all that has to be looked
+    /// for on the disk was. Not registered yet.
     pub(crate) fn spawn(
         &self,
         tab: &crate::ports::TerminalRecord,
         dir: PathBuf,
         ((cols, rows), colours): ((u16, u16), Colours),
         run: u32,
+        may: &dyn Fn() -> bool,
     ) -> Result<Arc<Live>, String> {
         // Never through a shell but the person's own for their own line (ADR 0062): the argv reaches the program as given.
         let argv = match &tab.launch {
@@ -790,6 +808,9 @@ impl State {
             let path = crate::agents::bin::without_relative(path);
             crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir, &path)?;
             extra.push(("PATH".to_string(), path));
+        }
+        if !may() {
+            return Err(NOT_ANY_MORE.into());
         }
         self.spawn_program(tab.id, &tab.project, argv, extra, dir, ((cols, rows), colours), run)
     }
@@ -992,6 +1013,16 @@ impl State {
     /// its folder is back. The earlier run's leftovers are killed and its viewers dropped; clients attach to the new
     /// run when they see its number.
     pub fn restart(&self, id: TerminalId, colours: Option<Colours>) -> Result<u32, String> {
+        self.restart_while(id, colours, &|| true)
+    }
+
+    /// [`State::restart`], if `may` still says so right before the program starts, as in [`State::open_while`].
+    pub fn restart_while(
+        &self,
+        id: TerminalId,
+        colours: Option<Colours>,
+        may: &dyn Fn() -> bool,
+    ) -> Result<u32, String> {
         let _one = self.restarting.lock().expect("restart lock");
         let record = self.model.terminal_records().into_iter().find(|r| r.id == id).ok_or("terminal closed")?;
         let old = self.terminal(id);
@@ -1015,7 +1046,7 @@ impl State {
         // The restarting client's colours, else the earlier run's.
         let colours = colours.or_else(|| old.as_ref().map(|l| l.terminal.colours())).unwrap_or_default();
         let next = run.wrapping_add(1).max(1);
-        let live = self.spawn(&record, dir, (size, colours), next)?;
+        let live = self.spawn(&record, dir, (size, colours), next, may)?;
         // The earlier program's title goes before the new run's title watcher starts, so it never wipes the new one.
         self.records.clear_program_title(id);
         // Refused, and the new run killed, if the tab was closed or its project removed meanwhile: that close
@@ -1638,7 +1669,7 @@ mod tests {
         let f = fake(&["p1"], FakeScript { ignore_hangup: true, ..FakeScript::default() });
         // Started before the flag flipped, registered after it: an open racing the shutdown.
         let tab = f.state.records.create_tab(&p1(), Launch::Shell, None, &owner()).unwrap();
-        let live = f.state.spawn(&tab, PathBuf::from("/"), ((80, 24), Colours::default()), 1).unwrap();
+        let live = f.state.spawn(&tab, PathBuf::from("/"), ((80, 24), Colours::default()), 1, &|| true).unwrap();
         let started = tokio::time::Instant::now();
         f.state.shutting_down.store(true, Ordering::SeqCst);
         assert_eq!(f.state.register(live.clone()), Err(SHUTTING_DOWN.into()));

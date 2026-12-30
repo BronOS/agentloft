@@ -217,13 +217,14 @@ fn what_lies_near_a_file_is_found() {
     }
 }
 
-/// Whatever comes between the look and the making: nothing is written over, and nothing stays outside.
+/// Whatever comes between the look and the making: nothing is written over, and nothing of anybody's is deleted.
 #[test]
 fn a_file_is_made_only_where_nothing_is() {
     let w = World::new();
     let project = w.base.join("p");
     let make = |asked: &str, meanwhile: &mut dyn FnMut(Step)| {
-        Near::of(&*w.fence, &project, &w.allowed, "docs/a.md").make_while(asked, "docs/new.md", true, meanwhile)
+        let near = Near::of(&*w.fence, &project, &w.allowed, "docs/a.md");
+        near.make_while(asked, "docs/new.md", true, &|| true, meanwhile)
     };
     let new = w.base.join("p/docs/new.md");
     let theirs = make("new.md", &mut |step| {
@@ -240,24 +241,42 @@ fn a_file_is_made_only_where_nothing_is() {
     });
     assert_eq!((link, w.base.join("no/made").exists()), (Err(Refusal::Exists), false));
     fs::remove_file(&new).unwrap();
-    // The folder is moved out of the project, before the file is made and after.
-    for (at, typed) in [(Step::Looked, false), (Step::Made, false), (Step::Made, true)] {
+    // The folder is moved out of the project, before the file is made and after. The empty file stays there then: what
+    // others put in its place in that moment may be as empty.
+    for (at, left) in
+        [(Step::Looked, None), (Step::Checked, Some("")), (Step::Made, Some("")), (Step::Made, Some("typed"))]
+    {
         let moved = make("new.md", &mut |step| {
             if step == at {
-                if typed {
-                    fs::write(&new, "typed").unwrap();
+                if let Some(text) = left.filter(|text| !text.is_empty()) {
+                    fs::write(&new, text).unwrap();
                 }
                 fs::rename(w.base.join("p/docs"), w.base.join("no/docs")).unwrap();
                 symlink(w.base.join("no/docs"), w.base.join("p/docs")).unwrap();
             }
         });
         assert_eq!(moved, Err(Refusal::Stale));
-        let left = fs::read_to_string(w.base.join("no/docs/new.md")).ok();
-        assert_eq!(left.as_deref(), typed.then_some("typed"), "only what somebody wrote into it stays");
+        let there = fs::read_to_string(w.base.join("no/docs/new.md")).ok();
+        assert_eq!(there.as_deref(), left, "{at:?}");
         fs::remove_file(w.base.join("p/docs")).unwrap();
         fs::rename(w.base.join("no/docs"), w.base.join("p/docs")).unwrap();
+        let _ = fs::remove_file(&new);
     }
-    fs::remove_file(&new).unwrap();
+    // A link on its way is turned: before the last look nothing is made, after it the file has the path that was shown.
+    fs::create_dir(w.base.join("p/other")).unwrap();
+    for (at, made) in [(Step::Looked, false), (Step::Checked, true), (Step::Made, true)] {
+        w.link("p/docs/there", "../docs");
+        let got = make("there/new.md", &mut |step| {
+            if step == at {
+                fs::remove_file(w.base.join("p/docs/there")).unwrap();
+                w.link("p/docs/there", "../other");
+            }
+        });
+        let shown = if made { Ok("docs/new.md".into()) } else { Err(Refusal::Stale) };
+        assert_eq!((got, new.exists(), w.base.join("p/other/new.md").exists()), (shown, made, false), "{at:?}");
+        fs::remove_file(w.base.join("p/docs/there")).unwrap();
+        let _ = fs::remove_file(&new);
+    }
     // The link on its way leads elsewhere than it did when the person was asked.
     let elsewhere = make("/new.md", &mut |step| panic!("{step:?}"));
     assert_eq!((elsewhere, w.base.join("p/new.md").exists()), (Err(Refusal::Stale), false));
@@ -334,7 +353,7 @@ proptest! {
             let asked = format!("{}{}", if *whole { "/" } else { "" }, names.join("/"));
             let near = Near::of(&*w.fence, &project, &w.allowed, &from);
             if let Some(made) = near.makes(&asked, true) {
-                let got = near.make(&asked, &made, true);
+                let got = near.make(&asked, &made, true, &|| true);
                 prop_assert_eq!(got.as_ref(), Ok(&made), "{} from {} is made where it was said", asked, from);
                 let at = project.join(&made);
                 let folder = at.parent().unwrap();
@@ -362,18 +381,18 @@ async fn a_pane_asks_so_often_and_not_more() {
     let turns = Turns::default();
     let (one, two) = (FileId(1), FileId(2));
     for _ in 0..ASKS {
-        turns.ask(one, |_| true).unwrap();
+        turns.ask(one).unwrap();
     }
-    let wait = turns.ask(one, |_| true).unwrap_err();
+    let wait = turns.ask(one).unwrap_err();
     assert_eq!((wait.code, wait.retry_ms), (agentloft_protocol::ErrorCode::Limited, Some(1000 / ASKS_A_SECOND)));
-    turns.ask(two, |_| true).unwrap();
+    turns.ask(two).unwrap();
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     for _ in 0..ASKS_A_SECOND {
-        turns.ask(one, |_| true).unwrap();
+        turns.ask(one).unwrap();
     }
-    assert!(turns.ask(one, |_| true).is_err());
+    assert!(turns.ask(one).is_err());
     // What is kept of a pane goes with it.
-    turns.ask(two, |id| id != one).unwrap();
+    turns.keep(|id| id != one);
     assert_eq!(turns.panes(), [two]);
 }
 
@@ -383,11 +402,11 @@ async fn a_pane_has_so_many_lookups_at_once() {
     let turns = Turns::default();
     let mut held = Vec::new();
     for _ in 0..AT_ONCE {
-        held.push(turns.place(FileId(1), |_| true).await);
+        held.push(turns.place(FileId(1)).await);
     }
     let soon = std::time::Duration::from_millis(20);
-    assert!(tokio::time::timeout(soon, turns.place(FileId(1), |_| true)).await.is_err());
-    assert!(tokio::time::timeout(soon, turns.place(FileId(2), |_| true)).await.is_ok(), "another's are its own");
+    assert!(tokio::time::timeout(soon, turns.place(FileId(1))).await.is_err());
+    assert!(tokio::time::timeout(soon, turns.place(FileId(2))).await.is_ok(), "another's are its own");
     held.pop();
-    assert!(tokio::time::timeout(soon, turns.place(FileId(1), |_| true)).await.is_ok());
+    assert!(tokio::time::timeout(soon, turns.place(FileId(1))).await.is_ok());
 }

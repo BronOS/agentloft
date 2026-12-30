@@ -5,9 +5,10 @@ import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { Approve, JsonValue, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { why } from '../../context.ts'
+import { ArmedButton } from '../../ui/armed.tsx'
 import { Dialog } from '../../ui/dialog.tsx'
 import { Notice } from '../../ui/kit.tsx'
-import { ArmedButton, PermList } from './Permissions.tsx'
+import { PermList } from './Permissions.tsx'
 import type { Permission, PluginApi } from './shapes.ts'
 
 export type GrantConfirm = ((what: Extract<Approve, { kind: 'settingsGrant' }>) => Promise<string | null>) | null

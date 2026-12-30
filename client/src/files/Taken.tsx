@@ -3,6 +3,7 @@
 import type { TakenName } from '@agentloft/sdk/protocol.gen.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { plainName } from '../context.ts'
+import { ArmedButton } from '../ui/armed.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { parts } from './names.ts'
 
@@ -36,11 +37,7 @@ export function Taken({
   const [none] = useState(() => () => onAnswer(null))
   useEnd(signal, none)
   const { dir, name: called } = parts(name.path)
-  const button = (choice: Choice, words: string, primary = false) => (
-    <button type="button" className={primary ? 'al-primary' : undefined} {...(primary ? { 'data-autofocus': true } : {})} onClick={() => onAnswer({ choice, all })}>
-      {words}
-    </button>
-  )
+  const on = (choice: Choice) => ({ onClick: () => onAnswer({ choice, all }) })
   // Its own folder in the upload, after the one they all go to; the project's own folder has only a name.
   const inside = dir === '' ? to : plainName(to.endsWith('/') ? `${to}${dir}` : dir)
   return (
@@ -51,9 +48,17 @@ export function Taken({
       width={440}
       foot={
         <>
-          {button('skip', 'Skip')}
-          {name.replace ? button('replace', 'Replace') : null}
-          {button('both', 'Keep both', true)}
+          <button type="button" {...on('skip')}>
+            Skip
+          </button>
+          {name.replace ? (
+            <ArmedButton quiet {...on('replace')}>
+              Replace
+            </ArmedButton>
+          ) : null}
+          <button type="button" className="al-primary" data-autofocus {...on('both')}>
+            Keep both
+          </button>
         </>
       }
     >
@@ -86,12 +91,10 @@ export function Ask({ who, what, to, signal, onAnswer }: { who: string; what: st
       width={440}
       foot={
         <>
-          <button type="button" onClick={no}>
+          <button type="button" data-autofocus onClick={no}>
             Cancel
           </button>
-          <button type="button" className="al-primary" data-autofocus onClick={() => onAnswer(true)}>
-            Upload
-          </button>
+          <ArmedButton onClick={() => onAnswer(true)}>Upload</ArmedButton>
         </>
       }
     >

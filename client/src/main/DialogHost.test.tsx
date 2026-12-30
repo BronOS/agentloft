@@ -86,14 +86,15 @@ describe('the question before closing an unsaved view', () => {
 const sleeper: TabInfo = { terminal: 1, project: 'p1', title: 'sleeper', kind: 'command', argv: ['sleep', '300'], run: 1, state: { kind: 'running' } }
 const shell: TabInfo = { terminal: 2, project: 'p1', title: 'zsh', kind: 'shell', argv: null, run: 1, state: { kind: 'running' } }
 
-/** The window's dialog host, asked about closing `t`; what was closed, what the daemon was told and what was noticed. */
-function asking(t: TabInfo, update: () => unknown = () => ({})) {
+/** The window's dialog host, asked about closing `t` (and `more` with it); what was closed, what the daemon was told and what was noticed. */
+function asking(t: TabInfo, update: () => unknown = () => ({}), more: TabInfo[] = []) {
+  const all = [t, ...more]
   const notices: string[] = []
   const closes: unknown[] = []
   const win = {
     project: { id: 'p1', name: 'harbor', color: 'blue', open: true, folder: null },
     layout: LAYOUT,
-    tabs: new Map([[t.terminal, t]]),
+    tabs: new Map(all.map((x) => [x.terminal, x])),
     views: new Map(),
     view: { selected: null, shown: {}, focused: null, onChange: () => () => {}, show: () => {}, showView: () => {} },
     guest: false,
@@ -108,12 +109,24 @@ function asking(t: TabInfo, update: () => unknown = () => ({})) {
     </WinContext.Provider>,
     { answer: ((m: string) => (m === 'project.update' ? update() : {})) as never },
   )
-  const ask = () => act(() => askDialog({ kind: 'close', terminals: [t.terminal] }))
+  const ask = () => act(() => askDialog({ kind: 'close', terminals: all.map((x) => x.terminal) }))
   ask()
   return { ...r, notices, closes, ask }
 }
 const dialog = (name: string) => screen.getByRole('dialog', { name: `Close ${name}?` })
 const never = () => screen.getByRole('checkbox', { name: 'Don’t ask again in this project' }) as HTMLInputElement
+
+it('the question before closing several tabs is fetched when it is first asked, names each, and closes all or none', async () => {
+  const r = asking(sleeper, undefined, [shell])
+  const d = await screen.findByRole('dialog', { name: 'Close 2 tabs?' })
+  expect([...d.querySelectorAll('li')].map((x) => x.textContent)).toEqual(['sleeper: still running, closing ends it', 'zsh'])
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect([screen.queryByRole('dialog', { name: 'Close 2 tabs?' }), r.closes]).toEqual([null, []])
+  r.ask()
+  fireEvent.click(screen.getByRole('button', { name: 'Close all' }))
+  expect(r.closes).toEqual([[[1, 2], { asked: true }]])
+  expect(screen.queryByRole('dialog', { name: 'Close 2 tabs?' })).toBeNull()
+})
 
 describe('the question before closing one tab', () => {
   it('names the tab, says what closing stops, and offers not to ask again here', { timeout: 2000 }, async () => {

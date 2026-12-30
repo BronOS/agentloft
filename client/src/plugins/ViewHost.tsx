@@ -236,7 +236,7 @@ function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layou
 /** The keys a view's page is told: the app's and the person's chords, which it sends on, the chords its plugin
  * declared for it (the manifest's `keys`), which it keeps, less any of the others, and, for a page of an opener that writes
  * whose file can be changed (`typed`), the one for bold. */
-export function keysOf(v: ViewInfo | undefined, notes = false, typed = false, w: Where = where()): PageKeys {
+export function keysOf(v: ViewInfo | undefined, w: Where, notes = false, typed = false): PageKeys {
   const keys = pageKeys(
     appKeys({ ...w, notes }),
     (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
@@ -277,10 +277,11 @@ export function toldTab(shownTab: number | null, v: ViewInfo | undefined, p: Plu
 
 /** Whether a click in a plugin's page is for its backend alone. A link needs the browser's word of the click later on, and so
  * do the desktop app's own doors for files, and a sign-in page: the plugin's own, or that of one whose service it calls, which
- * it may hand the click on to; one file for one click is counted best without waiting for them. */
-export function clickEnds(p: PluginInfo | undefined): boolean {
+ * it may hand the click on to; one file for one click is counted best without waiting for them. Never in the page of a file, which
+ * may follow a link with the same click. */
+export function clickEnds(p: PluginInfo | undefined, ofFile = false): boolean {
   const signsIn = p?.permissions.some((x) => x.key.startsWith('oauth:') || x.key.startsWith('su:')) === true
-  return openInSystem === null && reveal === null && mayDo(p, 'files.open') && !mayDo(p, 'links.open') && !signsIn
+  return openInSystem === null && reveal === null && !ofFile && mayDo(p, 'files.open') && !mayDo(p, 'links.open') && !signsIn
 }
 
 /** One view's page in the layer: attached to its instance on the daemon, told its size, theme and keys. */
@@ -315,7 +316,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
   // A file's notes have a key only while it is in an overlay. The person's own keys and the menu's come from where they are
   // kept: when they change, this is drawn before the window's table has them.
   const noted = takes !== null || (v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file))
-  const keys = keysOf(v, noted, file?.readOnly === false, { ...where(), preset, entries: entryKeys(model.settings?.newTabMenu ?? []), keys: commandKeys, plugins: pluginKeys })
+  const keys = keysOf(v, { ...where(), preset, entries: entryKeys(model.settings?.newTabMenu ?? []), keys: commandKeys, plugins: pluginKeys }, noted, file?.readOnly === false)
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 
@@ -443,7 +444,7 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
       keys={keys}
       blob={attached ? blobBase(attached.url) : ''}
       attach={attach}
-      clickEnds={clickEnds(plugin)}
+      clickEnds={clickEnds(plugin, !!v.file)}
       {...(told === undefined ? {} : { shownTab: told })}
       {...(file ? { file } : {})}
       {...(takes ? { notes: takes } : {})}

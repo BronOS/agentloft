@@ -11,7 +11,7 @@ import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type Init, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import type { PageKeys } from './frameKeys.ts'
-import { ACTIVE_MS } from './gesture.ts'
+import { ACTIVE_MS, acts } from './gesture.ts'
 import { inFile, type NotesPage, type PageEdits, type PageFile, type PageNear, type PageNotes, type Passage, type TakesNotes, type TextPassage } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
@@ -210,7 +210,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     document.addEventListener('focusin', onFocusIn, true)
     /** Whether an act that activates the window now was surely made in the page: the click or key that opened the file, or
      * that gave the page the keys, activates it too, for a while. */
-    const actedInPage = () => {
+    const keysHeldLong = () => {
       if (document.activeElement !== el) keys = null
       else keys ??= Date.now()
       return keys !== null && Date.now() - keys > ACTIVE_MS
@@ -224,18 +224,23 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     const own = props.current.file
     /** What the page asks of what lies near its file, by the asks' ids. */
     const near = new Map<number, AbortController>()
+    /** Those among them that may ask the person: its links, and its pictures with no act. The page takes none back: its question
+     * would go, and another stand there as the person presses its yes. */
+    const questions = new Set<number>()
     let saves = 0
     /** Has it done, and answers with what came of it, unless the page gave up on it or is gone. */
-    const beside = <T,>(id: number, job: (n: PageNear, signal: AbortSignal) => Promise<T>, answer: (how: T | { error: PageError }) => void) => {
+    const beside = <T,>(id: number, job: (n: PageNear, signal: AbortSignal) => Promise<T>, answer: (how: T | { error: PageError }) => void, mayAsk = false) => {
       const n = props.current.file?.near
       if (!n) return answer({ error: { code: 'unavailable', message: 'this view has no file' } })
       if (near.size >= MAX_NEAR || near.has(id)) return answer({ error: { code: 'limited', reason: 'busy', message: `at most ${MAX_NEAR} at once` } })
       const ac = new AbortController()
       near.set(id, ac)
+      if (mayAsk) questions.add(id)
       void job(n, ac.signal)
         .catch((): { error: PageError } => ({ error: { code: 'failed', message: 'it did not work' } }))
         .then((how) => {
           near.delete(id)
+          questions.delete(id)
           if (!ac.signal.aborted) answer(how)
         })
     }
@@ -314,8 +319,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             ch.send({ t: 'done', id: m.id, error: m.error })
             return
           case 'cancel':
-            // Past its deadline the page has said the act failed: the window must not still do it. Only an ask to
-            // send to an agent can still be open here (its popover waits for the person). A link or a copy is done
+            // Past its deadline the page has said the act failed: the window must not still do it. So what is still
+            // open for the page is taken back, but what is in `questions`. A link or a copy asked by `act` is done
             // once the daemon answers it; a notice that asks the person about one is the daemon's effect, which the
             // page's act does not wait for, and no page's deadline closes it.
             asks.get(m.id)?.abort()
@@ -323,7 +328,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             uploads.get(m.id)?.abort()
             // A read given up keeps its place until it has ended: the daemon still reads the file for it.
             reads.get(m.id)?.abort()
-            near.get(m.id)?.abort()
+            if (!questions.has(m.id)) near.get(m.id)?.abort()
             return
           case 'picture':
             beside(m.id, (n, signal) => n.picture(m.path, signal), (how) => {
@@ -336,14 +341,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             return
           case 'follow': {
             const { t: _, id, ...link } = m
-            if (!gesture) return ch.send({ t: 'done', id, error: { code: 'refused', reason: 'noGesture', message: 'a link is followed right after the person’s click, one for each' } })
-            beside(id, async (n, signal) => ({ error: await n.follow(link, signal) }), ({ error }) => ch.send({ t: 'done', id, ...(error ? { error } : {}) }))
+            beside(id, async (n, signal) => ({ error: await n.follow(link, gesture, signal) }), ({ error }) => ch.send({ t: 'done', id, ...(error ? { error } : {}) }), true)
             return
           }
           case 'addPicture':
             if (q.file?.readOnly) return ch.send({ t: 'done', id: m.id, error: { code: 'refused', reason: 'readOnly', message: 'this file cannot be changed here' } })
             if (saves >= MAX_SAVES) return ch.send({ t: 'done', id: m.id, error: { code: 'limited', reason: 'busy', message: `at most ${MAX_SAVES} pictures at once` } })
-            beside(m.id, (n, signal) => (saves++, n.addPicture(m.name, m.bytes, gesture, signal).finally(() => saves--)), (how) => ch.send({ t: 'done', id: m.id, ...how }))
+            beside(m.id, (n, signal) => (saves++, n.addPicture(m.name, m.bytes, gesture, signal).finally(() => saves--)), (how) => ch.send({ t: 'done', id: m.id, ...how }), !gesture)
             return
           case 'keep':
             ;(gone ? own : q.file)?.near?.keep(m.value)
@@ -352,10 +356,10 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             edits?.edited(m.text, m.at)
             return
           case 'save': {
-            const inPage = actedInPage()
+            const heldLong = keysHeldLong()
             // Asked by the person only if they just acted. Accepting a draft takes an act made in the page itself.
             const asked = m.asked && gesture
-            edits?.save(asked, asked && inPage)
+            edits?.save(asked, asked && heldLong)
             return
           }
           case 'flushed':
@@ -431,7 +435,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             // click, and the window acts or asks there. The page hears the daemon's answer.
             attached.act(m.act, gesture, act).then(
               () => answer(null),
-              (e: { code?: string; reason?: string }) => answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) }),
+              (e: { code?: string; reason?: string }) => {
+                // Nothing comes of the act: it is not kept from what the page asks next.
+                if (gesture) acts.came()
+                answer({ code: e.code ?? 'refused', ...(e.reason ? { reason: e.reason } : {}) })
+              },
             )
             return
           }
@@ -474,7 +482,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
         notes = ((file ? file.notes?.(page) : take?.(page)) ?? null) as typeof notes
         // Nothing done before the page was there was done in it.
         keys = null
-        actedInPage()
+        keysHeldLong()
         setReady(true)
       },
     })

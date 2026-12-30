@@ -21,7 +21,7 @@ use super::save::{DIR, in_place};
 use super::{Digest, Mark, Refusal, TRIES, begins_as_text, named, regular};
 use crate::auth::front_door::Bucket;
 use crate::plugins::fence::{Opened, PATH_BYTES, PATH_NAMES, RelPath, Root, may_write, openat};
-use crate::plugins::files::{fstat, lock, lstat_at, own_temp, unlink_at};
+use crate::plugins::files::{lock, lstat_at, own_temp};
 use crate::plugins::ports::Fence;
 use crate::transfers::unseen;
 use crate::transfers::upload::may_go;
@@ -57,6 +57,8 @@ pub struct Picture {
 #[derive(Debug)]
 pub struct Linked {
     pub found: Found,
+    /// Where it is: its folder may be taken back before it opens.
+    pub spot: Spot,
     /// A name on its way can make something run (the plugins' deny list), counted from the folder it is opened through.
     pub runs: bool,
 }
@@ -76,6 +78,8 @@ struct Free {
 enum Step {
     /// Nothing has the name.
     Looked,
+    /// Everything was looked at for the last time.
+    Checked,
     Made,
 }
 
@@ -108,7 +112,7 @@ impl<'a> Near<'a> {
         let runs = RelPath::parse(&spot.path).map_or(true, |real| !may_write(&real, &[]));
         let whole = spot.root(self.fence).ok()?.real().join(&spot.path).to_str()?.to_string();
         let found = Found { path: spot.kept()?, whole: Some(whole), text: begins_as_text(&file), asks: None };
-        Some(Linked { found, runs })
+        Some(Linked { found, spot, runs })
     }
 
     /// The path in the project of the file that [`Near::make`] would make for `asked`.
@@ -119,8 +123,9 @@ impl<'a> Near<'a> {
     /// Makes the empty file that `asked` names, and answers its path in the project. `makes`: the path that
     /// [`Near::makes`] gave and the person said yes to; when a link leads elsewhere by now, nothing is made. `foreign`:
     /// for a plugin that is not agentloft's own. Never over anything, also when the name is taken in that very moment.
-    pub fn make(&self, asked: &str, makes: &str, foreign: bool) -> Result<String, Refusal> {
-        self.make_while(asked, makes, foreign, &mut |_| {})
+    /// `may` is asked right before, when nothing is waited for any more: whether the page may still have it made.
+    pub fn make(&self, asked: &str, makes: &str, foreign: bool, may: &dyn Fn() -> bool) -> Result<String, Refusal> {
+        self.make_while(asked, makes, foreign, may, &mut |_| {})
     }
 
     fn make_while(
@@ -128,6 +133,7 @@ impl<'a> Near<'a> {
         asked: &str,
         makes: &str,
         foreign: bool,
+        may: &dyn Fn() -> bool,
         step: &mut dyn FnMut(Step),
     ) -> Result<String, Refusal> {
         let Free { root, dir, leaf, real } = self.free(asked, foreign)?;
@@ -138,22 +144,33 @@ impl<'a> Near<'a> {
         // The daemon's own writes there wait for each other.
         let _guard = lock(&root, &real);
         step(Step::Looked);
-        if !in_place(&root, &dir) {
+        // The way there once more, from the link on: one that was turned meanwhile leads to another file than the person
+        // said yes to.
+        match self.free(asked, foreign) {
+            Ok(now) if now.real == real => {}
+            Err(Refusal::Exists) => return Err(Refusal::Exists),
+            _ => return Err(Refusal::Stale),
+        }
+        if !in_place(&root, &dir) || !may() {
             return Err(Refusal::Stale);
         }
+        step(Step::Checked);
+        // In the folder that is held open, so a link turned from here on changes nothing: the file has the path in `makes`.
         let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        let made = openat(dir.fd.as_fd(), &leaf, flags, 0o666).map_err(|e| Refusal::from_io(&e))?;
+        openat(dir.fd.as_fd(), &leaf, flags, 0o666).map_err(|e| Refusal::from_io(&e))?;
         step(Step::Made);
-        if in_place(&root, &dir) {
-            return Ok(path);
-        }
-        // The folder was moved away in that moment, perhaps out of the project: the file does not stay in it, unless
-        // somebody has written to it there.
-        let (ours, there) = (fstat(made.as_fd())?, lstat_at(dir.fd.as_fd(), &leaf)?);
-        if ours.st_size == 0 && there.is_some_and(|st| (st.st_dev, st.st_ino) == (ours.st_dev, ours.st_ino)) {
-            let _ = unlink_at(dir.fd.as_fd(), &leaf, false);
-        }
-        Err(Refusal::Stale)
+        // The folder may have been moved away in that very moment, perhaps out of the project. Then the empty file stays in
+        // it: no look tells for sure that nobody writes to it, or puts another one there, before it is deleted.
+        if in_place(&root, &dir) { Ok(path) } else { Err(Refusal::Stale) }
+    }
+
+    /// The folder of the project that `folder` leads to, without a link in it. Its links are followed as [`Near::find`]
+    /// does, so one that names its target from the top of the disk is as good as any other.
+    pub fn folder(&self, folder: &Path) -> Result<RelPath, Refusal> {
+        let folder = self.away.followed(folder).ok_or(Refusal::NotFound)?;
+        let folder = folder.canonicalize().map_err(|e| Refusal::from_io(&e))?;
+        let rel = folder.strip_prefix(&self.own).map_err(|_| Refusal::Outside)?;
+        RelPath::parse(rel.to_str().ok_or(Refusal::BadPath)?)
     }
 
     /// Where `asked` names a file that is not there and may be made: in a folder of the project that is there, for a
@@ -168,10 +185,7 @@ impl<'a> Near<'a> {
         if asked.rsplit('/').next().map(OsStr::new) != Some(leaf) {
             return Err(Refusal::BadPath);
         }
-        let folder = self.away.followed(folder).ok_or(Refusal::NotFound)?;
-        let folder = folder.canonicalize().map_err(|e| Refusal::from_io(&e))?;
-        let rel = folder.strip_prefix(&self.own).map_err(|_| Refusal::Outside)?;
-        let rel = RelPath::parse(rel.to_str().ok_or(Refusal::BadPath)?)?;
+        let rel = self.folder(folder)?;
         let real = rel.join(leaf);
         // The person is asked about this path, so it reads as what it is.
         if real.names().iter().any(|name| name.to_string_lossy().contains(unseen)) || own_temp(&leaf.to_string_lossy())
@@ -330,22 +344,20 @@ pub struct Turns {
 }
 
 impl Turns {
-    /// The pane's, and those of panes that are not there any more go.
-    fn of<R>(&self, pane: FileId, there: impl Fn(FileId) -> bool, work: impl FnOnce(&mut Turn) -> R) -> R {
-        let gone = |id: &FileId| *id != pane && !there(*id);
-        let mut others: Vec<FileId> = self.panes.lock().expect("turns lock").keys().copied().collect();
-        others.retain(gone);
+    fn of<R>(&self, pane: FileId, work: impl FnOnce(&mut Turn) -> R) -> R {
         let mut panes = self.panes.lock().expect("turns lock");
-        for id in others {
-            panes.remove(&id);
-        }
         let new = || Turn { asks: Bucket::new(ASKS, ASKS_A_SECOND), places: Arc::new(Semaphore::new(AT_ONCE)) };
         work(panes.entry(pane).or_insert_with(new))
     }
 
-    /// Counts one more question of the pane's page about which files are there. `there` says which panes still are.
-    pub fn ask(&self, pane: FileId, there: impl Fn(FileId) -> bool) -> Result<(), WireError> {
-        self.of(pane, there, |turn| turn.asks.take(Instant::now())).map_err(|retry_ms| {
+    /// Forgets the panes that are not there any more.
+    pub fn keep(&self, there: impl Fn(FileId) -> bool) {
+        self.panes.lock().expect("turns lock").retain(|id, _| there(*id));
+    }
+
+    /// Counts one more question of the pane's page about which files are there.
+    pub fn ask(&self, pane: FileId) -> Result<(), WireError> {
+        self.of(pane, |turn| turn.asks.take(Instant::now())).map_err(|retry_ms| {
             let mut e = WireError::new(ErrorCode::Limited, format!("too many questions, retry in {retry_ms} ms"));
             e.retry_ms = Some(retry_ms);
             e
@@ -354,8 +366,8 @@ impl Turns {
 
     /// A place for one lookup of the pane, held till the looking really ends: that may be long after its caller was
     /// told `timeout`, on a disk that does not answer.
-    pub async fn place(&self, pane: FileId, there: impl Fn(FileId) -> bool) -> OwnedSemaphorePermit {
-        let places = self.of(pane, there, |turn| turn.places.clone());
+    pub async fn place(&self, pane: FileId) -> OwnedSemaphorePermit {
+        let places = self.of(pane, |turn| turn.places.clone());
         places.acquire_owned().await.expect("never closed")
     }
 

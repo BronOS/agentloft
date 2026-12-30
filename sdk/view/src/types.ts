@@ -228,8 +228,11 @@ export interface OpenFile {
   /**
    * Opens a file that this one links to (paths as in `picture`), in what the person has for its kind: your own plugin gets it
    * only for a kind its manifest names, never by `*`. An `http` or `https` address opens as a page of agentloft's Browser. Call
-   * it right after the person's click, once for each click: else it rejects with `noGesture` as the reason. When the file is not
-   * there, agentloft offers to make it if your opener has `write`; rejects with `notFound` when it stays so.
+   * it right after the person's click, once for each click: where agentloft cannot tell that they clicked in your page, it asks
+   * them first, and it rejects with `cancelled` when they say no (`limited` when it had to ask too often). A second question waits for
+   * the answer to the first; a third takes its place, which is `cancelled` for the second. When the file is not there, agentloft
+   * offers to make it if your opener has `write`; rejects with `notFound` when it stays so. A `#heading` is part of a name here: take
+   * it off, the file opens at its top or at `line`.
    */
   openLink(path: string, options?: LinkOptions): Promise<void>
   /**
@@ -324,7 +327,10 @@ export interface View {
   onKey(handler: (chord: Chord, event: KeyboardEvent) => void): Registration
   /** Esc: return `true` when the page used it; otherwise an overlay closes. The newest handler is asked first. */
   onEscape(handler: () => boolean | void): Registration
-  /** Opens an `http` or `https` page in the person's browser, in answer to their click (else they confirm it). */
+  /**
+   * Opens an `http` or `https` page in the person's browser, or a mail to one address (`mailto:`) in their mail program, in
+   * answer to their click (else they confirm it). Of a mail link the address alone goes along, no subject and no text.
+   */
   openUrl(url: string): Promise<void>
   /** Puts text on the clipboard, in answer to the person's click (else they confirm it). At most 1 MiB. */
   copy(text: string): Promise<void>

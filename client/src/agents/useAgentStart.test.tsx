@@ -6,6 +6,8 @@ import { readiness } from './readiness.ts'
 import { useAgentStart } from './useAgentStart.tsx'
 
 afterEach(cleanup)
+// A file of its own, fetched when it is first asked for.
+beforeAll(() => import('../settings/plugins/Approve.tsx'))
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.setAttribute('open', '')

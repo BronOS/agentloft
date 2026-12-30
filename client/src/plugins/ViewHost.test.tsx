@@ -17,6 +17,7 @@ import { Hosts } from './frames.ts'
 import { SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView } from './SettingsView.tsx'
 import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, toldTab, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
+import { PluginNotices } from './notices.tsx'
 
 afterEach(cleanup)
 beforeAll(() => {
@@ -94,6 +95,7 @@ function inWindow(ui: ReactNode, opts: { views: ViewInfo[]; plugins?: PluginInfo
     actions: { closeView: (p: number) => void closed.push(p) } as unknown as Actions,
     ask: () => {},
     notice: () => {},
+    notices: new PluginNotices(),
   }
   const hosts = new Hosts()
   const r = renderInApp(
@@ -180,7 +182,8 @@ describe('which views a layer draws', () => {
   })
 })
 
-const may = (...keys: string[]) => clickEnds({ permissions: keys.map((key) => ({ key, tone: 'other', text: [] })) } as unknown as PluginInfo)
+const plug = (...keys: string[]) => ({ permissions: keys.map((key) => ({ key, tone: 'other', text: [] })) }) as unknown as PluginInfo
+const may = (...keys: string[]) => clickEnds(plug(...keys))
 
 describe('whether a click in a page ends with its message', () => {
   it('it does for a plugin that opens files; not for one that opens links, signs in, or may hand the click on to a service', () => {
@@ -192,6 +195,8 @@ describe('whether a click in a page ends with its message', () => {
     expect(may('p:files.open', 'oauth:accounts.example.com')).toBe(false)
     expect(may()).toBe(false)
     expect(clickEnds(undefined)).toBe(false)
+    // A link in a document, for the same click as a message to the backend.
+    expect(clickEnds(plug('p:files.open'), true)).toBe(false)
   })
 })
 
@@ -283,18 +288,18 @@ describe('the keys a view’s page keeps', () => {
     const fmt = (k: typeof app) => [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', k.code].filter(Boolean).join('+')
     const free = { code: 'KeyJ', ctrl: false, alt: true, shift: true, meta: false }
     expect(appKeys(where()).map(fmt)).not.toContain('Alt+Shift+KeyJ')
-    const keys = keysOf(view(5, { keys: ['Alt+Shift+KeyJ', fmt(app), 'Ctrl+Alt+KeyN'] }))
+    const keys = keysOf(view(5, { keys: ['Alt+Shift+KeyJ', fmt(app), 'Ctrl+Alt+KeyN'] }), where())
     expect(keys.declared).toEqual([free])
-    expect(keysOf(view(5)).declared).toEqual([])
+    expect(keysOf(view(5), where()).declared).toEqual([])
   })
 
   it('the key for bold only for an opener that writes, in a file that can be changed', () => {
     const w = { ...where(), preset: 'cmd' as const, keys: {}, entries: [], plugins: [] }
-    const told = (write: boolean, typed: boolean) => 'bold' in keysOf(view(5, { file: { file: 3, generation: 1, write } }), false, typed, w)
+    const told = (write: boolean, typed: boolean) => 'bold' in keysOf(view(5, { file: { file: 3, generation: 1, write } }), w, false, typed)
     expect(told(true, true)).toBe(true)
     expect(told(true, false)).toBe(false)
     expect(told(false, true)).toBe(false)
-    expect(keysOf(view(5), false, true, w)).not.toHaveProperty('bold')
+    expect(keysOf(view(5), w, false, true)).not.toHaveProperty('bold')
   })
 })
 

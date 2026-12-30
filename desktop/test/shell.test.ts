@@ -111,6 +111,9 @@ test('main opens only what its own daemon says is there, on a click, in a window
     assert.match(main, new RegExp(`${verb}\\(electron\\.shell, await located\\(e, project, path, active${verb === 'reveal' ? ', true' : ''}\\)`))
   }
   assert.equal(main.match(/\.openPath|showItemInFolder/g), null, 'nowhere else')
+  // As it is at the call: the click on "Make it" (client/src/files/MakeFile.tsx) counts while its question is there.
+  const preload = readFileSync(new URL('../src/preload/preload.ts', import.meta.url), 'utf8')
+  assert.match(preload, /openInSystem: \(project: unknown, path: unknown\) => call\('openInSystem', project, path, navigator\.userActivation\.isActive\)/)
   const far = readFileSync(new URL('../src/preload/remote.ts', import.meta.url), 'utf8') + readFileSync(new URL('../src/preload/shared.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(far, /openInSystem|reveal/, 'a window on another computer has neither')
 })

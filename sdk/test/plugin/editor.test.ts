@@ -12,7 +12,7 @@ import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec }
 import { EDITOR_MODULES, RELEASES, SDK, releaseFolders, sortVersions } from '../../scripts/release.mjs'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from '../../editor/src/breaks.ts'
 import { LANGUAGES, languageOf } from '../../editor/src/languages.ts'
-import { anchor, marks, numbered, passageOf, placesIn, trimmed } from '../../editor/src/notes.ts'
+import { anchor, marks, numbered, passageOf, placesIn, setFlash, trimmed } from '../../editor/src/notes.ts'
 import { found } from '../../editor/src/search.ts'
 import { changesTo, indentOf } from '../../editor/src/text.ts'
 
@@ -312,6 +312,10 @@ describe('notes', () => {
     assert.deepEqual([numbers(1, 1), numbers(2, 3), numbers(2, 2), numbers(3, 4)], [[], [1, 2], [], [1, 2]])
     state = state.update({ changes: { from: 0, insert: 'zero\n' } }).state
     assert.deepEqual(placesIn(state).map((n) => n.from), [11, 23, 25])
+    // Which one the person asks to see: another list, so that the page draws it anew, and again when that is over.
+    const asked = state.update({ effects: setFlash.of(4) }).state
+    assert.deepEqual(placesIn(asked).map((n) => n.shown), [undefined, undefined, true])
+    assert.deepEqual(placesIn(asked.update({ effects: setFlash.of(null) }).state).map((n) => 'shown' in n), [false, false, false])
   })
 
   it('the spaces around a selection are no part of it', () => {

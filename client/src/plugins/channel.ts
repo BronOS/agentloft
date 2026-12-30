@@ -7,8 +7,8 @@
 
 import { UPLOAD_FILES_MAX, type JsonValue, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
 import { openInSystem } from '../files/system.ts'
-import { acts, gesture, type Activation } from './gesture.ts'
-import { crossed, hasKeys } from './frameFocus.ts'
+import { ACTIVE_MS, acts, gesture, type Activation } from './gesture.ts'
+import { actedIn, crossed, hasKeys } from './frameFocus.ts'
 import type { PageKeys } from './frameKeys.ts'
 import type { FileAnswer, FileForm, Link, NoteMark, PageBox, Passage, TextPassage } from './pageFile.ts'
 
@@ -64,6 +64,8 @@ export type ToPage =
   | { t: 'esc' }
   /** `paths`: of an upload, where each file is. `path`: of a picture that was saved, from its file's folder. */
   | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[]; path?: string }
+  /** An act of the person's in this page is used up: what the page sends next, `heard`, says without one, so that the one after is new. */
+  | { t: 'used' }
   /** How far an upload is, in bytes. */
   | { t: 'progress'; id: number; sent: number; total: number }
   /** Which folder is at this point of the page, for files held over it; without one they are gone. Answered `place`. */
@@ -380,10 +382,16 @@ export interface Inbox {
  * had the keys before. In WebKit that one came up to 111 ms late on a Mac with little to do, and 257 ms on a busy one
  * (2026-12-27). A press no word comes for is rare: a page tells of no key that is no act by itself. */
 const PRESS_LATE_MS = 500
+/** How soon after an act was used up the page's own process knows it too. */
+const USED_MS = 40
 /** How often to look whether it came. */
 const PRESS_LOOK_MS = 4
 /** How long the person may look for the files. */
 const PICK_MS = 15 * 60_000
+
+/** What a page sent, and when it came. `word`: whether the person had just acted in that very page as it was sent, by the browser;
+ * undefined in one that does not say, null where the page did not ask for it. A page cannot make it up, nor get it by a press elsewhere. */
+type Heard = [data: unknown, at: number, word: boolean | null | undefined]
 
 export interface ChannelOptions {
   frame: FrameLike
@@ -392,9 +400,9 @@ export interface ChannelOptions {
   init: () => Init
   /** A checked message from the page, stamped with the client's own reading of the person's activation; `act`: which act of
    * theirs a message for the backend belongs to. Of a link, a picture to save and an upload `gesture` says that an act of the
-   * person's in this page goes with it, which no other of these has had, and for the first two no link in the browser (`open`). A
-   * message to the backend takes nothing from them: a page may send one with every key, and what its backend does with the act is
-   * the daemon's to allow. */
+   * person's goes with it, which no other of these has had. For the first two it is surely one made in this very page, and no link in
+   * the browser (`open`) was asked for with it: "no" is where the person is asked. A message to the backend takes nothing from them:
+   * a page may send one with every key, and what its backend does with the act is the daemon's to allow. */
   onMessage: (m: FromPage, gesture: boolean, act?: number) => void
   /** The frame loaded a second time: the page went to another address. */
   onLeft: () => void
@@ -407,6 +415,8 @@ export interface ChannelOptions {
   /** Whether the frame has the focus: a click in the page focuses its frame, one on core's chrome does not. By default,
    * as `hasKeys` finds it. */
   focused?: () => boolean
+  /** Whether the person's last act was surely made in this page, where the browser does not say so with its message; `actedIn`. */
+  actedIn?: () => boolean
   /** Whether a press told of `at` crossed with this window's own move of the keys, and they are back (`crossed`). */
   crossed?: (at: number) => boolean
 }
@@ -428,15 +438,21 @@ export function openChannel(o: ChannelOptions): Channel {
   /** Until when the files that the person is choosing may come without another question. */
   let picking = -Infinity
   /** What the page sent after a press that this window does not know of yet: it waits for that, in order. */
-  let held: { all: [data: unknown, at: number][]; timer: number } | null = null
-  let hear: ((data: unknown, at: number) => void) | null = null
+  let held: { all: Heard[]; timer: number } | null = null
+  let hear: ((...a: Heard) => void) | null = null
+  /** When an act of this page's was used up: until the page says something without one, what it sends may be from before that. */
+  let usedAt = -Infinity
+  /** Once the browser speaks of it no more: with the answer, where the act was left for the system's app. */
+  const tellUsed = () => {
+    if (usedAt !== -Infinity && !gesture(o.activation)) setTimeout(() => port?.postMessage({ t: 'used' } satisfies ToPage), USED_MS)
+  }
   const release = () => {
     if (held === null) return
     const { all, timer } = held
     held = null
     clearTimeout(timer)
     // One of them may be another such press, and hold the rest.
-    for (const [data, at] of all) hear?.(data, at)
+    for (const one of all) hear?.(...one)
   }
 
   const onReady = (e: MessageEvent) => {
@@ -452,23 +468,26 @@ export function openChannel(o: ChannelOptions): Channel {
     port = ch.port1
     const back = o.crossed ?? ((at: number) => crossed(o.frame, at))
     const known = (at: number) => gesture(o.activation) && (focused() || back(at))
+    const inPage = o.actedIn ?? (() => actedIn(o.frame, o.activation))
     /** Waits until this window knows of the press that the page told of `at`, or for as long as that may take; then `then`. */
-    const hold = (at: number, then?: () => void) => {
-      const all: [unknown, number][] = []
+    const hold = (at: number, then?: () => void, knows = () => known(at)) => {
+      const all: Heard[] = []
       const look = () => {
-        if (!closed && !known(at) && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
+        if (!closed && !knows() && performance.now() - at < PRESS_LATE_MS) return void (held = { all, timer: window.setTimeout(look, PRESS_LOOK_MS) })
         then?.()
         release()
       }
       look()
     }
-    hear = (data, at) => {
+    hear = (data, at, word) => {
       const msg = readPage(data)
       // Where the keys are is what the others wait for.
-      if (held !== null) return msg?.t === 'here' ? o.onMessage(msg, false) : void held.all.push([data, at])
-      // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
-      // click anywhere in it, and only a click in the page counts for the page.
+      if (held !== null) return msg?.t === 'here' ? o.onMessage(msg, false) : void held.all.push([data, at, word])
+      if (word === false) usedAt = -Infinity
       if (msg === null) return
+      // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
+      // click anywhere in it, and only a click in the page counts for the page. A link and a picture have a stricter rule,
+      // below.
       const here = focused() || ((msg.t === 'acted' || msg.t === 'msg') && known(at))
       const active = here && gesture(o.activation)
       if (msg.t === 'acted') {
@@ -490,11 +509,19 @@ export function openChannel(o: ChannelOptions): Channel {
         return o.onMessage(msg, chosen || acts.take(active))
       }
       if (msg.t === 'follow' || msg.t === 'addPicture') {
-        // A file the link leads to may go to the system's app, whose door asks the browser for the act too.
-        const take = (now: boolean) => acts.follow(now, msg.t === 'follow' && openInSystem !== null)
-        // Never for a page that has not the keys: the act was another's, wherever it was.
-        if (focused() && take(gesture(o.activation))) return o.onMessage(msg, true)
-        return hold(at, () => o.onMessage(msg, known(at) && take(true)))
+        const stamped = word === true && at - usedAt > ACTIVE_MS
+        const surely = word === undefined ? inPage : () => stamped && gesture(o.activation)
+        const go = () => {
+          // A file the link leads to may go to the system's app, whose door asks the browser for the act too.
+          const good = surely() && acts.follow(msg.t === 'follow' && openInSystem !== null)
+          o.onMessage(msg, good)
+          if (!good) return
+          usedAt = performance.now()
+          tellUsed()
+        }
+        // This window may hear of the act a moment later than of the message. Not where the browser said "no" with it, nor where the
+        // page may only not know yet that its act is used up: the next one that this window hears of would then count for it.
+        return word === undefined || (stamped && at - acts.spentAt > USED_MS) ? hold(at, go, surely) : go()
       }
       if (here && msg.t === 'act' && msg.act.kind === 'open') {
         const { act, good } = acts.opens(active)
@@ -507,7 +534,10 @@ export function openChannel(o: ChannelOptions): Channel {
       // The keys came with a press, and the page that had them may not have said yet that they left.
       if (msg.t === 'here' && msg.here && !here) hold(at)
     }
-    port.addEventListener('message', (m) => hear?.(m.data, performance.now()))
+    port.addEventListener('message', (m) => {
+      const { userActivation: word } = m as MessageEvent & { userActivation?: UserActivation | null }
+      hear?.(m.data, performance.now(), word && word.isActive)
+    })
     port.start()
     // The init goes first, queued on the port before the page holds it.
     port.postMessage({ t: 'init', ...o.init() } satisfies ToPage)
@@ -536,7 +566,10 @@ export function openChannel(o: ChannelOptions): Channel {
   inbox.addEventListener('message', onReady)
   o.frame.addEventListener('load', onLoad)
   return {
-    send: (m, transfer = []) => port?.postMessage(m, transfer),
+    send(m, transfer = []) {
+      port?.postMessage(m, transfer)
+      if (m.t === 'done') tellUsed()
+    },
     get ready() {
       return port !== null
     },

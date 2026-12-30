@@ -4,8 +4,8 @@
 import { RangeSet, StateEffect, StateField, type EditorState, type Extension, type Text } from '@codemirror/state'
 import { Decoration, EditorView, GutterMarker, ViewPlugin, gutter, type BlockInfo, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { MAX_QUOTE } from '../../view/src/taker.ts'
-import type { FileNote, FilePassage, NoteReports, OpenFile } from '../../view/src/types.ts'
-import type { NotePlace } from './api.ts'
+import type { FileNote, FilePassage, NoteReports } from '../../view/src/types.ts'
+import type { EditorFile, NotePlace } from './api.ts'
 
 /** How long a note the person asked to see stands out, in milliseconds. */
 const FLASH = 900
@@ -73,7 +73,7 @@ export function trimmed(doc: Text, from: number, to: number): { from: number; to
 }
 
 const setNotes = StateEffect.define<readonly FileNote[]>()
-const setFlash = StateEffect.define<number | null>()
+export const setFlash = StateEffect.define<number | null>()
 
 const looks = {
   note: Decoration.mark({ class: 'al-note' }),
@@ -123,17 +123,20 @@ export const marks = StateField.define<Marks>({
   provide: (f) => EditorView.decorations.from(f, (m) => m.drawn),
 })
 
-const places = new WeakMap<readonly Mark[], readonly NotePlace[]>()
+const places = new WeakMap<Marks, readonly NotePlace[]>()
 const NO_PLACES: readonly NotePlace[] = []
 
 /** Where the notes are, in the order of their text: the same list while it is the same (`notesIn` of api.ts). */
 export function placesIn(state: EditorState): readonly NotePlace[] {
-  const list = state.field(marks, false)?.list
-  if (list === undefined) return NO_PLACES
-  let at = places.get(list)
+  const now = state.field(marks, false)
+  if (now === undefined) return NO_PLACES
+  let at = places.get(now)
   if (at === undefined) {
-    at = list.filter((m) => !m.gone).map(({ from, to, number }) => ({ from, to, number })).sort((a, b) => a.from - b.from || a.to - b.to)
-    places.set(list, at)
+    at = now.list
+      .filter((m) => !m.gone)
+      .map(({ id, from, to, number }) => ({ from, to, number, ...(id === now.flash ? { shown: true as const } : {}) }))
+      .sort((a, b) => a.from - b.from || a.to - b.to)
+    places.set(now, at)
   }
   return at
 }
@@ -268,7 +271,7 @@ class Teller {
 }
 
 /** Takes the file's notes for an editor. `set` puts an extension in the place kept for it, before the line numbers. */
-export function takeNotes(v: EditorView, file: OpenFile, set: (e: Extension) => void): { ready(): void; dispose(): void } {
+export function takeNotes(v: EditorView, file: EditorFile, set: (e: Extension) => void): { ready(): void; dispose(): void } {
   // A page may give the editor a file of its own making, which knows nothing of notes.
   if (typeof file.takeNotes !== 'function') return { ready() {}, dispose() {} }
   let reports: NoteReports | null = null

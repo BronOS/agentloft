@@ -6,6 +6,7 @@ import { WinContext, type Win } from '../context.ts'
 import type { Actions } from './actions.ts'
 import { Frame } from './Frame.tsx'
 import { NO_PANEL_STATE } from './panelStore.ts'
+import { PluginNotices } from '../plugins/notices.tsx'
 
 afterEach(cleanup)
 
@@ -45,6 +46,7 @@ function inWindow(node: React.ReactNode, tabs: TabInfo[]) {
     actions,
     ask: () => {},
     notice: () => {},
+    notices: new PluginNotices(),
   }
   render(<WinContext.Provider value={win}>{node}</WinContext.Provider>)
   return calls

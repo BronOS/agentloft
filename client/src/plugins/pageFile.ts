@@ -92,9 +92,10 @@ export interface Link {
 export interface PageNear {
   picture(path: string, signal: AbortSignal): Promise<{ bytes: ArrayBuffer; type: string } | { error: PageError }>
   hasFiles(paths: string[], signal: AbortSignal): Promise<{ there: boolean[] } | { error: PageError }>
-  /** Only for the person's own act, one for one. When `signal` ends it, no question stays open. Null: it is open. */
-  follow(link: Link, signal: AbortSignal): Promise<PageError | null>
-  /** `acted`: with an act of the person's that nothing else came of; else they are asked. */
+  /** `acted`: with an act of the person's surely made in the page, that nothing else came of; else they are asked. When `signal`
+   * ends it, no question stays open. Null: it is open. */
+  follow(link: Link, acted: boolean, signal: AbortSignal): Promise<PageError | null>
+  /** `acted`: as in `follow`. */
   addPicture(name: string, bytes: ArrayBuffer, acted: boolean, signal: AbortSignal): Promise<{ path: string } | { error: PageError }>
   kept(): JsonValue | undefined
   keep(value: JsonValue): void

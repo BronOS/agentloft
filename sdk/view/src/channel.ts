@@ -8,7 +8,7 @@ import type { From } from '../../src/plugin.gen.ts'
 import type { BlobRef, Json, TerminalId, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
-import { fileSide, type ActedOut, type FileOut, type NearOut } from './file.ts'
+import { fileSide, type ActedOut, type AskOut, type FileOut } from './file.ts'
 import { find, matches, type KeyLike } from './keys.ts'
 import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
@@ -101,7 +101,8 @@ export interface KeyEventLike {
 }
 
 export interface PortLike {
-  postMessage(message: unknown): void
+  /** `includeUserActivation`: the browser tells the window with the message whether the person just acted in this page. */
+  postMessage(message: unknown, options?: { includeUserActivation: boolean }): void
   onmessage: ((event: { data: unknown }) => void) | null
   start?(): void
 }
@@ -143,15 +144,15 @@ type Outgoing =
   /** A settings page's content height, so its card fits it. */
   | { t: 'height'; px: number }
   | { t: 'act'; id: number; act: Act }
-  /** Asks the window for the view's file; answered by a `read` with the same id. */
-  | { t: 'read'; id: number; form: 'text' | 'bytes' }
-  | (NearOut & { id: number })
+  | (AskOut & { id: number })
   | (ActedOut & { id: number })
   | FileOut
   | NotesOut<TextPassage>
   /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
   | { t: 'acted' }
   | { t: 'picks' }
+  /** The answer to `used`. */
+  | { t: 'heard' }
   /** Files from outside are held over the page. */
   | { t: 'drag' }
   /** The folder at the point the window asked about, by the number of its question. */
@@ -238,7 +239,7 @@ export function createView(env: Env): View {
   let ready!: () => void
   const readyPromise = new Promise<void>((r) => (ready = r))
 
-  const send = (m: Outgoing) => port!.postMessage(m)
+  const send = (m: Outgoing) => port!.postMessage(m, { includeUserActivation: true })
   const out = (m: Outgoing, bytes: number): Promise<void> => {
     if (init !== null) {
       send(m)
@@ -418,6 +419,9 @@ export function createView(env: Env): View {
         if (typeof id === 'number' && typeof sent === 'number' && typeof total === 'number') uploads.get(id)?.heard?.({ sent, total })
         return
       }
+      case 'used':
+        // At once: it goes without an act, by the browser's word, for this one is over. So the window knows that the next is a new one.
+        return send({ t: 'heard' })
       case 'done': {
         const id = m['id']
         if (typeof id !== 'number') return
@@ -614,20 +618,19 @@ export function createView(env: Env): View {
   }
 
   /** The window reads the file: the backend's state has no say in it. */
-  const ask = (what: string, options: RequestOptions | undefined, message: (id: number) => Outgoing, usual?: number): Promise<unknown> => {
+  const ask = <T>(what: string, m: AskOut, options: RequestOptions | undefined, usual = DEFAULT_TIMEOUT): Promise<T> => {
     let ms: number
     try {
-      ms = deadline(options?.timeoutMs === undefined && usual !== undefined ? { timeoutMs: usual } : options)
+      ms = deadline({ timeoutMs: options?.timeoutMs ?? usual })
     } catch (e) {
       return Promise.reject(e)
     }
     const drop = (id: number) => void out({ t: 'cancel', id }, 0).catch(() => {})
-    return pend(reads, what, ms, options?.signal, message, 0, drop)
+    return pend(reads, what, ms, options?.signal, (id) => ({ ...m, id }), 0, drop) as Promise<T>
   }
   const side = fileSide({
     info: () => init!.file!,
-    read: <T>(form: 'text' | 'bytes', options: RequestOptions | undefined) => ask(`view.file.${form}`, options, (id) => ({ t: 'read', id, form })) as Promise<T>,
-    near: <T>(what: string, m: NearOut, options: RequestOptions | undefined, ms?: number) => ask(what, options, (id) => ({ ...m, id }), ms) as Promise<T>,
+    ask,
     acted: (what, m) => acted(what, (id) => ({ ...m, id })),
     send: (m) => init !== null && send(m),
   })
@@ -703,8 +706,9 @@ export function createView(env: Env): View {
       } catch {
         return Promise.reject(new AgentloftError('badParams', `openUrl: "${url}" is not a URL`))
       }
-      if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username !== '' || u.password !== '') {
-        return Promise.reject(new AgentloftError('badParams', 'openUrl: only http and https pages, without a user or password'))
+      // To whom a mail may go is agentloft's to check.
+      if ((u.protocol !== 'https:' && u.protocol !== 'http:' && u.protocol !== 'mailto:') || u.username !== '' || u.password !== '') {
+        return Promise.reject(new AgentloftError('badParams', 'openUrl: only http and https pages, without a user or password, and mail addresses'))
       }
       return act({ kind: 'open', url: u.href })
     },

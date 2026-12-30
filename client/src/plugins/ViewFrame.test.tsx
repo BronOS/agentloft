@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_FILES, type Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { LOAD_MS, MAX_READS, MAX_SAVES, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, MAX_NEAR, MAX_READS, MAX_SAVES, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
 import type { FileAnswer, NotesPage, PageFile, PageNear, PageSide, TextPassage } from './pageFile.ts'
@@ -74,6 +74,8 @@ async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
 
 const cover = () => document.querySelector('.dropcover.on')
 const settled = () => act(() => new Promise((r) => setTimeout(r, 50)))
+
+const tooMany = (id: number) => ({ t: 'read', id, error: { code: 'limited', reason: 'busy', message: expect.any(String) } })
 
 /** What lies near a file, as the page's asks came to it. */
 function nearby() {
@@ -811,15 +813,86 @@ describe('a view frame', () => {
     port.close()
   })
 
-  it('a link without the person’s click goes nowhere; a picture without one is asked about; none for a file that is only shown', async () => {
+  it('attack: a page takes back no question about its link, so that another would stand there; it goes with the page', async () => {
+    const n = nearby()
+    const v = await mount({ file: n.file, activation: { userActivation: { isActive: false, hasBeenActive: false } as UserActivation } })
+    const port = await handshake(v.iframe()!)
+    port.postMessage({ t: 'follow', id: 1, path: 'x.md' })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(1), 2000)
+    port.postMessage({ t: 'cancel', id: 1 })
+    port.postMessage({ t: 'picture', id: 2, path: 'a.png' })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(2))
+    expect(n.asked[0]!.signal.aborted).toBe(false)
+    v.unmount()
+    expect(n.asked[0]!.signal.aborted).toBe(true)
+    port.close()
+  })
+
+  it('attack: nor its question about a picture, so that the one under it would stand there; a picture of the person’s act it does', async () => {
+    const n = nearby()
+    const word = { isActive: false, hasBeenActive: false }
+    const v = await mount({ file: n.file, activation: { userActivation: word as UserActivation } })
+    const port = await handshake(v.iframe()!)
+    const bytes = new Uint8Array([1]).buffer
+    port.postMessage({ t: 'addPicture', id: 1, name: 'a.png', bytes })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(1), 2000)
+    port.postMessage({ t: 'cancel', id: 1 })
+
+    const off = guardFrameFocus()
+    v.iframe()!.parentElement!.classList.add('vframe')
+    word.isActive = true
+    v.iframe()!.dispatchEvent(Object.assign(new Event('animationstart', { bubbles: true }), { animationName: 'al-pressed' }))
+    port.postMessage({ t: 'addPicture', id: 2, name: 'b.png', bytes })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(2), 2000)
+    expect(n.asked[1]!.with.at(-1), 'with an act').toBe(true)
+    port.postMessage({ t: 'cancel', id: 2 })
+    await vi.waitFor(() => expect(n.asked[1]!.signal.aborted).toBe(true))
+    expect(n.asked[0]!.signal.aborted).toBe(false)
+    off()
+    v.unmount()
+    expect(n.asked[0]!.signal.aborted).toBe(true)
+    port.close()
+  })
+
+  it('a page has so many asks about what lies near its file at once, and none under a number that is taken', async () => {
+    const n = nearby()
+    const v = await mount({ file: n.file })
+    const port = await handshake(v.iframe()!)
+    const said: object[] = []
+    port.addEventListener('message', (e) => void (e.data.t === 'read' && said.push(e.data)))
+    port.start()
+    const ask = (id: number) => port.postMessage({ t: 'picture', id, path: `${id}.png` })
+    ask(1)
+    ask(1)
+    await vi.waitFor(() => expect(said).toEqual([tooMany(1)]))
+    expect(n.asked).toHaveLength(1)
+    for (let id = 2; id <= MAX_NEAR + 1; id++) ask(id)
+    await vi.waitFor(() => expect(said).toEqual([tooMany(1), tooMany(MAX_NEAR + 1)]))
+    expect(n.asked).toHaveLength(MAX_NEAR)
+    // The first is still the one that its number takes back.
+    port.postMessage({ t: 'cancel', id: 1 })
+    await vi.waitFor(() => expect(n.asked[0]!.signal.aborted).toBe(true))
+    n.asked[1]!.answer({ error: { code: 'failed' } } as never)
+    await vi.waitFor(() => expect(said).toHaveLength(3))
+    ask(2)
+    await vi.waitFor(() => expect(n.asked).toHaveLength(MAX_NEAR + 1))
+    v.unmount()
+    expect(n.asked.at(-1)!.signal.aborted).toBe(true)
+    port.close()
+  })
+
+  it('a link or a picture without the person’s click in the page is asked about; no picture for a file that is only shown', async () => {
     const n = nearby()
     const word = { isActive: false, hasBeenActive: false }
     const v = await mount({ file: n.file, activation: { userActivation: word as UserActivation } })
     let port = await handshake(v.iframe()!)
     const end = nextOn(port, 'done')
     port.postMessage({ t: 'follow', id: 1, path: 'x.md' })
-    expect(await end).toMatchObject({ id: 1, error: { code: 'refused', reason: 'noGesture' } })
-    expect(n.asked).toEqual([])
+    await vi.waitFor(() => expect(n.asked).toHaveLength(1), 2000)
+    expect(n.asked[0]!.with, 'with no act').toEqual([{ path: 'x.md' }, false])
+    n.asked[0]!.answer({ code: 'cancelled' } as never)
+    expect(await end).toEqual({ t: 'done', id: 1, error: { code: 'cancelled' } })
+    n.asked.length = 0
     const bytes = new Uint8Array([1]).buffer
     port.postMessage({ t: 'addPicture', id: 2, name: 'a.png', bytes })
     await vi.waitFor(() => expect(n.asked).toHaveLength(1), 2000)
@@ -829,11 +902,15 @@ describe('a view frame', () => {
     n.asked[0]!.answer({ path: 'images/a.png' } as never)
     expect(await saved).toEqual({ t: 'done', id: 2, path: 'images/a.png' })
 
+    const off = guardFrameFocus()
+    // Where the window's layer draws it.
+    v.iframe()!.parentElement!.classList.add('vframe')
     word.isActive = true
-    v.iframe()!.focus()
+    v.iframe()!.dispatchEvent(Object.assign(new Event('animationstart', { bubbles: true }), { animationName: 'al-pressed' }))
     port.postMessage({ t: 'follow', id: 3, path: 'x.md', line: 4, split: true })
     await vi.waitFor(() => expect(n.asked).toHaveLength(2))
-    expect(n.asked[1]!.with).toEqual([{ path: 'x.md', line: 4, split: true }])
+    expect(n.asked[1]!.with).toEqual([{ path: 'x.md', line: 4, split: true }, true])
+    off()
     const open = nextOn(port, 'done')
     n.asked[1]!.answer(null as never)
     expect(await open).toEqual({ t: 'done', id: 3 })

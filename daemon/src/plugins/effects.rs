@@ -90,10 +90,30 @@ pub fn plain_link(url: &str) -> Result<String, WireError> {
     if plain { Ok(parsed.to_string()) } else { Err(bad()) }
 }
 
-/// The effect as the client gets it (a link as parsed), or why not.
-fn check(effect: Effect) -> Result<Effect, WireError> {
+/// A link that a page's person may click besides [`plain_link`]: a mail one, to one plain address. Answers that address
+/// alone, as the desktop app does: what else such a link says (`?attach=`, `bcc=`) is the mail program's business and no
+/// page's. No `%`, which could be a line break or a comma, and so another recipient. `None`: it is no mail link.
+fn mail_link(url: &str) -> Option<Result<String, WireError>> {
+    let rest = url.get(..7).filter(|s| s.eq_ignore_ascii_case("mailto:")).map(|_| &url[7..])?;
+    let address = rest.split(['?', '#']).next().unwrap_or_default();
+    let plain = |s: &str, more: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+    let good = address.split_once('@').is_some_and(|(who, host)| {
+        who.len() <= 64
+            && plain(who, ".!#$&'*+/=^_`{|}~-")
+            && host.len() <= 253
+            && host.split('.').all(|part| plain(part, "-"))
+    });
+    let bad = || WireError::new(ErrorCode::BadParams, "a mail link has one plain address");
+    Some(if good { Ok(format!("mailto:{address}")) } else { Err(bad()) })
+}
+
+/// The effect as the client gets it (a link as parsed), or why not. `page`: a page asked for it, not a backend.
+fn check(effect: Effect, page: bool) -> Result<Effect, WireError> {
     match effect {
-        Effect::Open { url } => Ok(Effect::Open { url: plain_link(&url)? }),
+        Effect::Open { url } => {
+            let mail = if page { mail_link(&url) } else { None };
+            Ok(Effect::Open { url: mail.unwrap_or_else(|| plain_link(&url))? })
+        }
         Effect::Copy { text } if text.len() > MAX_COPY => {
             Err(refused("clipboard text is at most 1 MiB", reason::TOO_BIG))
         }
@@ -180,7 +200,7 @@ impl Limiter {
         placement: Option<PlacementId>,
         act: Act,
     ) -> Result<bool, WireError> {
-        let effect = check(effect)?;
+        let effect = check(effect, placement.is_some())?;
         let handed = matches!(act, Act::Handed(_));
         if handed && !for_a_handed_click(&effect) {
             return Err(click::no_click());

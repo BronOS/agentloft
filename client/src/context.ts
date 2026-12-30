@@ -7,6 +7,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { Look } from './look.ts'
 import type { Actions } from './main/actions.ts'
 import type { PanelState, PanelStore } from './main/panelStore.ts'
+import type { PluginNotices } from './plugins/notices.tsx'
 import type { PaletteRow } from './plugins/Palette.tsx'
 import type { Model } from './session/model.ts'
 import type { Session } from './session/session.ts'
@@ -122,6 +123,8 @@ export interface Win {
   actions: Actions
   ask(d: Ask): void
   notice(text: string, opts?: { error?: boolean }): void
+  /** What plugins say and ask here. */
+  notices: PluginNotices
 }
 
 export const WinContext = createContext<Win | null>(null)

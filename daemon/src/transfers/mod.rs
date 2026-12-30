@@ -10,13 +10,14 @@ use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, PictureAdded, 
 use tokio::time::Instant;
 
 use crate::auth::front_door::Place;
-use crate::files::allowed::Spot;
 use crate::files::watch::Watching;
+use crate::files::{allowed, openers};
 use crate::outbox::Outbox;
 use crate::plugins::pictures::PictureFile;
 use crate::plugins::ports::Fence;
-use crate::ports::{Fanout, FilePanes, SaveTemps};
+use crate::ports::{Fanout, FilePanes, Folders, SaveTemps};
 use crate::router::ConnectionId;
+use crate::state::State;
 
 pub mod download;
 pub mod drops;
@@ -45,6 +46,7 @@ pub(crate) fn unseen(c: char) -> bool {
 pub struct Transfers {
     pub fence: Arc<dyn Fence>,
     panes: Arc<dyn FilePanes>,
+    folders: Arc<dyn Folders>,
     temps: Arc<dyn SaveTemps>,
     pub watching: Watching,
     reads: Tokens<Reading>,
@@ -74,6 +76,7 @@ impl Transfers {
     pub fn new(
         fence: Arc<dyn Fence>,
         panes: Arc<dyn FilePanes>,
+        folders: Arc<dyn Folders>,
         temps: Arc<dyn SaveTemps>,
         fanout: Arc<dyn Fanout>,
     ) -> Transfers {
@@ -83,6 +86,7 @@ impl Transfers {
         Transfers {
             fence,
             panes,
+            folders,
             temps,
             watching,
             reads: Tokens::default(),
@@ -115,11 +119,6 @@ impl Transfers {
         self.near.mint(at, outbox, picture, Instant::now())
     }
 
-    /// The tokens for pictures near the files of `panes` die, but those for which `still` holds.
-    pub fn end_near(&self, panes: &[FileId], still: impl Fn(&Spot) -> bool) {
-        self.near.end(|r| panes.contains(&r.file) && !still(&r.spot));
-    }
-
     /// A token for `writing`, for the caller on `connection`.
     pub fn expect(&self, connection: ConnectionId, outbox: &Outbox, writing: Writing) -> Result<String, WireError> {
         self.writes.mint(connection, outbox, writing, Instant::now())
@@ -139,8 +138,14 @@ impl Transfers {
     /// Saves the picture whose bytes came for a token. `None`: it is good for nothing any more, and nothing was saved.
     /// Blocking.
     pub fn add_picture(&self, held: &Held<Adding>, bytes: &[u8]) -> Option<Result<PictureAdded, WireError>> {
-        let (panes, outbox, file) = (self.panes.clone(), held.outbox.clone(), held.of.file.clone());
-        let may = Arc::new(move || stands(&*panes, &outbox, file.id, file.generation, &file.path));
+        let (panes, outbox, adding) = (self.panes.clone(), held.outbox.clone(), held.of.clone());
+        let may = Arc::new(move || {
+            let file = &adding.file;
+            // The plugin may have been removed or turned off, or show its files only, since the token was given.
+            let state = adding.state.upgrade();
+            let writes = || state.is_some_and(|s| openers::page_writes(&s.plugins, &file.project, &file.opener));
+            stands(&*panes, &outbox, file.id, file.generation, &file.path) && writes()
+        });
         let done = may().then(|| self.uploads.add_picture(held, may.clone(), bytes))?;
         // It may have ended between two looks at it.
         (done.is_ok() || may()).then_some(done)
@@ -184,7 +189,20 @@ impl Transfers {
         let now = Instant::now();
         let file = self.reads.take(token, place, now).map(|held| (held, false));
         let (held, near) = file.or_else(|| self.near.take(token, place, now).map(|held| (held, true)))?;
-        self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path).then_some((held, near))
+        let stands = self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path);
+        (stands && self.gives(&held.of)).then_some((held, near))
+    }
+
+    /// Whether what `reading` is of may still be read: its pane shows that file, and neither its folder was taken back
+    /// nor, for a picture, that of the file it is near, or the plugin of the page turned off. Asked for each chunk that is sent.
+    pub fn gives(&self, reading: &Reading) -> bool {
+        let file = self.panes.file(reading.file).filter(|f| f.generation == reading.generation);
+        file.is_some_and(|f| {
+            let allowed = self.folders.folders_of(&f.project);
+            let on = |s: Arc<State>| openers::page(&s.plugins, &f.project, &f.opener).is_some();
+            let page = reading.page.as_ref().is_none_or(|state| state.upgrade().is_some_and(on));
+            page && reading.spot.still(&allowed) && allowed::asks(&allowed, &f.path).is_none()
+        })
     }
 
     /// Spends a token for writing brought from `place`.

@@ -125,9 +125,9 @@ to bring back a file it has typed text for, whatever opens its kind now):
 - **A plugin gains nothing by it.** Its call never lands in a view of its own, unless its file right covers that path
   anyway: else a click in its page would hand it `.env`. And it never starts the person's command or the system's app,
   unless it may open terminals: else it could write a file and have it run. The next opener below is taken.
-  - **A followed link is looser in one point** (`files.follow`, ADR 0079; Oleg decided it on 2026-12-30): with no file right, a
-    plugin's own opener takes a file that its page links to when the manifest names that kind by an ending or a whole name,
-    one file for one click. Never by `*`, so `.env` stays out of reach, and never a file that can make something run
+  - **A followed link is looser in one point** (`files.follow`, ADR 0079; Oleg decided it on 2026-12-30): whatever its file
+    right, a plugin's own opener takes a file that its page links to only when the manifest names that kind by an ending or a
+    whole name, one file for one click. Never by `*`, so `.env` stays out of reach, and never a file that can make something run
     (`.envrc`, `.git`, `.claude`). The command and the system's app stay as above.
   - With `split` a file that is not open yet goes beside the page in a tab that stays, by the rules of `layout.move`. One that is
     open comes up where it is. From an overlay or a panel, in a full split, and for a terminal it is a tab.

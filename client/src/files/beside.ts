@@ -4,12 +4,13 @@
 // folder, and one word for every file that it cannot have.
 
 import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
-import type { FileInfo, JsonValue, PictureAdded, WireError } from '@agentloft/sdk/protocol.gen.ts'
+import type { FileInfo, FilesFollowed, JsonValue, PictureAdded, WireError } from '@agentloft/sdk/protocol.gen.ts'
 import { plain, why } from '../context.ts'
 import { refusalWords, type Actions } from '../main/actions.ts'
 import type { PageError } from '../plugins/channel.ts'
 import { acts } from '../plugins/gesture.ts'
-import type { PageNear } from '../plugins/pageFile.ts'
+import type { By, PluginNotices } from '../plugins/notices.tsx'
+import type { Link, PageNear } from '../plugins/pageFile.ts'
 import type { Session } from '../session/session.ts'
 import { toast } from '../ui/toast.tsx'
 import { PAUSES, take } from './bytes.ts'
@@ -24,12 +25,17 @@ export const PICTURES_AT_ONCE = 6
 export const PICTURES_OF_ONE = 5
 /** The questions which files are there, at once, of one page: the daemon counts them for each pane. */
 const ASKS_AT_ONCE = 2
+/** The most the paths of one question may be on the socket, in bytes: the daemon closes the connection of a longer message. */
+const PATHS_MAX = 1 << 20
 /** How long a daemon that is busy is asked again, in all. */
 const BUSY_MS = 60_000
 /** The longest one wait it asks for is followed. */
 const LONGEST_MS = 3000
 /** How long it may take with one picture. */
 const DEADLINE = 60_000
+/** So many links of a plugin's are asked about in this time, as many as the daemon lets one ask for without a click. */
+const LINKS = 3
+const LINKS_MS = 10_000
 /** The most characters of a page's own words for a path that are shown. */
 const SHOWN = 120
 
@@ -94,14 +100,25 @@ class Shared {
   readonly pictures = new Line(PICTURES_AT_ONCE)
   /** One question to the person at a time. */
   readonly questions = new Line(1)
+  /** By a plugin's id: when its pages last had links asked about. */
+  readonly asked = new Map<string, number[]>()
   /** By the pane's file, which goes on to others: a value is for one generation of it. */
   readonly kept = new Map<number, { generation: number; value: JsonValue }>()
+
+  constructor({ subscribe, getView }: NearDeps['session']) {
+    subscribe(() => {
+      // Null between two connections: the pages of the next one want what was kept.
+      const open = getView().model?.files
+      if (open) for (const id of this.kept.keys()) if (!(id in open)) this.kept.delete(id)
+    })
+  }
 }
 const all = new WeakMap<object, Shared>()
 
 export interface NearDeps {
-  session: Pick<Session, 'call' | 'getView'>
+  session: Pick<Session, 'call' | 'getView' | 'subscribe'>
   actions: Pick<Actions, 'showOpened' | 'openAddress'>
+  notices: Pick<PluginNotices, 'ask'>
   fetch?: typeof globalThis.fetch
   pause?: (ms: number) => Promise<void>
 }
@@ -117,6 +134,27 @@ export function webAddress(path: string): string | false | null {
   }
 }
 
+/** A link in `file` as the person is asked about it: with the file's folder in front, and else as the page wrote it, for the daemon
+ * alone says where a `..` leads. From the project's folder, but near a file in an allowed folder it is the whole path. */
+const named = (file: string, link: string) => (link.startsWith('/') ? link.replace(/^\/+/, '') : parts(file).dir + link)
+
+/** The paths in as many parts as go in one message each. What a path is there says only its text: a sign may be six bytes. */
+function* messages(paths: readonly string[]): Generator<string[]> {
+  let part: string[] = []
+  let size = 0
+  for (const path of paths) {
+    const its = new TextEncoder().encode(JSON.stringify(path)).length + 1
+    if (size + its > PATHS_MAX) {
+      yield part
+      part = []
+      size = 0
+    }
+    part.push(path)
+    size += its
+  }
+  yield part
+}
+
 /** Waits for a daemon that is busy, `ms` or a little; false once it has been long enough. */
 function patience(pause: (ms: number) => Promise<void>): (ms: number | undefined) => Promise<boolean> {
   let waited = 0
@@ -130,19 +168,28 @@ function patience(pause: (ms: number) => Promise<void>): (ms: number | undefined
 
 /** For the page of one generation of a pane's file. */
 export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>, d: NearDeps): PageNear {
-  const { session, actions } = d
+  const { session, actions, notices } = d
   const get = d.fetch ?? ((...a: Parameters<typeof globalThis.fetch>) => globalThis.fetch(...a))
   const pause = d.pause ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const at = { file: id, generation }
   let shared = all.get(session)
-  if (!shared) all.set(session, (shared = new Shared()))
-  const { pictures, questions, kept } = shared
+  if (!shared) all.set(session, (shared = new Shared(session)))
+  const { pictures, questions, asked, kept } = shared
   const mine = new Line(PICTURES_OF_ONE)
   const asks = new Line(ASKS_AT_ONCE)
-  /** The person said no to a picture that this page wanted saved by itself: it asks no more until they paste one. */
+  /** The person said no to a picture that this page wanted saved by itself, or the page ended with the question unanswered,
+   * which could go on without end: it asks no more until they paste one. */
   let refused = false
+  /** The links on their way, by what they are: the second click of two at once is the first one's. */
+  const going = new Map<string, Promise<PageError | null>>()
   /** As it is called now. */
   const pane = (): FileInfo | undefined => session.getView().model?.files[id]
+  /** Whose page it is, for a question. */
+  const who = (): By => {
+    const file = pane()
+    const name = (file && openerWords(file, session.getView().model?.plugins ?? null)) ?? 'A plugin'
+    return [file?.opener.kind === 'plugin' ? file.opener.plugin : '', name]
+  }
   const project = () => {
     const { model } = session.getView()
     return model?.projects.find((p) => p.id === model.files[id]?.project)?.name ?? 'this project'
@@ -165,6 +212,7 @@ export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>
         if (!(await wait(e.retryMs))) return { error: BUSY }
         continue
       }
+      if (signal.aborted) break
       const again = PAUSES[n++]
       if (again === undefined) return { error: failed('the picture changed each time it was read', 'stale') }
       await pause(again)
@@ -174,10 +222,13 @@ export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>
 
   const hasFiles = async (paths: string[], signal: AbortSignal): ReturnType<PageNear['hasFiles']> => {
     const wait = patience(pause)
+    const left = [...messages(paths)]
+    const there: boolean[] = []
     while (!signal.aborted) {
       try {
-        const { there } = await session.call('files.beside', { ...at, paths })
-        return { there }
+        there.push(...(await session.call('files.beside', { ...at, paths: left[0]! })).there)
+        left.shift()
+        if (left.length === 0) return { there }
       } catch (e) {
         if (!(e instanceof ProtocolError) || e.code !== 'limited') return { error: heard(e) }
         if (!(await wait(e.retryMs))) return { error: BUSY }
@@ -187,32 +238,76 @@ export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>
   }
 
   /** Opens the file a link leads to, made first when it is not there and the person wants it. */
-  const openFile = async (link: { path: string; line?: number; split?: boolean }, signal: AbortSignal, asked: () => void): Promise<PageError | null> => {
+  const openFile = async (link: Link, signal: AbortSignal): Promise<PageError | null> => {
     const home = pane()?.project ?? ''
-    for (;;) {
-      const it = await session.call('files.follow', { ...at, ...link })
-      if (it.kind === 'opened') {
-        // Also when its page is gone: the file may have taken the place of this one.
-        await actions.showOpened(it.opened, home)
-        return null
-      }
-      if (signal.aborted) return AWAY
+    const go = (path: string) => session.call('files.follow', { ...at, ...link, path })
+    // Also when its page is gone: the file may have taken the place of this one.
+    const show = async (it: FilesFollowed) => (it.kind === 'opened' ? (await actions.showOpened(it.opened, home), true) : false)
+    let it = await go(link.path)
+    if (it.kind === 'missing' && it.makes !== undefined && !signal.aborted) {
       const { makes } = it
-      if (makes === undefined) {
-        toast(`Nothing opened: “${plain(link.path, SHOWN)}” is not there, or ${project()} may not show it.`, { error: true })
-        return NOT_THERE
+      const make = async () => {
+        let path: string
+        try {
+          path = (await session.call('files.make', { ...at, path: link.path, makes })).path
+        } catch (e) {
+          // Also when somebody else made it by now, or the link leads elsewhere: the yes was to a new file there, and to nothing else.
+          if (!movedOn(e)) toast(`${plain(makes, SHOWN)} was not made: ${why(e)}`, { error: true })
+          const no = heard(e)
+          return no.code === 'failed' ? NOT_THERE : no
+        }
+        // By its own path: a link on the way may be turned meanwhile.
+        it = await go(`/${path}`)
+        // The app's door asks for the person's act, which is their yes. A pane takes the keys, and cannot under a question.
+        return it.kind === 'opened' && it.opened.kind === 'system' && (await show(it)) ? 'opened' : 'made'
       }
-      asked()
-      if (!(await askToMake(makes, project(), signal))) return NOT_THERE
-      try {
-        await session.call('files.make', { ...at, path: link.path, makes })
-      } catch (e) {
-        // The way there leads elsewhere by now, or somebody else made it: it is looked at anew, and what the person said yes
-        // to is asked again when it is another path.
-        if (e instanceof ProtocolError && (e.reason === 'stale' || e.reason === 'exists')) continue
-        if (!movedOn(e)) toast(`${plain(makes, SHOWN)} was not made: ${why(e)}`, { error: true })
-        return heard(e)
+      const said = await askToMake(makes, project(), signal, make)
+      if (said === null) return NOT_THERE
+      if (said === 'opened') return null
+      if (said !== 'made') return said
+    }
+    if (await show(it)) return null
+    if (signal.aborted) return AWAY
+    toast(`Nothing opened: “${plain(link.path, SHOWN)}” is not there, or ${project()} may not show it.`, { error: true })
+    return NOT_THERE
+  }
+
+  /** Asks the person about a link that they may not have clicked. */
+  const mayFollow = async (path: string, web: boolean, signal: AbortSignal): Promise<PageError | null> => {
+    const by = who()
+    const now = performance.now()
+    const recent = (asked.get(by[0]) ?? []).filter((t) => now - t < LINKS_MS)
+    if (recent.length >= LINKS) return BUSY
+    asked.set(by[0], [...recent, now])
+    return (await notices.ask(by, { kind: 'follow', path, web }, signal)) ? null : { code: 'cancelled', message: 'the person did not want it opened' }
+  }
+
+  const follow = async (link: Link, acted: boolean, signal: AbortSignal): Promise<PageError | null> => {
+    const web = webAddress(link.path)
+    let { path } = link
+    try {
+      if (web === false) return NO_LINK
+      if (!acted) {
+        const file = pane()?.path ?? ''
+        const to = web ?? named(file, path)
+        const no = await mayFollow(to, web !== null, signal)
+        if (no || signal.aborted) return no ?? AWAY
+        // What they read is what opens, also when this file was moved meanwhile. In an allowed folder only the link leads there.
+        if (web === null && !to.startsWith('/')) path = `/${to}`
+        else if (web === null && pane()?.path !== file) {
+          toast('Nothing opened: the file with the link was moved. Follow it again.', { error: true })
+          return AWAY
+        }
       }
+      if (web === null) return await openFile({ ...link, path }, signal)
+      await actions.openAddress(web, link.split ? id : undefined)
+      return null
+    } catch (e) {
+      if (web || !movedOn(e)) toast(`It did not open. ${refusalWords(e)}`, { error: true })
+      return heard(e)
+    } finally {
+      // The act was left for the system's app, also by a link that is not opened.
+      if (acted && openInSystem) acts.spend()
     }
   }
 
@@ -239,32 +334,21 @@ export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>
   return {
     picture: async (path, signal) => (await mine.run(signal, () => pictures.run(signal, () => picture(path, signal)))) ?? { error: AWAY },
     hasFiles: async (paths, signal) => (await asks.run(signal, () => hasFiles(paths, signal))) ?? { error: AWAY },
-    async follow({ path, ...how }, signal) {
-      let answered = false
-      const web = webAddress(path)
-      try {
-        if (web === false) return NO_LINK
-        if (web === null) return await openFile({ path, ...how }, signal, () => (answered = true))
-        await actions.openAddress(web, how.split ? id : undefined)
-        return null
-      } catch (e) {
-        if (web || !movedOn(e)) toast(`It did not open. ${refusalWords(e)}`, { error: true })
-        return heard(e)
-      } finally {
-        // The act was left for the system's app; and the answer's click is none for the page that gets the keys back.
-        if (openInSystem || answered) acts.spend()
-      }
+    follow(link, acted, signal) {
+      const key = JSON.stringify([link.path, link.line, link.split])
+      const same = acted ? undefined : going.get(key)
+      if (same) return same
+      const how = follow(link, acted, signal).finally(() => going.get(key) === how && going.delete(key))
+      going.set(key, how)
+      return how
     },
     async addPicture(name, bytes, acted, signal) {
       if (acted) refused = false
       else {
-        const file = pane()
-        const who = (file && openerWords(file, session.getView().model?.plugins ?? null)) ?? 'A plugin'
         const yes = await questions.run(signal, async () => {
           if (refused) return false
-          const said = await askToSavePicture(who, parts(file?.path ?? '').name, signal)
-          acts.spend()
-          if (!said && !signal.aborted) refused = true
+          const said = await askToSavePicture(who()[1], parts(pane()?.path ?? '').name, signal)
+          if (!said) refused = true
           return said
         })
         if (!yes) return { error: { code: 'cancelled', message: 'the person did not want it saved' } }
@@ -284,11 +368,8 @@ export function nearFile({ id, generation }: Pick<FileInfo, 'id' | 'generation'>
     },
     keep: (value) => {
       const open = session.getView().model?.files
-      if (open) {
-        for (const other of kept.keys()) if (!(other in open)) kept.delete(other)
-        // The last word of a page may come when its pane is closed, or has another file.
-        if (open[id]?.generation !== generation) return
-      }
+      // The last word of a page may come when its pane is closed, or has another file.
+      if (open && open[id]?.generation !== generation) return
       kept.set(id, { generation, value })
     },
   }

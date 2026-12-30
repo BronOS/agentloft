@@ -4,17 +4,20 @@
 //! ([`super`]).
 
 use std::path::Path;
-use std::sync::PoisonError;
+use std::sync::{PoisonError, Weak};
 
 use agentloft_protocol::{FileInfo, FilePictureType, PictureAdded};
 
 use super::*;
-use crate::files::beside::{PICTURE_MAX, by_bytes};
+use crate::files::beside::{Near, PICTURE_MAX, by_bytes};
+use crate::state::State as Daemon;
 
 /// The folder beside the file.
 const IMAGES: &str = "images";
 /// What a picture is called when nothing is left of the name it was to have.
 const UNNAMED: &str = "picture";
+/// How often its place is looked for again when others change it in that very moment.
+const TRIES: usize = 3;
 /// The endings a wish for a name may have, which are not part of the name.
 const ENDINGS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
 
@@ -30,6 +33,8 @@ pub struct Adding {
     pub size: u32,
     /// What opens the file is a plugin that is not agentloft's own.
     pub foreign: bool,
+    /// For whether that opener may still write, when the bytes are there.
+    pub state: Weak<Daemon>,
 }
 
 /// Where a picture goes.
@@ -38,6 +43,13 @@ struct Target {
     folder: RelPath,
     /// `images` is there, and is `folder`; else `folder` is the file's own, and `images` is made in it.
     there: bool,
+}
+
+impl Target {
+    /// Where `images` leads, or is made.
+    fn images(&self) -> RelPath {
+        if self.there { self.folder.clone() } else { self.folder.join(OsStr::new(IMAGES)) }
+    }
 }
 
 impl Adding {
@@ -60,7 +72,7 @@ impl Adding {
             return Err(WireError::new(ErrorCode::Refused, why).because(Refusal::Outside.reason()));
         }
         let root = files::root(fence, &self.root)?;
-        self.folder(&root).map_err(|why| {
+        self.folder(fence, &root).map_err(|why| {
             let refused = |why: &str| WireError::new(ErrorCode::Refused, why);
             match why {
                 Refusal::Denied => refused("nothing goes into that folder from outside").because(why.reason()),
@@ -75,7 +87,7 @@ impl Adding {
         })
     }
 
-    fn folder(&self, root: &Root) -> Result<Target, Refusal> {
+    fn folder(&self, fence: &dyn Fence, root: &Root) -> Result<Target, Refusal> {
         let (beside, _) =
             RelPath::parse(&self.file.path)?.split_leaf().map(|(f, l)| (f, l.to_owned())).ok_or(Refusal::BadPath)?;
         let dir = root.open_at(&beside, DIR)?;
@@ -87,8 +99,15 @@ impl Adding {
         let target = match lstat_at(dir.fd.as_fd(), OsStr::new(IMAGES))?.as_ref().map(kind_of) {
             None => Target { folder: beside, there: false },
             Some(Kind::Dir) => Target { folder: images.clone(), there: true },
-            // One that stays in the project.
-            Some(Kind::Link) => Target { folder: root.open_at(&images, DIR)?.real, there: true },
+            // One that stays in the project, by the rule by which the page is shown what is in it.
+            Some(Kind::Link) => {
+                let near = Near::of(fence, &self.root, &[], &self.file.path);
+                let folder = near.folder(&self.root.join(&self.file.path).with_file_name(IMAGES))?;
+                if root.open_at(&folder, DIR)?.real != folder {
+                    return Err(Refusal::Stale);
+                }
+                Target { folder, there: true }
+            }
             Some(Kind::File | Kind::Other) => return Err(Refusal::NotDir),
         };
         root.refuse_never(&images)?;
@@ -108,6 +127,16 @@ impl Uploads {
         may: Arc<dyn Fn() -> bool + Send + Sync>,
         bytes: &[u8],
     ) -> Result<PictureAdded, WireError> {
+        self.add_picture_by(held, may, bytes, &mut |_| {})
+    }
+
+    pub(super) fn add_picture_by(
+        &self,
+        held: &Held<Adding>,
+        may: Arc<dyn Fn() -> bool + Send + Sync>,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<PictureAdded, WireError> {
         let adding = &held.of;
         if bytes.len() as u64 != u64::from(adding.size) {
             return Err(Why::Size.wire());
@@ -116,13 +145,40 @@ impl Uploads {
             let why = "only a PNG, JPEG, GIF, WebP or AVIF picture is saved here";
             WireError::new(ErrorCode::Refused, why).because("notPicture")
         })?;
-        // One at a time: of two that make the folder at once, one would get a folder with a number.
+        // One at a time: two that make the folder at once would only get into each other's way.
         // It guards nothing that a panic could leave half done.
         let _alone = self.0.pictures.lock().unwrap_or_else(PoisonError::into_inner);
-        let Target { folder, there } = adding.target(&*self.0.fence)?;
         let leaf = called(&adding.name, kind);
-        let path = if there { leaf } else { format!("{IMAGES}/{leaf}") };
-        let names = clean(&path, adding.foreign).map_err(|why| WireError::new(ErrorCode::Refused, why))?;
+        for _ in 1..TRIES {
+            match self.add_to(adding.target(&*self.0.fence)?, held, &may, &leaf, bytes, step) {
+                // Something took the name `images`, or its place, after the look: where it goes is looked at again.
+                Err(Why::Moved) => {}
+                done => return done.map_err(Why::wire),
+            }
+        }
+        self.add_to(adding.target(&*self.0.fence)?, held, &may, &leaf, bytes, step).map_err(Why::wire)
+    }
+
+    fn add_to(
+        &self,
+        target: Target,
+        held: &Held<Adding>,
+        may: &Arc<dyn Fn() -> bool + Send + Sync>,
+        leaf: &str,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<PictureAdded, Why> {
+        let adding = &held.of;
+        // `images` may be a link that is turned while the bytes are written: the picture would be where it led before, and
+        // the file link to nothing.
+        let leads = {
+            let (images, adding, fence) = (target.images(), adding.clone(), self.0.fence.clone());
+            move || adding.target(&*fence).is_ok_and(|now| now.images() == images)
+        };
+        let still = may.clone();
+        let Target { folder, there } = target;
+        let path = if there { leaf.to_string() } else { format!("{IMAGES}/{leaf}") };
+        let names = clean(&path, adding.foreign).map_err(|why| Why::Failed(why.into()))?;
         let item = Item {
             names,
             from: None,
@@ -132,31 +188,36 @@ impl Uploads {
             state: Mutex::new(State::New),
         };
         let what = For::Project(adding.file.project.clone());
-        let into = Into { root: adding.root.clone(), folder, what, foreign: adding.foreign, may };
+        let may_go = Arc::new(move || leads() && still());
+        let into = Into { root: adding.root.clone(), folder, what, foreign: adding.foreign, exact: true, may: may_go };
         // In no book: it begins and ends here.
         let upload = Upload::new(0, held.connection, into, false, vec![item]);
-        let done = self.0.take_whole(&upload, &held.outbox, bytes);
+        let done = self.0.take_whole(&upload, &held.outbox, bytes, step);
         let placed = match &*lock_of(&upload.items[0].state) {
             State::Placed(real) => Some(real.clone()),
             _ => None,
         };
         self.0.settle(&upload, false);
-        done.map_err(Why::wire)?;
-        let placed = placed.ok_or_else(|| Why::Ended.wire())?;
-        let mut names = placed.names().iter().rev().map(|name| name.to_string_lossy());
-        let leaf = names.next().unwrap_or_default();
-        // One that was there is called as the file links to it, wherever that leads: also to the project's own folder,
-        // which has no name. One made just now is called what it got.
-        let images = if there { IMAGES.into() } else { names.next().unwrap_or_default() };
-        Ok(PictureAdded { path: format!("{images}/{leaf}") })
+        // It ended, though it may go on: `images` leads elsewhere.
+        done.map_err(|why| if why == Why::Ended && may() { Why::Moved } else { why })?;
+        let placed = placed.ok_or(Why::Ended)?;
+        let leaf = placed.names().last().map(|name| name.to_string_lossy()).unwrap_or_default();
+        // The folder is called as the file links to it, wherever that leads.
+        Ok(PictureAdded { path: format!("{IMAGES}/{leaf}") })
     }
 }
 
 impl Inner {
-    fn take_whole(&self, upload: &Upload, outbox: &Outbox, bytes: &[u8]) -> Result<(), Why> {
+    fn take_whole(
+        &self,
+        upload: &Upload,
+        outbox: &Outbox,
+        bytes: &[u8],
+        step: &mut dyn FnMut(Step),
+    ) -> Result<(), Why> {
         let mut at = 0;
         for piece in bytes.chunks(UPLOAD_PIECE_MAX as usize) {
-            self.take_in(upload, &upload.items[0], outbox, at, piece, &mut |_| {})?;
+            self.take_in(upload, &upload.items[0], outbox, at, piece, step)?;
             at += piece.len() as u64;
         }
         Ok(())

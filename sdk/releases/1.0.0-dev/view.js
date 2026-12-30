@@ -183,9 +183,9 @@ function fileSide(d) {
     },
     text(options) {
       handOver();
-      return d.read("text", options);
+      return d.ask("view.file.text", { t: "read", form: "text" }, options);
     },
-    bytes: (options) => d.read("bytes", options),
+    bytes: (options) => d.ask("view.file.bytes", { t: "read", form: "bytes" }, options),
     onLine: (h) => lines.add(h),
     onChange: (h) => changes.add(h),
     onBytesChange: (h) => bytes.add(h),
@@ -205,13 +205,13 @@ function fileSide(d) {
     takeNotes: notes.take,
     async picture(path, options) {
       if (typeof path !== "string") throw bad("file.picture: path must be a string");
-      return d.near("view.file.picture", { t: "picture", path }, options, PICTURE_MS);
+      return d.ask("view.file.picture", { t: "picture", path }, options, PICTURE_MS);
     },
     async hasFiles(paths, options) {
       const all = [...paths];
       if (!all.every((p) => typeof p === "string")) throw bad("file.hasFiles: paths must be strings");
       if (all.length > MAX_PATHS) throw bad(`file.hasFiles: at most ${MAX_PATHS} paths at once`);
-      return all.length === 0 ? [] : d.near("view.file.hasFiles", { t: "hasFiles", paths: all }, options);
+      return all.length === 0 ? [] : d.ask("view.file.hasFiles", { t: "hasFiles", paths: all }, options);
     },
     async openLink(path, options) {
       if (typeof path !== "string") throw bad("file.openLink: path must be a string");
@@ -439,7 +439,7 @@ function createView(env) {
   let targets = [];
   let ready;
   const readyPromise = new Promise((r) => ready = r);
-  const send = (m) => port.postMessage(m);
+  const send = (m) => port.postMessage(m, { includeUserActivation: true });
   const out = (m, bytes) => {
     if (init !== null) {
       send(m);
@@ -612,6 +612,8 @@ function createView(env) {
         if (typeof id === "number" && typeof sent === "number" && typeof total === "number") uploads.get(id)?.heard?.({ sent, total });
         return;
       }
+      case "used":
+        return send({ t: "heard" });
       case "done": {
         const id = m["id"];
         if (typeof id !== "number") return;
@@ -777,21 +779,20 @@ function createView(env) {
       });
     });
   }
-  const ask = (what, options, message, usual) => {
+  const ask = (what, m, options, usual = DEFAULT_TIMEOUT) => {
     let ms;
     try {
-      ms = deadline(options?.timeoutMs === void 0 && usual !== void 0 ? { timeoutMs: usual } : options);
+      ms = deadline({ timeoutMs: options?.timeoutMs ?? usual });
     } catch (e) {
       return Promise.reject(e);
     }
     const drop = (id) => void out({ t: "cancel", id }, 0).catch(() => {
     });
-    return pend(reads, what, ms, options?.signal, message, 0, drop);
+    return pend(reads, what, ms, options?.signal, (id) => ({ ...m, id }), 0, drop);
   };
   const side = fileSide({
     info: () => init.file,
-    read: (form, options) => ask(`view.file.${form}`, options, (id) => ({ t: "read", id, form })),
-    near: (what, m, options, ms) => ask(what, options, (id) => ({ ...m, id }), ms),
+    ask,
     acted: (what, m) => acted(what, (id) => ({ ...m, id })),
     send: (m) => init !== null && send(m)
   });
@@ -868,8 +869,8 @@ function createView(env) {
       } catch {
         return Promise.reject(new AgentloftError("badParams", `openUrl: "${url}" is not a URL`));
       }
-      if (u.protocol !== "https:" && u.protocol !== "http:" || u.username !== "" || u.password !== "") {
-        return Promise.reject(new AgentloftError("badParams", "openUrl: only http and https pages, without a user or password"));
+      if (u.protocol !== "https:" && u.protocol !== "http:" && u.protocol !== "mailto:" || u.username !== "" || u.password !== "") {
+        return Promise.reject(new AgentloftError("badParams", "openUrl: only http and https pages, without a user or password, and mail addresses"));
       }
       return act({ kind: "open", url: u.href });
     },

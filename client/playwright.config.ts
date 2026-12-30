@@ -17,7 +17,7 @@ export default defineConfig({
     // Chrome as people have it, headless: there a plugin's frame runs in a process of its own, so this window sees no pointer over
     // it. The headless shell above keeps it in the window's process, and cannot show what breaks by that. It runs
     // what rests on a click or on the keys in a plugin's page (ADRs 0032, 0063, 0067), and notes on one.
-    { name: 'isolated', use: { ...devices['Desktop Chrome'], channel: 'chromium' }, testMatch: ['frame-press.spec.ts', 'qa-plugins-verify.spec.ts', 'view-notes.spec.ts', 'overlay-again.spec.ts', 'goals/{13,14,16,17,18,20}-*.spec.ts'] },
+    { name: 'isolated', use: { ...devices['Desktop Chrome'], channel: 'chromium' }, testMatch: ['frame-press.spec.ts', 'files-beside.spec.ts', 'qa-plugins-verify.spec.ts', 'view-notes.spec.ts', 'overlay-again.spec.ts', 'goals/{13,14,16,17,18,20}-*.spec.ts'] },
     // WebKit runs the CSP check, presses in a plugin's page, the layout check, the tab row (its menus open differently there) and its place in the centre's card, the panels over the
     // centre (sizes, focus and layers), a terminal's size, open files (their bytes, focus and overlay, what is typed in them, what a tree does with them, what lies beside them, and the ones a plugin keeps), the bundled editor, the SDK's editor, notes on a plugin's page, an overlay clicked for again, and the goals (T6: each goal in both browsers); the rest is the same code.
     // No pictures in its trace on a Mac: filming the window leaves surfaces behind in WindowServer, about ten a second,

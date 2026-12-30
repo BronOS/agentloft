@@ -137,7 +137,7 @@ async fn get(d: &Daemon, picture: &Value) -> Option<Vec<u8>> {
 
 #[tokio::test]
 async fn not_there_and_not_allowed_are_one_answer() {
-    let mut w = world("beside-no").await;
+    let mut w = world("beside-no").await.with_docs().await;
     let file = w.file.clone();
     std::fs::write(w.folder.0.join("project/docs/text.png"), "just text").unwrap();
     std::fs::create_dir(w.folder.0.join("project/docs/dir.png")).unwrap();
@@ -219,7 +219,7 @@ async fn only_a_window_of_the_person_s_asks() {
 
 #[tokio::test]
 async fn an_older_pane_and_too_much_are_refused() {
-    let mut w = world("beside-old").await;
+    let mut w = world("beside-old").await.with_docs().await;
     let mut older = w.file.clone();
     older["generation"] = json!(w.file["generation"].as_u64().unwrap() + 1);
     for (method, with) in [
@@ -282,7 +282,7 @@ async fn near_a_file_that_a_plugin_keeps_is_nothing() {
 
 #[tokio::test]
 async fn a_page_s_file_reaches_its_pictures_and_links() {
-    let mut w = world("beside-yes").await;
+    let mut w = world("beside-yes").await.with_docs().await;
     let file = w.file.clone();
     let links = ["b.md", "../top.svg", "/top.svg", "/docs/b.md", "images/Bild ü 1.png", "images", "none.md"];
     assert_eq!(w.there(&file, &links).await, [true, true, true, true, true, false, false]);
@@ -306,7 +306,7 @@ async fn a_page_s_file_reaches_its_pictures_and_links() {
 /// Eight reads at once are a window's share; bodies that are not taken hold theirs.
 #[tokio::test]
 async fn pictures_on_their_way_leave_a_file_s_read_its_place() {
-    let mut w = world("beside-slow").await;
+    let mut w = world("beside-slow").await.with_docs().await;
     let file = w.file.clone();
     let mut big = PNG.to_vec();
     big.resize(8 << 20, 0);
@@ -329,9 +329,28 @@ async fn pictures_on_their_way_leave_a_file_s_read_its_place() {
     assert_eq!(client.get(url(&read)).send().await.unwrap().status(), 200);
 }
 
+/// A page that asks for picture after picture and fetches none is refused before the disk is read for it, and takes no
+/// place from what the window reads of its files.
+#[tokio::test]
+async fn pictures_that_nobody_fetches_use_up_their_own_places_alone() {
+    let mut w = world("beside-room").await.with_docs().await;
+    let file = w.file.clone();
+    for n in 0..64 {
+        let got = w.picture(&file, "/top.svg").await;
+        assert!(got["result"]["token"].is_string(), "{n}: {got}");
+    }
+    // Also for one that is not there: nobody looked.
+    for path in ["/top.svg", "none.png"] {
+        let got = w.picture(&file, path).await;
+        assert_eq!(got["error"]["code"], "limited", "{path}: {got}");
+    }
+    let read = w.owner.call("files.read", pane(&file, json!({"form": "bytes"}))).await;
+    assert!(read["result"]["bytes"]["token"].is_string(), "{read}");
+}
+
 #[tokio::test]
 async fn a_folder_that_is_allowed_gives_until_it_is_taken_back() {
-    let mut w = world("beside-ok").await;
+    let mut w = world("beside-ok").await.with_docs().await;
     let file = w.file.clone();
     w.allow("ok", true).await;
     assert_eq!(w.there(&file, &["ok.png", "out.png", "../../ok/x.png"]).await, [true, false, false]);
@@ -343,8 +362,17 @@ async fn a_folder_that_is_allowed_gives_until_it_is_taken_back() {
     let outside = open(&mut w.owner, &w.project, there.to_str().unwrap()).await;
     assert_eq!(w.there(&outside, &["x.png", "/docs/b.md", "../no/secret.png"]).await, [true, true, false]);
     let theirs = w.picture(&outside, "x.png").await;
+    // One on its way, too big for what the two ends hold of it.
+    let mut big = PNG.to_vec();
+    big.resize(20 << 20, 0);
+    std::fs::write(w.folder.0.join("ok/x.png"), big).unwrap();
+    let running = w.picture(&file, "ok.png").await;
+    let url = format!("http://localhost:{}/d/{}", w.d.port, running["result"]["token"].as_str().unwrap());
+    let running = reqwest::Client::builder().no_proxy().build().unwrap().get(url).send().await.unwrap();
+    assert_eq!(running.status(), 200);
 
     w.allow("ok", false).await;
+    assert!(running.bytes().await.is_err(), "it is cut off");
     assert_eq!((get(&w.d, &two).await, get(&w.d, &theirs).await), (None, None));
     assert_eq!(get(&w.d, &own).await.as_deref(), Some(PNG), "the project's own stay");
     assert_eq!(w.picture(&file, "ok.png").await["error"].to_string(), NOTHING);
@@ -382,6 +410,55 @@ async fn a_link_opens_its_file_and_the_plugin_gets_only_its_kind() {
     assert_eq!(again["error"]["reason"], "exists", "{again}");
 }
 
+/// Sends the head of a `PUT` that says it has `length` bytes, and the first of them.
+async fn begin_put(d: &Daemon, token: &str, length: usize) -> tokio::net::TcpStream {
+    use tokio::io::AsyncWriteExt as _;
+    let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
+    let (port, origin) = (d.port, d.origin());
+    let head = format!(
+        "PUT /u/{token} HTTP/1.1\r\nhost: localhost:{port}\r\norigin: {origin}\r\ncontent-length: {length}\r\n\r\n"
+    );
+    raw.write_all(head.as_bytes()).await.unwrap();
+    raw.write_all(&PNG[..9]).await.unwrap();
+    raw
+}
+
+/// Each is held whole in memory: none is taken in that is bigger than a picture may be, and only two at once.
+#[tokio::test]
+async fn the_pictures_on_their_way_in_are_bounded() {
+    use tokio::io::AsyncReadExt as _;
+    let mut w = world("beside-many").await.with_docs().await;
+    let origin = w.d.origin();
+    let token = w.adding("a.png", PNG.len()).await;
+    let mut raw = begin_put(&w.d, &token, (20 << 20) + 1).await;
+    let mut head = [0; 12];
+    // Before the rest of it comes.
+    tokio::time::timeout(WAIT, raw.read_exact(&mut head)).await.expect("an answer at once").unwrap();
+    assert_eq!(&head, b"HTTP/1.1 400");
+
+    let token = w.adding("b.png", PNG.len()).await;
+    let one = begin_put(&w.d, &token, PNG.len()).await;
+    let token = w.adding("c.png", PNG.len()).await;
+    assert_eq!(put(&w.d, &token, &origin, PNG).await.0, 200, "a second one has a place");
+    let token = w.adding("d.png", PNG.len()).await;
+    let _two = begin_put(&w.d, &token, PNG.len()).await;
+    // The daemon hears of one that begins, and of one that is cut off, in a moment.
+    let mut until = async |status: u16| {
+        for _ in 0..100 {
+            let token = w.adding("e.png", PNG.len()).await;
+            let (got, answer) = put(&w.d, &token, &origin, PNG).await;
+            if got == status {
+                return answer;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("never {status}");
+    };
+    assert_eq!(until(429).await["error"]["code"], "limited", "no third");
+    drop(one);
+    until(200).await;
+}
+
 #[tokio::test]
 async fn a_picture_comes_whole_or_not_at_all() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -405,23 +482,23 @@ async fn a_picture_comes_whole_or_not_at_all() {
     assert!(status >= 400 && no["error"]["reason"] == "notPicture", "{status} {no}");
     // Cut off: the socket closes with half of it sent.
     let token = w.adding("half.png", PNG.len()).await;
-    let mut raw = tokio::net::TcpStream::connect(("127.0.0.1", w.d.port)).await.unwrap();
-    let (port, long) = (w.d.port, PNG.len());
-    let head = format!(
-        "PUT /u/{token} HTTP/1.1\r\nhost: localhost:{port}\r\norigin: {origin}\r\ncontent-length: {long}\r\n\r\n"
-    );
-    raw.write_all(head.as_bytes()).await.unwrap();
-    raw.write_all(&PNG[..9]).await.unwrap();
+    let mut raw = begin_put(&w.d, &token, PNG.len()).await;
     raw.shutdown().await.unwrap();
     let mut answer = Vec::new();
     let _ = raw.read_to_end(&mut answer).await;
     assert!(!answer.starts_with(b"HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
     assert_ne!(put(&w.d, &token, &origin, PNG).await.0, 200, "its token was for that one");
-    // Its window is gone: the daemon hears of it in a moment.
+    // Its window is gone: the daemon hears of it in a moment, and then what it gave that window to read is dead too.
     let token = w.adding("late.png", PNG.len()).await;
+    let (file, mut given) = (w.file.clone(), Vec::new());
+    for _ in 0..60 {
+        given.push(w.picture(&file, "/top.svg").await);
+    }
     let World { folder, d, owner, .. } = w;
     drop(owner);
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    while get(&d, &given.pop().expect("the daemon heard of it")).await.is_some() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     assert_ne!(put(&d, &token, &origin, PNG).await.0, 200);
     assert_eq!(images(&folder), before, "and nothing is left of any");
 }

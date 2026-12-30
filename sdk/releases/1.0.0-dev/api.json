@@ -8854,6 +8854,12 @@
         }
       }
     },
+    "EditorFile": {
+      "kind": "type",
+      "typeParams": "",
+      "type": "Pick<OpenFile, \"name\" | \"line\" | \"readOnly\" | \"text\" | \"edited\" | \"onLine\" | \"onChange\"> & Partial<OpenFile>",
+      "open": false
+    },
     "EditorOptions": {
       "kind": "interface",
       "typeParams": "",
@@ -8870,7 +8876,7 @@
           "kind": "property",
           "optional": false,
           "readonly": true,
-          "type": "OpenFile"
+          "type": "EditorFile"
         },
         "lineNumbers": {
           "kind": "property",
@@ -8897,6 +8903,12 @@
           "optional": false,
           "readonly": true,
           "type": "number"
+        },
+        "shown": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "true"
         },
         "to": {
           "kind": "property",

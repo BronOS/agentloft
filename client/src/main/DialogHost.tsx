@@ -1,19 +1,18 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { Layout, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
-import { Dialog } from '../ui/dialog.tsx'
 import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
 import { CloseUnsaved, focusPage } from '../plugins/ViewHost.tsx'
 import { filesOf, topOfFile, topOfView } from '@agentloft/sdk/layout.ts'
 import { Palette } from '../plugins/Palette.tsx'
-import { busyName, closeOneTab, CloseTab, CommandDialog, Finder, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
+import { closeOneTab, CloseTab, CommandDialog, Finder, RenameDialog, useInShells, type Hit } from './dialogs.tsx'
 import { Switcher } from './Switcher.tsx'
 import { lineName } from './argv.ts'
 import { giveBack } from './covered.ts'
@@ -21,6 +20,7 @@ import { isLone } from './tabs.ts'
 
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
 const OpenProject = lazyDialog(() => import('./OpenProject.tsx').then((m) => m.OpenProject))
+const CloseMany = lazyDialog(() => import('./CloseMany.tsx').then((m) => m.CloseMany))
 const CloseRoom = lazyDialog(() => import('../rooms/CloseRoom.tsx').then((m) => m.CloseRoom))
 const TrashQuestion = lazyDialog(() => import('../files/Trash.tsx').then((m) => m.TrashQuestion))
 const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
@@ -76,6 +76,9 @@ export function DialogHost() {
   }
   const renaming = asked?.kind === 'rename' && asked.item.kind === 'terminal' ? (tabs.get(asked.item.terminal) ?? null) : null
   const closing = asked?.kind === 'close' ? asked.terminals.flatMap((t) => tabs.get(t) ?? []) : []
+  /** The same. */
+  const [closesMany, setClosesMany] = useState(false)
+  if (closing.length > 1 && !closesMany) setClosesMany(true)
   const closingOne = closing.length === 1 ? closing[0]! : null
   const inShells = useInShells(closing)
   /** The projects Share was asked for. Each has a dialog of its own, loaded when first asked for, then kept: a link still
@@ -208,18 +211,23 @@ export function DialogHost() {
               />
             </Suspense>
           ) : null}
-          <CloseMany
-            tabs={closing.length > 1 ? closing : null}
-            inShells={inShells}
-            onCancel={back}
-            onClose={(ts) => {
-              done()
-              actions.close(
-                ts.map((t) => t.terminal),
-                { asked: true },
-              )
-            }}
-          />
+          {closesMany ? (
+            <Suspense fallback={null}>
+              <CloseMany
+                open={closing.length > 1}
+                tabs={closing}
+                inShells={inShells}
+                onClose={back}
+                onYes={() => {
+                  done()
+                  actions.close(
+                    closing.map((t) => t.terminal),
+                    { asked: true },
+                  )
+                }}
+              />
+            </Suspense>
+          ) : null}
           {model.projects
             .filter((p) => sharing.includes(p.id))
             .map((p) => (
@@ -238,37 +246,4 @@ function heldIn(l: Layout, file: number): Held {
   const top = topOfFile(l, file)
   if (top) return isLone(top) ? 'tab' : 'cell'
   return l.overlays.some((o) => filesOf(o).includes(file)) ? 'over' : 'panel'
-}
-
-/** Asked before closing several tabs at once (a group or a split): every one is named, the running commands said so. */
-const busy = (t: TabInfo) => t.kind === 'command' && t.state.kind === 'running'
-
-function CloseMany({ tabs, inShells, onCancel, onClose }: { tabs: TabInfo[] | null; inShells: ReadonlyMap<number, string>; onCancel: () => void; onClose: (tabs: TabInfo[]) => void }) {
-  return (
-    <Dialog
-      open={tabs !== null}
-      onClose={onCancel}
-      title={`Close ${tabs?.length ?? 0} tabs?`}
-      width={420}
-      foot={
-        <>
-          <button type="button" data-autofocus onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="al-primary al-danger" onClick={() => tabs && onClose(tabs)}>
-            Close all
-          </button>
-        </>
-      }
-    >
-      <ul style={{ margin: 0, paddingInlineStart: 18 }}>
-        {(tabs ?? []).map((t) => (
-          <li key={t.terminal}>
-            {inShells.has(t.terminal) ? busyName(t, inShells) : t.title}
-            {busy(t) || inShells.has(t.terminal) ? ': still running, closing ends it' : ''}
-          </li>
-        ))}
-      </ul>
-    </Dialog>
-  )
 }

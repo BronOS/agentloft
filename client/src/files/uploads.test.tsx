@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { PlacedFile, RefusedFile, TakenName } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../session/session.ts'
+import { ARM_MS } from '../ui/armed.tsx'
 import { Toasts } from '../ui/toast.tsx'
 import type { Item, Job, Sending } from './send.ts'
 import { drop, upload, type Uploaded } from './uploads.tsx'
@@ -56,7 +57,7 @@ function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error 
   }
   const session: { client: unknown; onClient: (l: () => void) => () => void } = { client, onClient: (l: () => void) => (clients.add(l), () => void clients.delete(l)) }
   render(<Toasts />)
-  const at = document.querySelectorAll('.al-toast').length
+  const said = toasts()
   let how: Uploaded | null = null
   const start = async (files: Item[], more = {}) => {
     await act(async () => void upload(session as unknown as Session, { project: 'p1', folder: 'docs', files }, { projectName: 'harbor', ...more }).then((h) => (how = h)))
@@ -66,13 +67,22 @@ function world(answer: { taken?: TakenName[]; refused?: RefusedFile[] } | Error 
       session.client = null
       for (const l of clients) l()
     })
-  const said = () => [...document.querySelectorAll('.al-toast')].slice(at).map((t) => t.textContent)
   return { calls, start, said, lose, how: () => how }
 }
-/** The one said last. What earlier tests said goes by the clock, so in a test that waits it cannot be counted. */
+/** The one said last. */
 const lastSaid = () => [...document.querySelectorAll('.al-toast')].at(-1)?.textContent
+/** What is said from now on. What earlier tests said is there too, and goes by the clock. */
+const toasts = () => {
+  const before = new Set(document.querySelectorAll('.al-toast'))
+  return () => [...document.querySelectorAll('.al-toast')].filter((t) => !before.has(t)).map((t) => t.textContent)
+}
 const noop = () => {}
-const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })))
+const press = async (name: string) => {
+  const button = screen.getByRole<HTMLButtonElement>('button', { name })
+  // Replace takes no click in its first second.
+  while (button.disabled) await act(() => new Promise((r) => setTimeout(r, 50)))
+  await act(async () => void fireEvent.click(button))
+}
 const all = (n: number) => act(async () => void fireEvent.click(screen.getByRole('checkbox', { name: `The same for the other ${n}` })))
 const title = () => screen.getByRole('dialog').querySelector('h1')!.textContent
 
@@ -92,6 +102,9 @@ it('a taken name is asked about, each its own answer', async () => {
   expect(title()).toBe('a.md is in docs/ already')
   await press('Skip')
   expect(title()).toBe('b.md is in docs/ already')
+  // The second click of two on Skip writes over nothing.
+  fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+  expect([screen.getByRole<HTMLButtonElement>('button', { name: 'Replace' }).disabled, title()]).toEqual([true, 'b.md is in docs/ already'])
   await press('Replace')
   expect(screen.queryByRole('checkbox')).toBeNull()
   await press('Keep both')
@@ -266,9 +279,30 @@ it('a page without the person’s click is asked about first', async () => {
   expect(w.calls).toEqual([])
   await press('Cancel')
   expect(w.how()).toEqual({ paths: [null], cancelled: true })
-  await w.start(items('a.md'), { asks: 'Files' })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await w.start(items('a.md'), { asks: 'Files' })
+    // Its yes waits a second: it may come where another question's was pressed just now.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Upload' }))
+    expect(way.jobs).toEqual([])
+    await act(() => vi.advanceTimersByTimeAsync(ARM_MS))
+  } finally {
+    vi.useRealTimers()
+  }
   await press('Upload')
   expect(way.jobs).toEqual([['a.md', false]])
+})
+
+it('what a page asks for by itself is refused to the page alone: the person hears nothing', async () => {
+  const w = world()
+  await w.start(items('.git/config'), { asks: 'Files' })
+  expect(w.how()).toMatchObject({ paths: [null], error: { code: 'refused', reason: 'denied' } })
+  await w.start(items(...Array.from({ length: 2001 }, (_, i) => `${i}`)), { asks: 'Files' })
+  expect(w.how()).toMatchObject({ error: { code: 'limited', reason: 'tooBig' } })
+  expect(w.calls).toEqual([])
+  expect(w.said()).toEqual([])
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 // ── Dropped ──
@@ -289,14 +323,14 @@ function copies(begun: { files: string[]; taken?: TakenName[]; refused?: Refused
   }
   const session = { client, onClient: () => () => {} } as unknown as Session
   render(<Toasts />)
-  const before = document.querySelectorAll('.al-toast').length
+  const said = toasts()
   let how: Uploaded | null = null
   const start = async (names: string[], more = {}) => {
     const tops = names.map((name) => ({ file: new File([], name), entry: null }))
     await act(async () => void drop(session, { project: 'p1', folder: 'docs', tops }, { projectName: 'harbor', ...more }).then((h) => (how = h)))
   }
   const tell = (d: object) => act(async () => hears.forEach((f) => f({ upload: 3, sent: 0, total: 4, done: false, failed: [], ...d })))
-  return { calls, start, tell, how: () => how, said: () => [...document.querySelectorAll('.al-toast')].slice(before).map((t) => t.textContent) }
+  return { calls, start, tell, how: () => how, said }
 }
 const onDisk = () => (app.bridge = { pathOf: (f) => `/Users/dana/Desktop/${f.name}` })
 

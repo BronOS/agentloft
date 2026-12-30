@@ -13,6 +13,7 @@ import { TabRow } from './TabRow.tsx'
 import { Bar } from './Bar.tsx'
 import { Centre } from './Centre.tsx'
 import { NO_PANEL_STATE } from './panelStore.ts'
+import { PluginNotices } from '../plugins/notices.tsx'
 
 afterEach(cleanup)
 // happy-dom has no popovers: open and close them by an attribute, with the toggle event a menu listens for.
@@ -61,6 +62,7 @@ function window(start: Layout, tabs: TabInfo[], o: { start?: number; guest?: boo
     actions: (o.actions ?? {}) as Actions,
     ask: () => {},
     notice: () => {},
+    notices: new PluginNotices(),
   })
   let version = 0
   /** Draws the window again on each layout change, as the main window does. */

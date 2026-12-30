@@ -12,7 +12,7 @@
 // make that up. What is left of an earlier act is used up as soon as the keys are where the person types.
 
 import type { Bridge } from '@agentloft/sdk/bridge.ts'
-import { acts, gesture, type Activation } from './gesture.ts'
+import { ACTIVE_MS, acts, gesture, type Activation } from './gesture.ts'
 
 const FRAME = '.vframe iframe, .vframe webview'
 /** A plugin's own page. A page of the Browser is in a frame of agentloft's own, without a sandbox. */
@@ -61,22 +61,16 @@ export function onFramePress(fn: (frame: HTMLElement) => void): () => void {
 /** The one frame this window itself is moving the focus into, for that one move. */
 let given: HTMLElement | null = null
 
-/** Move the keys into a page's frame: the window's own move, so the guard lets it stay. The act that brought them there is none in
- * that page. */
+/** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
-  move(frame, true)
-}
-
-function move(frame: HTMLElement, mine: boolean): void {
-  const had = hasKeys(frame)
   const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
   // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
   // the page that had the keys before is still the one they were taken from.
   const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
   if (from || !again) taken = from ? { from, at: performance.now() } : null
   given = frame
-  // Before the page has them, which may ask at once. A press in the page they are taken from may be on its way (`crossed`).
-  if (mine && !had && frame.matches(PLUGIN_FRAME)) acts.gave(from === undefined, () => hasKeys(frame))
+  keys = frame
+  since()
   // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
   // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
   if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
@@ -102,8 +96,7 @@ const CROSSED_MS = 500
  */
 export function crossed(frame: unknown, at: number): boolean {
   if (taken === null || taken.from !== frame || (over !== frame && !blind()) || at - taken.at > CROSSED_MS) return false
-  acts.gaveBack()
-  move(taken.from, false)
+  giveFrameFocus(taken.from)
   taken = null
   return true
 }
@@ -115,6 +108,7 @@ let blind = () => false
 
 /** A page's word that the keys came to it or left it. */
 export function saysHere(frame: HTMLElement, here: boolean): void {
+  if (here && press?.frame !== frame) press = null
   if (!marked) return
   if (marked.frame === frame) {
     marked.said = true
@@ -136,6 +130,45 @@ export function hasKeys(frame: unknown): boolean {
   if (marked && active !== marked.frame) marked = null
   return marked?.left ? over === frame : active === frame
 }
+
+/** The animation that a press on a page's frame starts (plugins.css). */
+const PRESSED = 'al-pressed'
+/** How long after a press that one may begin: what was done for the press may have been before it. */
+const PRESSED_LATE_MS = 50
+
+/** The frame the person pressed in last, by the engine's word: WebKit marks it `:active`, whichever has the keys. Null once
+ * the pointer went over another page, or that one says that it has the keys: the person's last act may have been there. */
+let press: { frame: Element; at: number } | null = null
+/** The page that surely has the keys; null: none has, 'unsure': another may. */
+let keys: HTMLElement | 'unsure' | null = null
+/** Since when the person did nothing in this window beside the pages, and neither the keys nor the pointer went from one page to
+ * another; `quiet`: the browser spoke of no act then. */
+let still = { at: -Infinity, quiet: false }
+const since = (activation?: Activation) => void (still = { at: performance.now(), quiet: !gesture(activation) })
+/** When the person last acted in this window beside the pages. */
+let here = -Infinity
+/** Whether this window has seen the pointer over a page, and whether there is a finger to press with, which it never sees there. */
+let seen = false
+let touch = false
+
+/**
+ * Whether the person's last act was surely made in this page, where the browser does not say it with the page's message
+ * (`MessageEvent.userActivation`; Chromium does). Never the page's own word, and "no" wherever it could have been another's: then
+ * the person is asked. An act that this window did not see was a press in the page under the pointer, or a key in the one with
+ * the keys, so it was made here when no other page is either of them.
+ */
+export function actedIn(frame: unknown, activation?: Activation): boolean {
+  const now = performance.now()
+  if (!gesture(activation)) return false
+  // A press there is not the last act once the person did something in this window: the browser speaks of that one then.
+  if (press?.frame === frame && now - press!.at <= ACTIVE_MS && press!.at - PRESSED_LATE_MS > acts.spentAt && press!.at >= here) return true
+  if (touch || !seen || !(still.quiet || acts.spentAt > still.at || now - still.at > ACTIVE_MS)) return false
+  if (over !== frame && isFrame(over)) return false
+  const active = document.activeElement
+  return active === frame ? keys === frame : over === frame && !isFrame(active)
+}
+
+const isFrame = (x: unknown): x is HTMLElement => x instanceof HTMLElement && x.matches(FRAME)
 
 export interface GuardOptions {
   /** Where the window may see no pointer (the desktop app): whether the person pressed inside this frame a moment ago,
@@ -181,13 +214,16 @@ export async function pressedIn(app: Pick<Bridge, 'lastPress'>, frame: HTMLEleme
 export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}): () => void {
   const win = doc.defaultView!
   over = null
+  press = null
+  keys = null
+  here = -Infinity
+  still = { at: -Infinity, quiet: false }
+  touch = win.navigator.maxTouchPoints > 0 || (win.matchMedia?.('(any-pointer: coarse)').matches ?? false)
   // The person typed here since the pointer came over `over`: it is resting there, not pressing.
   let typed = false
   // A Tab that moved the focus, for that one move. Only one nobody kept (a terminal keeps it for its shell's completion,
   // and the focus stays), read once its keydown is done, and only until the move it makes has been checked.
   let tab = false
-  /** A Tab was pressed this very moment, whoever keeps it. */
-  let tabbed = false
   // The frame the person (or this window) moved the focus into, for as long as it stays there.
   let entered: HTMLElement | null = null
   let was: HTMLElement | null = null
@@ -199,7 +235,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   /** The person's last press here was a finger's or a pen's, or there is nothing else to press with. */
   let finger = win.matchMedia?.('(hover: none)').matches ?? false
   /** The pointer was seen over a plugin's frame: it always is, then. Over a page of the Browser it is seen anyway: its outer frame is ours. */
-  let seen = false
+  seen = false
   const byWordHere = () => finger || (hides && !seen)
   blind = byWordHere
   /** A page had the keys since: an act made in it may still be good for taking them once more. */
@@ -238,13 +274,24 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     if (due !== 0 || (typing() && doubtful())) typesHere(0)
   }
 
+  /** The pointer is over something else now. */
+  const goes = (to: EventTarget | null) => {
+    const from = over
+    over = to
+    if (isFrame(to) && to !== press?.frame) press = null
+    if (from === to || !(isFrame(from) || isFrame(to))) return
+    const a = doc.activeElement
+    // In another page a press may have taken the keys, and the document may stay on the one it was told to focus.
+    if (isFrame(a) && (a !== keys || (marked?.frame === a && [from, to].some((x) => isFrame(x) && x !== a)))) keys = 'unsure'
+    since(o.activation)
+  }
   const onOver = (e: PointerEvent) => {
     if (e.target instanceof win.Element && e.target.matches(PLUGIN_FRAME)) seen = true
     if (e.target !== over) typed = false
-    over = e.target
+    goes(e.target)
   }
   const onOut = (e: PointerEvent) => {
-    if (e.relatedTarget === null) over = null
+    if (e.relatedTarget === null) goes(null)
   }
   const onDown = (e: KeyboardEvent) => {
     if (e.key !== 'Tab') {
@@ -253,10 +300,8 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
       if (doubtful()) typesHere(0)
       return
     }
-    tabbed = true
     // The move a Tab makes comes after its keydown, and the check of it a task later: this task runs between.
     win.setTimeout(() => {
-      tabbed = false
       if (e.defaultPrevented) return
       tab = true
       win.setTimeout(() => void (tab = false), 0)
@@ -264,14 +309,9 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   }
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target
-    if (!(t instanceof win.HTMLElement)) return
-    if (t.matches(FRAME)) {
-      // No press in a page does this, only a script of the window's or the browser itself: a dialog that closes gives the keys back
-      // to the page they came from, and what the person pressed in it may have something to open yet.
-      if (t !== given && t.matches(PLUGIN_FRAME)) acts.gave(false, () => hasKeys(t))
-      return
-    }
+    if (!(t instanceof win.HTMLElement) || t.matches(FRAME)) return
     was = t
+    keys = null
     // The focus is back in this window: any move into a frame is over, and a Tab has made its move.
     entered = null
     given = null
@@ -286,13 +326,14 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     tab = false
     if (moved) {
       entered = a
+      keys = a
       leftover = true
       return
     }
-    if (over === a && !typed) return press(a)
+    if (over === a && !typed) return enter(a)
     if (o.pressedIn) {
       void o.pressedIn(a).then(
-        (inside) => (inside ? press(a) : takeBack(a)),
+        (inside) => (inside ? enter(a) : takeBack(a)),
         () => takeBack(a),
       )
       return
@@ -306,12 +347,14 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     // This window gave it the keys meanwhile.
     if (given === a) return check()
     if (due !== 0) return takeBack(a)
-    if (gesture(o.activation)) press(a)
+    if (gesture(o.activation)) enter(a)
     else if (performance.now() - at < (refuses ? WORD_MS : WORD_SOON_MS)) win.setTimeout(byWord, 4, a, at)
     else takeBack(a)
   }
-  const press = (a: HTMLElement) => {
+  const enter = (a: HTMLElement) => {
     entered = a
+    // From another page, it may have been a key there and this one's own doing.
+    keys = keys === null || keys === a ? a : 'unsure'
     leftover = true
     for (const fn of pressed) fn(a)
   }
@@ -334,16 +377,24 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   // The focus leaving this document for a frame: the window blurs the first time, and the element that had it always
   // loses it (the window may not blur again while it is already the frame's).
   const onBlur = () => {
-    // The Tab is no key pressed in the page it leads to, which may ask at once.
-    const a = doc.activeElement
-    if (tabbed && a instanceof win.HTMLElement && a.matches(PLUGIN_FRAME)) {
-      tabbed = false
-      acts.gave(true, () => hasKeys(a))
-    }
     // After the move: a focus changed while it is under way is overwritten by it.
     win.setTimeout(check, 0)
   }
 
+  /** An act here, whatever the window does with it: none in a page. Its end too, though WebKit speaks of the beginning alone (measured
+   * in 27.2, 2026-12-30: neither the button nor the key going up renews its word or prolongs it): another engine may not. */
+  const onAct = () => void (still = { at: (here = performance.now()), quiet: false })
+  const ACTS = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']
+  const onPressed = (e: AnimationEvent) => {
+    if (e.animationName !== PRESSED || !isFrame(e.target)) return
+    press = { frame: e.target, at: performance.now() }
+    if (marked?.frame === doc.activeElement) keys = keys === e.target ? keys : 'unsure'
+    else if (doc.activeElement === e.target) keys = e.target
+    since(o.activation)
+  }
+
+  for (const t of ACTS) win.addEventListener(t, onAct, true)
+  doc.addEventListener('animationstart', onPressed, true)
   doc.addEventListener('pointerdown', onPress, true)
   doc.addEventListener('pointerup', onUp, true)
   doc.addEventListener('pointercancel', onUp, true)
@@ -362,6 +413,8 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
     if (look === looking) look = null
     if (back === wayBack) back = null
     blind = () => false
+    for (const t of ACTS) win.removeEventListener(t, onAct, true)
+    doc.removeEventListener('animationstart', onPressed, true)
     doc.removeEventListener('pointerdown', onPress, true)
     doc.removeEventListener('pointerup', onUp, true)
     doc.removeEventListener('pointercancel', onUp, true)

@@ -77,7 +77,7 @@ impl State {
                         let spawned = {
                             let state = state.clone();
                             tokio::task::spawn_blocking(move || {
-                                state.spawn(&record, dir, (RESTORED_SIZE, Default::default()), 1)
+                                state.spawn(&record, dir, (RESTORED_SIZE, Default::default()), 1, &|| true)
                             })
                             .await
                             .unwrap_or_else(|e| Err(format!("the start failed: {e}")))

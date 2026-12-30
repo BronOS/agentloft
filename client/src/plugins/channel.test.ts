@@ -1,5 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { acts as windowActs } from './gesture.ts'
+const system = vi.hoisted(() => ({ opens: false }))
+vi.mock('../files/system.ts', () => ({
+  get openInSystem() {
+    return system.opens ? async () => {} : null
+  },
+}))
 import { MAX_FILES, MAX_PATHS, MAX_PICTURE, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
 const INIT: Init = {
@@ -50,6 +56,7 @@ function rig(activation = false, focused = true) {
     inbox,
     activation: { userActivation: word as UserActivation },
     focused: () => keys.here,
+    actedIn: () => word.isActive && keys.here,
     crossed: () => {
       if (!keys.crossed) return false
       keys.crossed = false
@@ -315,6 +322,9 @@ async function page() {
   const r = rig(false)
   r.ready(r.win)
   const port = pagePort(r.sent)
+  /** The kinds of what the window said to the page. */
+  const told: string[] = []
+  port.addEventListener('message', (e) => told.push((e as MessageEvent<{ t: string }>).data.t))
   port.start()
   let id = 1
   const say = (m: object) => {
@@ -334,7 +344,7 @@ async function page() {
     await here
     return r.got.at(-1)!.gesture
   }
-  return { word: r.word, keys: r.keys, acts: r.acts, say, does, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
+  return { word: r.word, keys: r.keys, acts: r.acts, ch: r.ch, told, say, does, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
 }
 
 const many = (n: number) => Array.from({ length: n }, () => 'a')
@@ -357,6 +367,24 @@ describe('one act of the person’s, one link or picture', () => {
     p.end()
   })
 
+  it('in the desktop app the act of a link is left for the system’s door, and is spent for the page all the same', async () => {
+    const p = await page()
+    HTMLInputElement.prototype.showPicker = () => void (p.word.isActive = false)
+    system.opens = true
+    p.word.isActive = true
+    expect(await p.does(LINK)).toBe(true)
+    expect(p.word.isActive).toBe(true)
+    expect(await p.does(LINK)).toBe(false)
+    windowActs.spend()
+    // A picture goes through no such door.
+    p.word.isActive = true
+    expect(await p.does(PICTURE)).toBe(true)
+    expect(p.word.isActive).toBe(false)
+    system.opens = false
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
+    p.end()
+  })
+
   it('nor with one that a link in the browser was asked for with, and that one with none a link has had', async () => {
     const p = await page()
     p.word.isActive = true
@@ -364,6 +392,92 @@ describe('one act of the person’s, one link or picture', () => {
     expect(await p.does(LINK)).toBe(false)
     expect(await p.does(PICTURE)).toBe(false)
     p.end()
+  })
+
+  describe('where the browser says with the message whether the person just acted in that page', () => {
+    /** As Chromium: each message carries what was so in the page as it was sent. */
+    let proto: object
+    const stamped = async () => {
+      const p = await page()
+      const one = new MessageChannel()
+      proto = await new Promise<object>((done) => {
+        one.port1.addEventListener('message', (e) => done(Object.getPrototypeOf(e) as object))
+        one.port1.start()
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+        one.port2.postMessage(1)
+      })
+      one.port1.close()
+      Object.defineProperty(proto, 'userActivation', { configurable: true, get(this: MessageEvent<{ in?: boolean }>) { return this.data.in === undefined ? null : { isActive: this.data.in } } })
+      HTMLInputElement.prototype.showPicker = () => void (p.word.isActive = false)
+      return p
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(proto, 'userActivation')
+      Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
+    })
+
+    it('that alone counts: not the keys, and not an act elsewhere; the answer is there at once', async () => {
+      const p = await stamped()
+      p.word.isActive = true
+      // The page took the keys, by a grab or a lie, and the person clicked somewhere else.
+      const from = performance.now()
+      expect(await p.does({ ...LINK, in: false })).toBe(false)
+      expect(await p.does({ ...PICTURE, in: false })).toBe(false)
+      expect(await p.does(LINK), 'an older page, that does not ask the browser').toBe(false)
+      expect(performance.now() - from).toBeLessThan(300)
+      p.keys.here = false
+      expect(await p.does({ ...LINK, in: true }), 'pressed there, wherever the keys are').toBe(true)
+      p.end()
+    })
+
+    it('a key that this window hears of a moment later than of its link still counts; an act that was used up waits for no other', async () => {
+      const p = await stamped()
+      // Long after whatever was used up before, as Enter on a link is.
+      await later(60)
+      p.say({ ...LINK, id: 40, in: true })
+      await later(40)
+      expect(p.got).toEqual([])
+      p.word.isActive = true
+      await vi.waitFor(() => expect(p.got.map(({ gesture }) => gesture)).toEqual([true]))
+      // The page does not know yet that something else used its act up: the person's next one, in the window, is not for its link.
+      p.say({ t: 'heard', in: false })
+      await later(20)
+      windowActs.spend()
+      const from = performance.now()
+      p.say({ ...LINK, id: 41, in: true })
+      await vi.waitFor(() => expect(p.got.map(({ gesture }) => gesture)).toEqual([true, false]))
+      expect(performance.now() - from).toBeLessThan(300)
+      p.end()
+    })
+
+    it('one act is one link, however many asks were on their way as it was used up, and whatever the person does elsewhere', async () => {
+      const p = await stamped()
+      p.word.isActive = true
+      expect(await p.does({ ...LINK, in: true })).toBe(true)
+      p.word.isActive = true
+      expect(await p.does({ ...LINK, in: true })).toBe(false)
+      // A page that does not let the browser speak cannot say so that the act is over.
+      p.say({ t: 'heard' })
+      expect(await p.does({ ...LINK, in: true })).toBe(false)
+      await vi.waitFor(() => expect(p.told).toEqual(['init', 'used']))
+      p.say({ t: 'heard', in: false })
+      expect(await p.does({ ...LINK, in: true }), 'the next click').toBe(true)
+      p.end()
+    })
+
+    it('where the act was left for the system’s door the page hears that it is used up with the answer', async () => {
+      const p = await stamped()
+      system.opens = true
+      p.word.isActive = true
+      expect(await p.does({ ...LINK, in: true })).toBe(true)
+      await later(20)
+      expect(p.told).toEqual(['init'])
+      windowActs.spend()
+      p.ch.send({ t: 'done', id: 1 })
+      await vi.waitFor(() => expect(p.told).toEqual(['init', 'done', 'used']))
+      system.opens = false
+      p.end()
+    })
   })
 
   it('nor one from a page that has not the keys, whatever was clicked elsewhere', async () => {

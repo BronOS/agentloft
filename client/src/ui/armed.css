@@ -1,0 +1,16 @@
+/* An approving button arms over about a second: it fills as it arms, and only then can be pressed. */
+@property --arm { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes al-arm { to { --arm: 100%; } }
+.arming:disabled {
+  opacity: 1;
+  border-color: transparent;
+  background: linear-gradient(90deg, var(--al-accent-hover) var(--arm), color-mix(in srgb, var(--al-accent) 55%, var(--al-bg)) var(--arm));
+  animation: al-arm var(--arm-ms, 1s) linear forwards;
+}
+.arming:not(.al-primary):disabled {
+  border-color: var(--al-border-strong);
+  background: linear-gradient(90deg, var(--al-surface-2) var(--arm), var(--al-surface-1) var(--arm));
+}
+@media (prefers-reduced-motion: reduce) {
+  .arming:disabled { animation: none; }
+}

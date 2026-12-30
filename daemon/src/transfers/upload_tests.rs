@@ -865,3 +865,67 @@ async fn a_connection_has_so_many_and_no_more() {
     assert_eq!(r.begin(&me, "", &[("a", 1)]).await.unwrap_err().code, ErrorCode::Limited);
     assert!(r.begin(&other, "", &[("a", 1)]).await.is_ok());
 }
+
+/// Something takes the name `images`, or its place, after the look at it: the picture goes there all the same, or nowhere.
+#[tokio::test]
+async fn a_picture_never_goes_into_a_folder_with_another_name() {
+    let r = rig();
+    let me = r.owner();
+    let up = &r.s.transfers.uploads;
+    let file = r.kept(&me, "a.md").await;
+    let (p, png) = (r.project(), b"\x89PNG\r\n\x1a\n and the rest");
+    let state = Arc::downgrade(&r.s);
+    let of = Adding { file, root: p.clone(), name: "a.png".into(), size: png.len() as u32, foreign: true, state };
+    let tokens = Tokens::default();
+    let token = tokens.mint(me.caller.connection, &me.caller.outbox, of, Instant::now()).unwrap();
+    let held = tokens.take(&token, Place::Here, Instant::now()).unwrap();
+    std::fs::create_dir(p.join("pics")).unwrap();
+    let images = p.join("images");
+    let before = r.all();
+    type Act<'a> = &'a dyn Fn(&Path);
+    let turns: [(&str, bool, Act<'_>, Result<&str, &str>); 4] = [
+        ("a folder", false, &|at| std::fs::create_dir(at).unwrap(), Ok("images/a.png")),
+        ("a link", false, &|at| symlink("pics", at).unwrap(), Ok("pics/a.png")),
+        ("a file", false, &|at| std::fs::write(at, "").unwrap(), Err("notDir")),
+        ("nothing", true, &|at| std::fs::remove_dir_all(at).unwrap(), Ok("images/a.png")),
+    ];
+    for (what, there, act, to) in turns {
+        if there {
+            std::fs::create_dir(&images).unwrap();
+        }
+        let mut acted = false;
+        let done = up.add_picture_by(&held, Arc::new(|| true), png, &mut |step| {
+            if step == Step::Filled && !acted {
+                acted = true;
+                act(&images);
+            }
+        });
+        assert!(!p.join("images (2)").exists(), "{what}");
+        match to {
+            Ok(at) => {
+                assert_eq!(done.unwrap().path, "images/a.png", "{what}");
+                std::fs::remove_file(p.join(at)).unwrap();
+            }
+            Err(why) => assert_eq!(done.unwrap_err().reason.as_deref(), Some(why), "{what}"),
+        }
+        let _ = std::fs::remove_file(&images);
+        let _ = std::fs::remove_dir(&images);
+        assert_eq!(r.all(), before, "{what}");
+        assert!(r.d.temps_left().is_empty());
+    }
+    // A link that is turned: where it leads now.
+    std::fs::create_dir(p.join("other")).unwrap();
+    symlink("pics", &images).unwrap();
+    let before = r.all();
+    let done = up.add_picture_by(&held, Arc::new(|| true), png, &mut |step| {
+        if step == Step::Filled && std::fs::read_link(&images).unwrap() == Path::new("pics") {
+            std::fs::remove_file(&images).unwrap();
+            symlink("other", &images).unwrap();
+        }
+    });
+    assert_eq!(done.unwrap().path, "images/a.png");
+    std::fs::remove_file(p.join("other/a.png")).expect("in the folder that the file's link names");
+    std::fs::remove_file(&images).unwrap();
+    symlink("pics", &images).unwrap();
+    assert_eq!(r.all(), before);
+}

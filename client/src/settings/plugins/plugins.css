@@ -81,18 +81,6 @@ details.kept summary { color: var(--al-fg-muted); font-size: var(--al-text-s); p
 .pending { display: inline-flex; gap: 6px; align-items: center; }
 .mono { font-family: var(--al-font-mono); }
 
-/* An approving button arms over about a second: it fills as it arms, and only then can be pressed. */
-@property --arm { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-@keyframes al-arm { to { --arm: 100%; } }
-.arming:disabled {
-  opacity: 1;
-  border-color: transparent;
-  background: linear-gradient(90deg, var(--al-accent-hover) var(--arm), color-mix(in srgb, var(--al-accent) 55%, var(--al-bg)) var(--arm));
-  animation: al-arm var(--arm-ms, 1s) linear forwards;
-}
-@media (prefers-reduced-motion: reduce) {
-  .arming:disabled { animation: none; }
-}
 .git-fields { display: grid; grid-template-columns: 1fr 140px; gap: 10px; align-items: end; }
 label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .check .al-help { display: block; }

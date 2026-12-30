@@ -2,14 +2,16 @@
 // same words as any plugin, then starts; one held by something only the person can fix opens the way out instead.
 
 import type { AgentInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, type ReactNode } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
-import { ApproveDialog } from '../settings/plugins/Approve.tsx'
 import { sessionApi } from '../settings/plugins/api.ts'
 import type { Staged } from '../settings/plugins/shapes.ts'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { toast } from '../ui/toast.tsx'
 import type { Readiness } from './readiness.ts'
+
+const ApproveDialog = lazyDialog(() => import('../settings/plugins/Approve.tsx').then((m) => m.ApproveDialog))
 
 export function useAgentStart(project: ProjectInfo | null): {
   /** `ready`: the row's readiness, as it drew it. */
@@ -34,19 +36,21 @@ export function useAgentStart(project: ProjectInfo | null): {
   }
   const approve = (agent: AgentInfo) => void stage(agent, null)
   const node = approving ? (
-    <ApproveDialog
-      staged={approving.staged}
-      project={project ? { id: project.id, name: project.name } : null}
-      projects={model.projects}
-      api={api}
-      {...(approving.start ? { firstStart: approving.name } : { approveAgent: approving.name })}
-      onClose={() => setApproving(null)}
-      onDone={() => {
-        setApproving(null)
-        toast(`${approving.name} approved: on in every project`)
-        approving.start?.()
-      }}
-    />
+    <Suspense fallback={null}>
+      <ApproveDialog
+        staged={approving.staged}
+        project={project ? { id: project.id, name: project.name } : null}
+        projects={model.projects}
+        api={api}
+        {...(approving.start ? { firstStart: approving.name } : { approveAgent: approving.name })}
+        onClose={() => setApproving(null)}
+        onDone={() => {
+          setApproving(null)
+          toast(`${approving.name} approved: on in every project`)
+          approving.start?.()
+        }}
+      />
+    </Suspense>
   ) : null
   return { choose, approve, node }
 }

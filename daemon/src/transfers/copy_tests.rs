@@ -428,6 +428,7 @@ async fn a_look_that_nobody_waits_for_takes_nothing_on() {
         folder: RelPath::root(),
         what: For::Project(r.p.clone()),
         foreign: false,
+        exact: false,
         may: Arc::new(|| true),
     };
     let paths = [at.to_str().unwrap().to_string()];

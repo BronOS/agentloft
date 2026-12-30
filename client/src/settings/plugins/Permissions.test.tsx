@@ -1,10 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ArmedButton, PermList } from './Permissions.tsx'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { PermList } from './Permissions.tsx'
 import { PERMS } from './fixtures.ts'
 
 afterEach(cleanup)
-
 
 describe('the permission words', () => {
   it('the_dialog_draws_the_daemons_words', () => {
@@ -22,30 +21,5 @@ describe('the permission words', () => {
   it('a word with markup is text', () => {
     render(<PermList perms={[{ key: 'x', tone: 'other', text: ['<img src=x onerror=alert(1)>', { code: '<b>c</b>' }] }]} />)
     expect(document.querySelector('img, b')).toBeNull()
-  })
-})
-
-describe('an approving button', () => {
-  it('the_approval_is_not_armed_at_once', () => {
-    vi.useFakeTimers()
-    try {
-      const pressed: string[] = []
-      render(<ArmedButton onClick={() => void pressed.push('click')}>Install</ArmedButton>)
-      const b = screen.getByRole('button', { name: 'Install' }) as HTMLButtonElement
-      expect(b.disabled).toBe(true)
-      fireEvent.click(b)
-      expect(pressed).toEqual([])
-      act(() => void vi.advanceTimersByTime(999))
-      expect(b.disabled).toBe(true)
-      act(() => void vi.advanceTimersByTime(1))
-      expect(b.disabled).toBe(false)
-      // A held key never presses it.
-      const held = fireEvent.keyDown(b, { key: 'Enter', repeat: true })
-      expect(held).toBe(false)
-      fireEvent.click(b)
-      expect(pressed).toEqual(['click'])
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })

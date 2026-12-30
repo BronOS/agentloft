@@ -2,7 +2,7 @@ import type { TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import type { FileInfo, Layout, Overlay } from '@agentloft/sdk/protocol.gen.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Win } from '../context.ts'
-import { dockedNow, endedOf, noteExits, openEntryByKey, raiseFile, showTopFile, testState } from './Overlays.tsx'
+import { dockedNow, endedOf, hideOverlays, noteExits, openEntryByKey, raiseFile, showTopFile, testState } from './Overlays.tsx'
 
 const running = (terminal: number) => ({ terminal, state: { kind: 'running' } }) as unknown as TabInfo
 const exited = (terminal: number, closed: boolean) => ({ terminal, state: { kind: 'exited', code: 0, closed } }) as unknown as TabInfo
@@ -104,6 +104,10 @@ describe('a file opened from the shell the person types in', () => {
     expect(testState.stack.shown).toBe(false)
     showTopFile(5)
     expect(testState.stack).toEqual({ shown: true, top: 2 ** 34 + 5, keys: true })
+    // Brought up from under another one by the daemon: in sight, and without the keys yet.
+    testState.stack = { shown: true, top: 2 ** 34 + 5, keys: false }
+    showTopFile(5)
+    expect(testState.stack.keys).toBe(true)
   })
 
   it('an overlay itself comes over the stack, as the person’s; else the stack goes out of its way', () => {
@@ -116,6 +120,9 @@ describe('a file opened from the shell the person types in', () => {
     expect([...testState.mine]).toEqual([2 ** 34 + 5])
     expect(testState.stack.shown).toBe(true)
     expect(raiseFile(file, [{ terminal: 7, opener: by }])).toBe(false)
+    expect(testState.stack).toEqual({ shown: false, top: 7, keys: false })
+    testState.stack = { shown: true, top: 7, keys: true }
+    hideOverlays()
     expect(testState.stack).toEqual({ shown: false, top: 7, keys: false })
   })
 })

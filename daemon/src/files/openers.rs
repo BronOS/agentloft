@@ -1,5 +1,7 @@
 //! The plugins' openers that are usable in a project; [`super::rules`] chooses between them.
 
+use std::sync::Arc;
+
 use agentloft_protocol::{FileOpener, HostState, OpenerDecl, PluginId, ProjectId};
 
 use super::rules::With;
@@ -73,6 +75,18 @@ pub fn writes(plugins: &Hub, with: &FileOpener) -> bool {
     let FileOpener::Plugin { plugin, opener } = with else { return false };
     let record = plugins.registry.record(plugin);
     record.is_some_and(|r| r.manifest.contributes.openers.iter().any(|o| &o.id == opener && o.write))
+}
+
+/// The plugin whose page shows a file of `project` that is opened with `with`, while it is on there: what such a page may
+/// have beside its file (ADR 0079) ends as the plugin is turned off, though the pane keeps its opener.
+pub fn page(plugins: &Hub, project: &ProjectId, with: &FileOpener) -> Option<Arc<PluginRecord>> {
+    let FileOpener::Plugin { plugin, .. } = with else { return None };
+    plugins.registry.record(plugin).filter(|r| r.on.contains(project))
+}
+
+/// [`page`], of an opener that may change the disk.
+pub fn page_writes(plugins: &Hub, project: &ProjectId, with: &FileOpener) -> bool {
+    page(plugins, project, with).is_some() && writes(plugins, with)
 }
 
 /// Whether a file is opened with a plugin that is not agentloft's own. Only what comes with agentloft may have such an id.

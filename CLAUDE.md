@@ -88,9 +88,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `daemon/src/domain/pages.rs` keeps the pages, `daemon/src/handlers/browser.rs` has their methods,
   `daemon/skills/browser/` is the skill core gives every agent.
 - `daemon/src/files/`: files (ADRs 0055, 0056): `rules` and `openers` (who opens what), `save` and `text`, `watch`,
-  `command`, `allowed` (folders outside the project), `own` (files a plugin keeps itself, ADR 0070). `daemon/src/transfers/`:
-  downloads, uploads, drops and the byte tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
-  pane, its bar, saving, conflicts and transfers, its `notes/` a file as what notes are on; `client/src/notes/` keeps,
+  `command`, `allowed` (folders outside the project), `own` (files a plugin keeps itself, ADR 0070), `beside` (what a page reaches beside its file, ADR 0079). `daemon/src/transfers/`:
+  downloads, uploads, drops, `picture.rs` and the byte tokens (ADR 0058). `daemon/skills/files/` is core's skill for agents. In the client, `client/src/files/` is the file
+  pane, its bar, saving, conflicts and transfers, `beside.ts` (what a page asks for beside its file), its `notes/` a file as what notes are on; `client/src/notes/` keeps,
   draws and sends the person's notes for an agent, on any subject (ADR 0061); `client/src/terminal/` has paths and drops.
 - `daemon/src/rooms/`: rooms' rules as plain code: `book` (who is told, when, and when a room pauses), `desk` (does what
   the book decides: the gate, the store, the clock), `fence` (what `aloft room read` prints), `names` (members, titles,
@@ -238,6 +238,15 @@ design system, the v1 findings), and every Step 3 screen follows it.
   MB, echo p99 < 50 ms, flood ping reported); on a person's machine add `--echo-p99-ms 10 --flood-ping-p99-ms 50`.
   `--only rss,echo,flood,host,echo-busy` picks measures; `--daemon <path>` runs another build.
 
+## How much to test
+
+Tests fit the change (the owner's rule, 2026-12-30), for people and agents, review fixes included:
+
+- While working: run only the tests for the code you changed.
+- Before committing: run the browser tests for the changed behaviour once in each engine that matters.
+- After a small correction: rerun only what failed or what the correction touches.
+- The full suites run once, at the end of a big piece of work: after its reviews and the rebase, before it goes into main.
+
 ## Rules that are code
 
 - A method without a capability does not compile (`Method` has no defaults; the doctest in `protocol/src/lib.rs`).
@@ -305,13 +314,19 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `not_there_and_not_allowed_are_one_answer`, `daemon/tests/files_beside.rs`; the property
   `nothing_resolves_outside_the_project_and_the_allowed_folders`, `daemon/src/files/beside_tests.rs`).
 - A followed link gives a plugin's own page only a kind its manifest names, never by `*` nor a file that can make something run,
-  and starts no command without `terminals.open` (`a_followed_link_never_gives_the_plugin_what_its_manifest_does_not_name`,
-  `a_followed_link_starts_no_command_without_terminals_open`, `daemon/src/handlers/files_beside_tests.rs`).
+  and starts no command without `terminals.open`, asked again right before the start
+  (`a_followed_link_never_gives_the_plugin_what_its_manifest_does_not_name`,
+  `a_followed_link_starts_no_command_without_terminals_open`, `a_followed_link_starts_a_command_only_while_it_may`,
+  `daemon/src/handlers/files_beside_tests.rs`).
 - A page makes a file or saves a picture only with a `write` opener, in the project; the file only at the path the person said
   yes to, the picture only into `images/` beside its file (`what_a_page_may_not_make_or_add_is_refused`,
-  `a_file_is_made_only_at_the_path_the_person_was_shown`, `a_picture_goes_into_images_and_nowhere_else`, same file).
-- One act of the person's made in a page follows one link or saves one picture, and the act that gave the page the keys does
-  neither (`client/src/plugins/gesture.test.ts`, `channel.test.ts`; `client/e2e/files-beside.spec.ts`).
+  `a_file_is_made_only_at_the_path_the_person_was_shown`, `a_picture_goes_into_images_and_nowhere_else`, same file). All that a page
+  has beside its file ends as its plugin is turned off in the project (`a_plugin_turned_off_ends_what_its_page_asked_for`, same file).
+- One act of the person's follows one link of a page or saves one picture, at once only when the window knows that it was made in that very
+  page, by the browser's word and never the page's; else core asks (`client/src/plugins/channel.test.ts`, `frameFocus.test.ts`,
+  `gesture.test.ts`; `client/e2e/files-beside.spec.ts`).
+- A plugin's open question never becomes another one, and its yes takes no click in the first second after its card came or moved
+  (`client/src/plugins/notices.test.tsx`, `client/e2e/files-beside.spec.ts`).
 - The one key a page may take from the app is ⌘B, for bold, and never one the person gave to a command
   (`client/src/plugins/frameKeys.test.ts`, `client/e2e/files-beside.spec.ts`).
 - A plugin's command that goes on as the caller's own (ADR 0075) starts only what the caller typed, with values only for variables it

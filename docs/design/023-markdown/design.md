@@ -110,11 +110,12 @@ ADR 0079, the limits and refusals the plugin guide.
 |---|---|
 | `picture(path)` | the bytes of a picture near the file |
 | `hasFiles(paths)` | which of these files are there, so a link to none can look different; "not allowed" is a no |
-| `openLink(path, { line, split })` | after the person's click: opens another file, or offers to make it; a web address opens in agentloft's Browser |
+| `openLink(path, { line, split })` | after the person's click (in doubt agentloft asks them): opens another file, or offers to make it; a web address opens in agentloft's Browser |
 | `savePicture(bytes, name)` | saves a picture into `images/` beside the file, a place core picks; for an opener with `write` only |
 | `kept`, `keep(value)` | a small value for the next page of the pane (the mode), since a page has no storage |
 | `onBold(handler)` | the key for bold |
 
+- `openLink` takes no `#heading`: the plugin takes it off, and scrolls to it only in the same file.
 - A path is from the file's folder, or from the project's with a `/` in front. The page asks the window; the daemon finds
   it. The page never learns the folder.
 - What a path really is, links on the disk followed, must lie in the project or an allowed folder (ADR 0060).

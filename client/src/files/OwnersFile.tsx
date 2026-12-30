@@ -139,10 +139,10 @@ function pageAnswer(read: FileRead): FileAnswer {
  * yet. */
 function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void, desk: Desk<Passage> | null): boolean {
   const { session } = useApp()
-  const { actions } = useWin()
+  const { actions, notices } = useWin()
   const hosts = useContext(HostsContext)
   const { id, generation, line, path, project } = f
-  const near = useMemo(() => nearFile({ id, generation }, { session, actions }), [id, generation, session, actions])
+  const near = useMemo(() => nearFile({ id, generation }, { session, actions, notices }), [id, generation, session, actions, notices])
   const known = (facts !== null || kept) && write !== null
   const now = !write || facts?.readOnly !== undefined
   // A page hears this once, as it is opened, so another answer opens it anew (ViewFrame.tsx). Not over text that is not

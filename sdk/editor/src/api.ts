@@ -16,9 +16,13 @@ import { placesIn, takeNotes } from './notes.ts'
 import { find } from './search.ts'
 import { carets, theme } from './theme.ts'
 
+/** What an editor uses of a file. Your own may stand in for `view.file` with the parts that are not optional here; the editor uses
+ * none of the others but `takeNotes`, and takes no notes without it. */
+export type EditorFile = Pick<OpenFile, 'name' | 'line' | 'readOnly' | 'text' | 'edited' | 'onLine' | 'onChange'> & Partial<OpenFile>
+
 export interface EditorOptions {
   /** The file to show: `view.file`, of a view with the host `file`. */
-  readonly file: OpenFile
+  readonly file: EditorFile
   /** CodeMirror extensions of your own, made with the modules this file exports. They go before the editor's. */
   readonly extensions?: Extension
   /**
@@ -51,12 +55,14 @@ export interface NotePlace {
   readonly to: number
   /** What the person knows it by, from 1. 0: they are writing it now. */
   readonly number: number
+  /** The person asks to see this one, for a moment: the editor scrolls to its lines, and you to its place in what you draw. */
+  readonly shown?: true
 }
 
 /**
  * Where the person's notes are, in the order of their text, for a page that draws lines its own way (a table in place of its
  * text): the editor's marks do not show in there, and it marks the passages itself. Never what a note says. The same list for
- * as long as neither the notes nor the text changed, so a `StateField` or a plugin of yours can compare two states'.
+ * as long as neither they nor the text changed, so a `StateField` or a plugin of yours can compare two states'.
  */
 export function notesIn(state: EditorState): readonly NotePlace[] {
   return placesIn(state)

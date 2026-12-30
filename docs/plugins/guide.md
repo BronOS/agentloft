@@ -390,7 +390,8 @@ const state = await view.request({ q: 'state' })
   An older agentloft has no such method, so ask first: `if (typeof view.onShownTab === 'function')`. For the look a room's
   members have, link `al.css` and put `aria-current="true"` on the `.al-row`, or on the button in it that is the
   `.al-row-main`.
-- **Links and copying**: `openUrl` (http and https only) and `copy` need the person's click in the page. Copy only
+- **Links and copying**: `openUrl` (http, https, and `mailto:` with one plain address, of which the mail program gets the
+  address alone: no subject, no text) and `copy` need the person's click in the page. Copy only
   through `view.copy`: `document.execCommand('copy')` in a page is not supported and may be blocked later. A link in a
   nested frame opens the same way if that document loads `/sdk/1/frame-links.js`: only the page's own frames, and
   only on the person's click there.
@@ -495,8 +496,9 @@ document.addEventListener('paste', async (e) => {
   decode `%20` first. `..` is taken away as text and may not climb out of the project (of a file in a folder the person
   allowed: out of that folder). What is found, links on the disk followed, must lie in the project or an allowed folder.
   Only a file counts, not a folder.
+- **It ends with your plugin**: once the person turns it off in the project, what was on its way is refused too.
 - **One answer for no.** "Not there" and "not allowed" are the same: `false`, or a rejection with `notFound` as the
-  reason. A path over 4,096 characters is not there.
+  reason. A path over 4,096 characters is not there (`openLink` rejects it with `badParams`).
 - **`picture(path)`** resolves to a `Blob`: PNG, JPEG, GIF, WebP or AVIF by its first bytes, SVG by the file's own name,
   at most 20 MiB. What is no picture or too big is `notFound` too. A window fetches 6 at once, 5 of one page, and the
   others wait, so the deadline is 60 s.
@@ -507,12 +509,17 @@ document.addEventListener('paste', async (e) => {
   something run (`.envrc`, `.git`, `.claude`); the person's command and the system's app only with `terminals.open`.
   With `split` it goes beside this file where there is room, else in a tab. A file that is open comes up where it is.
   - An `http` or `https` address, without a name or password in it, opens in agentloft's Browser. Any other scheme is
-    refused (`notAllowed`), so write `./a:b.md` for a file with `:` in its name.
-  - **One click, one link** (`noGesture` else). The click has to be made in your page: the click or Tab that gave the
-    page the keys does not count, and for half a second after the keys came a link may be refused. An act that also
-    asked for `openUrl` follows none.
+    refused (`notAllowed`), so write `./a:b.md` for a file with `:` in its name. Mail goes with `view.openUrl`.
+  - A `#heading` would be part of the name: take it off first. The page that opens is not told of it.
+  - **One click, one link.** Call it in the click's own handler. Where agentloft cannot tell that the person clicked in
+    your page (a second link for one click, a link after a wait or after `openUrl`, in Safari a link after the person did
+    something else in the window, and now and then a key right after a tab switch), it asks them with a
+    notice that names your plugin and the file or the site. The promise waits
+    for their answer: `cancelled` on a no. One question of a plugin is on show at a time and stays until it is answered.
+    A second link waits for that answer, and a third takes the second's place (`cancelled` for the second). It asks three
+    times in 10 s for all pages of a plugin, then rejects with `limited`.
   - When the file is not there and your opener has `write`, agentloft asks the person whether to make it (empty, in a
-    folder of the project that is there). No such file after that: `notFound`.
+    folder of the project that is there). No file made after that: `notFound`.
 - **`savePicture(bytes, name)`** resolves to the picture's path from the file's folder (`images/shot.png`). The opener
   needs `write` (`readOnly` else) and the file must be one of the project's. The bytes are PNG, JPEG, GIF, WebP or AVIF
   (`notPicture`; no SVG), at most 20 MiB (`tooBig`). Core picks the place; of `name` only the last part counts, it gets
@@ -644,15 +651,18 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
   `state.Compartment` among your extensions.
 - **Notes on what you draw in place of lines** (a table as a table): the editor puts the numbers of the notes that begin
   in the block beside it, but its marks do not show inside. `notesIn(state)` says where they are, to mark them yourself:
-  `{ from, to, number }` in the order of the text (`number` 0: being written), never what they say. It is the same list
-  until the notes or the text change.
+  `{ from, to, number, shown? }` in the order of the text (`number` 0: being written; `shown`: the one the person asked
+  to see, for a moment), never what they say. It is the same list until the notes or the text change.
 
   ```js
-  import { notesIn } from '/sdk/1/editor.js'
+  import * as sdk from '/sdk/1/editor.js'
 
   // In a cell of yours that shows the text from `from` to `to`:
-  const noted = notesIn(state).some((n) => n.from < to && n.to > from)
+  const noted = (sdk.notesIn?.(state) ?? []).some((n) => n.from < to && n.to > from)
   ```
+
+  An older agentloft has no `notesIn`, and a page that imports it by its name does not load there. It also shows the line
+  numbers whatever `lineNumbers` says.
 - **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
   theme by themselves, with or without `al.css`.
 - **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several
@@ -682,6 +692,9 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
 
   To bundle somebody's package for CodeMirror, point its imports (`@codemirror/state`) at a small file of yours that
   exports them from these modules.
+- **A file of your own making** may stand in for `view.file`: `createEditor` needs only the parts that are not
+  optional in the type `EditorFile`, and takes no notes when it has no `takeNotes`. Type your object as `EditorFile`, never as
+  `OpenFile`: that is what agentloft gives a page, and it gets new parts within a major.
 - **What stays stable**: `createEditor` and what it returns only grow, like the rest of the API. CodeMirror's modules
   keep CodeMirror's own promise for version 6, on which major 1 of the SDK stays.
 - A page may send no form (its sandbox stops one before the page hears of it). The editor makes the buttons of

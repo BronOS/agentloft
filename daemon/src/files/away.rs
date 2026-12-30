@@ -54,7 +54,12 @@ impl Away {
             if self.reaches(&at) {
                 return None;
             }
-            if !at.symlink_metadata().ok()?.is_symlink() {
+            let is = at.symlink_metadata().ok()?;
+            if !is.is_symlink() {
+                // `file/..` is no way to its folder, whatever the names say.
+                if !is.is_dir() && !left.is_empty() {
+                    return None;
+                }
                 continue;
             }
             links += 1;
@@ -193,6 +198,13 @@ mod tests {
         for path in ["far/host/x.md", "p/docs/guide.md", "p/mirror/host/x.md", "twice/host/x.md", "p/../far/host/x.md"]
         {
             assert!(base.join(path).is_file(), "{path} is there");
+            assert_eq!(away.followed(&base.join(path)), None, "{path}");
+        }
+        // Nothing lies beneath a file, nor above one. The system opens none of these, though the Mac's `realpath` knows them.
+        link("docs/a.md/../a.md", "p/through.md");
+        link("docs/b.md/../a.md", "p/linked.md");
+        for path in ["p/through.md", "p/linked.md", "p/docs/a.md/../a.md"] {
+            assert!(fs::File::open(base.join(path)).is_err(), "{path}");
             assert_eq!(away.followed(&base.join(path)), None, "{path}");
         }
         for path in ["far", "p/evil.md", "p/disk/net/evil.example/x.md", "p/loop", "p/none.md"] {

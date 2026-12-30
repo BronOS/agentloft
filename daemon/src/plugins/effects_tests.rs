@@ -118,6 +118,23 @@ fn only_plain_http_links() {
     assert!(effects_in(&w.owner).is_empty());
 }
 
+/// To one address and with nothing else, and only from a page, which the person clicks in.
+#[test]
+fn a_page_s_mail_link_is_one_address() {
+    let w = world();
+    let page = |url: &str| w.effects.send_in(OWNER, Effect::Open { url: url.into() }, &a(), Some(PlacementId(4)));
+    page("mailto:me@example.com").unwrap();
+    page("MAILTO:a.b+c@example.com?subject=Hi&attach=/etc/passwd#x").unwrap();
+    let sent: Vec<_> = effects_in(&w.owner).iter().map(|e| e["effect"]["url"].clone()).collect();
+    assert_eq!(sent, ["mailto:me@example.com", "mailto:a.b+c@example.com"]);
+    for bad in ["mailto:", "mailto:@x", "mailto:a@", "mailto:a@b.c,d@e.f", "mailto:a@b.c%0Abcc:x@y.z", "mailto:a b@c.d"]
+    {
+        assert_eq!(page(bad).map_err(|e| e.code), Err(ErrorCode::BadParams), "{bad}");
+    }
+    assert!(page("javascript:alert(1)").is_err());
+    assert!(w.effects.send(OWNER, Effect::Open { url: "mailto:me@example.com".into() }, &a()).is_err(), "a backend's");
+}
+
 #[test]
 fn effect_caps() {
     let w = world();

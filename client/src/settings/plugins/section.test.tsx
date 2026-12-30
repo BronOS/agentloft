@@ -170,7 +170,10 @@ describe('Settings › Plugins', () => {
       expect(screen.queryByText(/Reviewer wants to/)).toBeNull()
       asked({ kind: 'open', url }, false)
       expect(open).toHaveBeenCalledTimes(1)
-      fireEvent.click(screen.getByRole('button', { name: 'Open' }))
+      const yes = await screen.findByRole<HTMLButtonElement>('button', { name: 'Open' })
+      // It takes no click in its first second.
+      while (yes.disabled) await act(() => new Promise((r) => setTimeout(r, 50)))
+      fireEvent.click(yes)
       await settle()
       expect(open).toHaveBeenCalledTimes(2)
       emit('notice.show', { plugin: 'reviewer', text: 'Signed in', level: 'info' })

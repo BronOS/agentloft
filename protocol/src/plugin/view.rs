@@ -270,7 +270,7 @@ method!(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ViewAct {
-    /// Open an `http(s)` address in the person's browser.
+    /// Open an `http(s)` address in the person's browser, or a `mailto:` one in their mail program.
     Open { url: String },
     /// Put text on the clipboard (at most 1 MiB).
     Copy { text: String },

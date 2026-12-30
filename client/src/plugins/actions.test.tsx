@@ -10,6 +10,7 @@ import { Switcher } from '../main/Switcher.tsx'
 import { ActionGroups, HoverButtons, PluginButtonsMenu, PluginMenuItems } from './ActionButtons.tsx'
 import { actionsAt, byPlugin, paletteActions, sameTarget } from './actions.ts'
 import { acts } from './gesture.ts'
+import { PluginNotices } from './notices.tsx'
 import { pluginRows } from './Palette.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
@@ -115,6 +116,7 @@ function inWindow(ui: ReactNode, opts: { actions: ActionInfo[]; guest?: boolean;
     actions: {} as Actions,
     ask: () => {},
     notice: (t) => void notices.push(t),
+    notices: new PluginNotices(),
   }
   const r = renderInApp(
     <WinContext.Provider value={win}>

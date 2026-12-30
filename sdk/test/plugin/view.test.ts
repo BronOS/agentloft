@@ -458,8 +458,11 @@ describe('the page module', () => {
     h.send({ t: 'done', id: ask['id'] })
     assert.equal(await link, undefined)
     const again = file.openLink('docs/x.md')
-    h.send({ t: 'done', id: (await h.next())['id'], error: { code: 'refused', reason: 'noGesture', message: 'no' } })
-    await assert.rejects(again, refused('refused', 'noGesture'))
+    h.send({ t: 'done', id: (await h.next())['id'], error: { code: 'cancelled', message: 'no' } })
+    await assert.rejects(again, refused('cancelled'))
+    // The window used the person's act up, and hears once that the page knows it.
+    h.send({ t: 'used' })
+    assert.deepEqual(await h.next(), { t: 'heard' })
 
     // Only the picture's own bytes go, not the rest of the buffer they are in.
     const saved = file.savePicture(new Uint8Array([9, 1, 2, 9]).subarray(1, 3), 'a.png')
@@ -685,6 +688,11 @@ describe('the page module', () => {
     assert.deepEqual(act['act'], { kind: 'open', url: 'https://example.com/a' })
     h.send({ t: 'done', id: act['id'] })
     await open
+    const mail = h.view.openUrl('mailto:me@example.com')
+    const act1 = await h.next()
+    assert.deepEqual(act1['act'], { kind: 'open', url: 'mailto:me@example.com' })
+    h.send({ t: 'done', id: act1['id'] })
+    await mail
     const copy = h.view.copy('hello')
     const act2 = await h.next()
     assert.deepEqual(act2['act'], { kind: 'copy', text: 'hello' })

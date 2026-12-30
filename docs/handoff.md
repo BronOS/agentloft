@@ -20,8 +20,9 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    saves a pasted picture, keeps a small value, draws the editor without line numbers, gets the places of notes, and takes ⌘B.
    The plugin's release needs core's.
    - Not verified: the desktop app (its window tests were not run; try ⌘B in a document and beside it), Linux.
-   - The owner may notice: a link clicked within half a second of the keys coming to a page may be refused; a second ⌘B
-     outside a document's text does nothing until the focus leaves the page (ADR 0032).
+   - The owner may notice: in Safari agentloft sometimes asks before it opens a link of a page (a key right after a tab switch, some
+     taps), since Safari does not say in which page the person acted; Chrome and the desktop app do (ADR 0079). A second ⌘B outside a
+     document's text does nothing until the focus leaves the page (ADR 0032).
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
 ## 0.11.3: the app downloads the package for a server

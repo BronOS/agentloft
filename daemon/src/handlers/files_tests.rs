@@ -11,6 +11,18 @@ use crate::router::Answer;
 use crate::transfers::tokens::PER_CONNECTION;
 use crate::viewers::testing::Conn;
 
+thread_local! {
+    /// What happens right after the next look at whether a file's command ended, once.
+    pub static LOOKED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    /// What happens as the environment for a program is asked for, right before its program is looked for, once.
+    pub static STARTING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn looked() {
+    let then = LOOKED.with_borrow_mut(Option::take);
+    then.into_iter().for_each(|then| then());
+}
+
 pub struct Rig {
     _tmp: tempfile::TempDir,
     pub base: PathBuf,
@@ -111,7 +123,11 @@ pub fn rig_on(
     let spawner = crate::state::Spawner {
         backend: Some(Arc::new(backend)),
         grid: Arc::new(|c, r| Box::new(crate::terminal::fake::ReplayGrid::new(c, r))),
-        env: Arc::new(move || vec![("PATH".into(), path.clone())]),
+        env: Arc::new(move || {
+            let then = STARTING.with_borrow_mut(Option::take);
+            then.into_iter().for_each(|then| then());
+            vec![("PATH".into(), path.clone())]
+        }),
     };
     let s = Arc::new(crate::domain::tests::state_on(&d, spawner, |ports| {
         ports.plugins.fence = crate::plugins::fence::port(base.join("data"));

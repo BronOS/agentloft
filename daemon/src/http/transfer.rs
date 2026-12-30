@@ -64,15 +64,17 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
     };
     let (reading, outbox) = (held.of, held.outbox);
     let length = reading.length;
+    let fence = transfers.fence.clone();
     let opened = tokio::task::spawn_blocking(move || {
-        let file = reading.open(&*transfers.fence)?;
+        let file = reading.open(&*fence)?;
         Some((file.try_clone().ok()?, file, reading))
     });
     let Some((again, file, reading)) = opened.await.ok().flatten() else { return nothing() };
     // A body that nobody takes is not asked for more, and so hears nothing: its slot goes back by itself.
     let asker = outbox.clone();
     let gone = async move { asker.closed().await };
-    let body = guarded(plugin::streamed(file, length, slot, gone), again, reading, outbox);
+    let body =
+        guarded(plugin::streamed(file, length, slot, gone), again, reading, outbox, move |of| transfers.gives(of));
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
         (header::CONTENT_LENGTH, HeaderValue::from(length)),
@@ -224,6 +226,8 @@ async fn put_picture(front: &Front, transfers: Arc<Transfers>, held: Held<Adding
         Ok(got) => got,
         Err(answer) => return answer,
     };
+    // From here on it ends by itself, as a save does. That its page is loaded anew meanwhile changes nothing: the person's
+    // picture is saved.
     let done = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         transfers.add_picture(&held, &bytes)

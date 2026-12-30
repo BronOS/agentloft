@@ -35,23 +35,41 @@ export interface ReadDeps {
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const reasonOf = (e: unknown) => (e instanceof ProtocolError ? e.reason : undefined)
 
+/** How long a request that is given up may still go on without an answer, so that its token is spent. */
+const SPEND_MS = 1000
+
 /** The bytes a token stands for; null when they did not come whole, `busy` when the daemon sends this window too many already (the
  * token is spent all the same). The token goes nowhere else: not into an error. It is
  * asked for even when nobody waits any more: one left unspent counts against the whole window until it is too late for it.
- * What is given up is the body, once the answer has begun. */
+ * Who gives it up hears so at once, and the request ends behind them: as its answer begins, or a moment later. */
 export async function take(get: typeof globalThis.fetch, bytes: { token: string; length: number }, signal: AbortSignal): Promise<ArrayBuffer | 'busy' | null> {
   const cut = new AbortController()
-  const giveUp = () => cut.abort()
+  let begun = false
+  const read = async () => {
+    try {
+      const answer = await get(`/d/${bytes.token}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: cut.signal })
+      begun = true
+      if (signal.aborted) cut.abort()
+      if (cut.signal.aborted) return null
+      if (answer.status !== 200) return answer.status === 429 ? 'busy' : null
+      const got = await answer.arrayBuffer()
+      return got.byteLength === bytes.length ? got : null
+    } catch {
+      return null
+    }
+  }
+  let giveUp!: () => void
+  const given = new Promise<null>((done) => {
+    giveUp = () => {
+      done(null)
+      if (begun) cut.abort()
+      else setTimeout(() => cut.abort(), SPEND_MS)
+    }
+  })
+  if (signal.aborted) giveUp()
+  else signal.addEventListener('abort', giveUp)
   try {
-    const answer = await get(`/d/${bytes.token}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: cut.signal })
-    if (signal.aborted) giveUp()
-    else signal.addEventListener('abort', giveUp)
-    if (cut.signal.aborted) return null
-    if (answer.status !== 200) return answer.status === 429 ? 'busy' : null
-    const got = await answer.arrayBuffer()
-    return got.byteLength === bytes.length ? got : null
-  } catch {
-    return null
+    return await Promise.race([read(), given])
   } finally {
     signal.removeEventListener('abort', giveUp)
   }

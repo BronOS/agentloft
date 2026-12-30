@@ -34,8 +34,8 @@ export type FileOut =
   | { t: 'keep'; value: Json }
   | NotesOut<FilePassage>
 
-/** What the page asks about what lies near its file (ADR 0079): answered by a `read` with the same id. */
-export type NearOut = { t: 'picture'; path: string } | { t: 'hasFiles'; paths: string[] }
+/** What the page asks to have of its file, and of what lies near it (ADR 0079): answered by a `read` with the same id. */
+export type AskOut = { t: 'read'; form: 'text' | 'bytes' } | { t: 'picture'; path: string } | { t: 'hasFiles'; paths: string[] }
 /** What it asks for right after the person's act: answered `done`, for a picture with its path. */
 export type ActedOut = { t: 'follow'; path: string; line?: number; split?: true } | { t: 'addPicture'; name: string; bytes: ArrayBuffer }
 
@@ -67,9 +67,8 @@ export interface FileSide {
 
 export interface FileDeps {
   info(): { readonly name: string; readonly readOnly: boolean }
-  read<T extends string | Uint8Array>(form: 'text' | 'bytes', options: RequestOptions | undefined): Promise<T>
   /** `ms`: the deadline when `options` has none. */
-  near<T extends Blob | boolean[]>(what: string, ask: NearOut, options: RequestOptions | undefined, ms?: number): Promise<T>
+  ask<T extends string | Uint8Array | Blob | boolean[]>(what: string, ask: AskOut, options: RequestOptions | undefined, ms?: number): Promise<T>
   acted(what: string, ask: ActedOut): Promise<string | undefined>
   send(m: FileOut): void
 }
@@ -122,9 +121,9 @@ export function fileSide(d: FileDeps): FileSide {
     text(options) {
       // The answer is the window's text: with what was typed until now.
       handOver()
-      return d.read<string>('text', options)
+      return d.ask<string>('view.file.text', { t: 'read', form: 'text' }, options)
     },
-    bytes: (options) => d.read<Uint8Array>('bytes', options),
+    bytes: (options) => d.ask<Uint8Array>('view.file.bytes', { t: 'read', form: 'bytes' }, options),
     onLine: (h) => lines.add(h),
     onChange: (h) => changes.add(h),
     onBytesChange: (h) => bytes.add(h),
@@ -144,13 +143,13 @@ export function fileSide(d: FileDeps): FileSide {
     takeNotes: notes.take,
     async picture(path, options) {
       if (typeof path !== 'string') throw bad('file.picture: path must be a string')
-      return d.near<Blob>('view.file.picture', { t: 'picture', path }, options, PICTURE_MS)
+      return d.ask<Blob>('view.file.picture', { t: 'picture', path }, options, PICTURE_MS)
     },
     async hasFiles(paths, options) {
       const all = [...paths]
       if (!all.every((p) => typeof p === 'string')) throw bad('file.hasFiles: paths must be strings')
       if (all.length > MAX_PATHS) throw bad(`file.hasFiles: at most ${MAX_PATHS} paths at once`)
-      return all.length === 0 ? [] : d.near<boolean[]>('view.file.hasFiles', { t: 'hasFiles', paths: all }, options)
+      return all.length === 0 ? [] : d.ask<boolean[]>('view.file.hasFiles', { t: 'hasFiles', paths: all }, options)
     },
     async openLink(path, options) {
       if (typeof path !== 'string') throw bad('file.openLink: path must be a string')

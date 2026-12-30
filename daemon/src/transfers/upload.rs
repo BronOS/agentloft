@@ -103,6 +103,8 @@ pub struct Into {
     pub what: For,
     /// A plugin that is not agentloft's own asks: it brings nothing that can make something run.
     pub foreign: bool,
+    /// Its folders have their very names or none: when something else takes one, it fails ([`Why::Moved`]).
+    pub exact: bool,
     /// Asked again at each file and piece.
     pub may: Arc<dyn Fn() -> bool + Send + Sync>,
 }
@@ -1071,6 +1073,7 @@ impl Upload {
                             lock_of(&self.made).push(dir.real.join(OsStr::new(&leaf)));
                             break leaf;
                         }
+                        Err(e) if e.raw_os_error() == Some(libc::EEXIST) && self.into.exact => return Err(Why::Moved),
                         Err(e) if e.raw_os_error() == Some(libc::EEXIST) && tried < NAMES_TRIED => tried += 1,
                         Err(e) => return Err(e.into()),
                     }

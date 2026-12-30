@@ -105,21 +105,31 @@ const whatOf = (paths: readonly string[], one = 'file') => (paths.length === 1 ?
 
 const without = (leftOut: number, done: string) => (leftOut === 0 ? '' : `, without ${linksOrFiles(leftOut)} that could not be ${done}`)
 
-const refusal = (error: { code: string; reason?: string; message: string }, files: number, words = error.message): Uploaded => {
+type Refusal = NonNullable<Uploaded['error']>
+
+/** For who asked alone: the person hears nothing. */
+const unsaid = (error: Refusal, files: number): Uploaded => ({ paths: Array.from({ length: files }, () => null), error })
+
+const refusal = (error: Refusal, files: number, words = error.message): Uploaded => {
   toast(words, { error: true })
-  return { paths: Array.from({ length: files }, () => null), error }
+  return unsaid(error, files)
 }
+
+/** For what ends before the person was asked or did anything. A page alone says nothing to them: it could go on without end, and
+ * each word would move the cards of the questions that wait for them. */
+const early = (told: Told) => (told.asks === undefined ? refusal : unsaid)
 
 /** Uploads the files, and says itself how that went. `under`: the line it has already. */
 export async function upload(session: Session, up: Upload, told: Told, under?: Under): Promise<Uploaded> {
   // A repository's own folder in a chosen one: thousands of files that git alone writes. The daemon takes none of them.
   const all = up.files.map((item, at) => ({ ...item, at })).filter(({ path }) => !path.split('/').some((name) => name.toLowerCase() === '.git'))
   if (up.files.length === 0) return up.dropped ? refusal({ code: 'failed', message: `Nothing was uploaded: there are no files in it${up.dropped.leftOut > 0 ? ' that can be read' : ''}` }, 0) : { paths: [] }
-  if (all.length === 0) return refusal({ code: 'refused', reason: 'denied', message: 'Nothing was uploaded: a .git folder is git’s alone' }, up.files.length)
+  const refuse = early(told)
+  if (all.length === 0) return refuse({ code: 'refused', reason: 'denied', message: 'Nothing was uploaded: a .git folder is git’s alone' }, up.files.length)
   if (all.length > UPLOAD_FILES_MAX) {
     // The rest of a dropped folder was not looked at.
     const there = up.dropped ? 'more' : number(all.length)
-    return refusal({ code: 'limited', reason: 'tooBig', message: `${tooMany(UPLOAD_FILES_MAX, there)}. Upload a smaller folder, or pack it into an archive first.` }, up.files.length)
+    return refuse({ code: 'limited', reason: 'tooBig', message: `${tooMany(UPLOAD_FILES_MAX, there)}. Upload a smaller folder, or pack it into an archive first.` }, up.files.length)
   }
   const { project, folder, view } = up
   const names = all.map(({ path }) => path)
@@ -241,7 +251,7 @@ const unless = <T,>(job: Promise<T>, signal: AbortSignal): Promise<T | null> =>
 async function run(session: Session, up: { folder: string }, told: Told, asked: string, means: Means, under?: Under): Promise<Uploaded> {
   const client = under?.client ?? session.client
   const to = toOf(up.folder, told)
-  if (!client) return refusal(NO_CLIENT, 0)
+  if (!client) return early(told)(NO_CLIENT, 0)
   if (told.asks !== undefined) {
     const signal = told.signal ?? new AbortController().signal
     const yes = await asking<boolean>((answer) => <Ask who={told.asks!} what={asked} to={to} signal={signal} onAnswer={answer} />)

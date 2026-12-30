@@ -85,7 +85,7 @@ async fn upload(s: Arc<State>, call: Call, p: FilesUploadParams) -> Result<Uploa
     let (foreign, may) = writes(&s, &call, &p.project, p.view)?;
     on_disk(move || {
         let folder = target(&s, &root, &p.folder, foreign)?;
-        let into = Into { root, folder, what: For::Project(p.project), foreign, may };
+        let into = Into { root, folder, what: For::Project(p.project), foreign, exact: false, may };
         s.transfers.uploads.begin(call.connection, into, &p.files)
     })
     .await
@@ -105,7 +105,7 @@ async fn copy(s: Arc<State>, call: Call, p: FilesCopyParams) -> Result<CopyBegun
     let look = stop.clone();
     on_disk(move || {
         let folder = target(&s, &root, &p.folder, foreign)?;
-        let into = Into { root, folder, what: For::Project(p.project), foreign, may };
+        let into = Into { root, folder, what: For::Project(p.project), foreign, exact: false, may };
         s.transfers.uploads.copy(call.connection, into, &p.paths, &look)
     })
     .await
@@ -122,7 +122,7 @@ async fn drop_on(s: Arc<State>, call: Call, p: TerminalDropParams) -> Result<Upl
         let root =
             made.map_err(|_| WireError::new(ErrorCode::Failed, "there is no private folder for dropped files"))?;
         let folder = RelPath::root();
-        let into = Into { root: root.clone(), folder, what: For::Drop(on), foreign: false, may };
+        let into = Into { root: root.clone(), folder, what: For::Drop(on), foreign: false, exact: false, may };
         s.transfers.uploads.begin(connection, into, &p.files).inspect_err(|_| {
             let _ = std::fs::remove_dir(&root);
         })

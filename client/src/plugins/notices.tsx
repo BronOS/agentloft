@@ -4,14 +4,13 @@
 
 import { bridge } from '@agentloft/sdk/bridge.ts'
 import type { ClientEffectData, Effect, NoticeShowData, RevealTarget } from '@agentloft/sdk/protocol.gen.ts'
-import { useSyncExternalStore, type ReactNode } from 'react'
-import { plain, why } from '../context.ts'
-import { ownOf } from '../files/names.ts'
-import { REVEAL, reveal as revealFile } from '../files/system.ts'
+import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react'
+import { why } from '../context.ts'
 import { Icon } from '../ui/kit.tsx'
-import { linkShown, runAct, systemEffects, type EffectDeps } from './effects.ts'
+import { runAct, systemEffects, type EffectDeps } from './effects.ts'
 import type { EffectAct } from './channel.ts'
 import { acts } from './gesture.ts'
+import type { AskCardProps } from './AskCard.tsx'
 import './plugins.css'
 
 /** How long a notice stays: a plain one, a warning or an error (read slower). An ask stays until it is answered. */
@@ -26,10 +25,14 @@ export function noticeHere(d: NoticeShowData, project: string | null): boolean {
 /** An effect on a file of a project, or on what opens which file. */
 type FileEffect = Extract<Effect, { kind: 'openFile' | 'openFileWith' | 'revealFile' | 'downloadFile' | 'showFileTypes' }>
 
-/** What a plugin asks to do without a click: an effect on the system, showing one of this window's places, or a file. */
-type Asked = EffectAct | { kind: 'show'; what: string } | FileEffect
+/** What a plugin asks to do without a click: an effect on the system, showing one of this window's places, or a file. A link that
+ * its page follows: maybe with one, which this window cannot tell. */
+export type Asked = EffectAct | { kind: 'show'; what: string } | FileEffect | { kind: 'follow'; path: string; web: boolean }
 type Ask = { act: Asked; answer: (yes: boolean) => void }
-type Item = { id: number; plugin: string; text: string; level: NoticeShowData['level']; ask?: Ask }
+/** `of`: the id of the plugin that asks. Two may have one name. */
+type Item = { id: number; plugin: string; text: string; level: NoticeShowData['level']; of?: string; ask?: Ask }
+/** A plugin that asks: its id, and its name for the person. */
+export type By = readonly [id: string, name: string]
 
 /** One window's plugin notices: a small store the hook and the list read. */
 export class PluginNotices {
@@ -60,17 +63,19 @@ export class PluginNotices {
     setTimeout(() => this.remove(id), NOTICE_MS[level])
   }
 
-  /** Asks the person about an effect; resolves with their answer (Not now, or a newer ask in its place, is no). */
-  ask(plugin: string, act: Asked): Promise<boolean> {
+  /** Asks the person about an effect; resolves with their answer (Not now, or the end of `signal`, is no). One question of a plugin
+   * is on show at a time, and never becomes another one: they may be about to press its Open. The newest waits for its answer, and
+   * is a no for one that waited before it. */
+  ask([of, plugin]: By, act: Asked, signal?: AbortSignal): Promise<boolean> {
     return new Promise((resolve) => {
       const id = this.#next++
-      // One ask per plugin at a time: a newer one replaces it, and the older counts as no.
-      for (const x of this.#items) if (x.plugin === plugin && x.ask) x.ask.answer(false)
+      this.#items.filter((x) => x.of === of)[1]?.ask!.answer(false)
       const answer = (yes: boolean) => {
         this.remove(id)
         resolve(yes)
       }
-      this.#set([...this.#items.filter((x) => !(x.plugin === plugin && x.ask)), { id, plugin, text: '', level: 'info', ask: { act, answer } }])
+      signal?.addEventListener('abort', () => answer(false))
+      this.#set([...this.#items, { id, plugin, text: '', level: 'info', of, ask: { act, answer } }])
     })
   }
 }
@@ -98,12 +103,13 @@ export async function runEffect(
   deps: EffectDeps = systemEffects,
 ): Promise<void> {
   const name = names.get(e.plugin) ?? e.plugin
+  const by: By = [e.plugin, name]
   const fx = e.effect
   // Another plugin had the click and did nothing with it: it is used up all the same, and the next press is a new act.
   if (fx.kind === 'nothing') return acts.came()
   if (fx.kind === 'open' || fx.kind === 'copy') {
     const act: EffectAct = fx.kind === 'open' ? { kind: 'open', url: fx.url } : { kind: 'copy', text: fx.text }
-    await runAct(act, e.click, (a) => notices.ask(name, a), deps)
+    await runAct(act, e.click, (a) => notices.ask(by, a), deps)
     // After it: the browser opens the page for the person's act, wherever they pressed. An act that opened a link goes to no
     // other plugin, so the next press must be another.
     if (e.click && fx.kind === 'open') acts.came()
@@ -114,7 +120,7 @@ export async function runEffect(
     // At once, so that the person's next click is their next act. Only the doors the desktop app has for files on this
     // computer ask the browser for this one first.
     if (e.click && !bridge) acts.came()
-    if (e.click || (await notices.ask(name, fx))) await files(fx, e.plugin, pressed).catch((x: unknown) => notices.show(name, why(x), 'error'))
+    if (e.click || (await notices.ask(by, fx))) await files(fx, e.plugin, pressed).catch((x: unknown) => notices.show(name, why(x), 'error'))
     if (e.click && bridge) acts.came()
     return
   }
@@ -124,48 +130,22 @@ export async function runEffect(
   const target: RevealTarget = fx.kind === 'focus' ? { placement: fx.placement } : fx.target
   const what = reveal.name(target)
   if (what === null) return
-  if (e.click || (await notices.ask(name, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target, e.click)
+  if (e.click || (await notices.ask(by, { kind: 'show', what }))) reveal.show(target, fx.kind === 'focus' || 'placement' in target, e.click)
 }
 
-const ICONS = { open: 'external', copy: 'info', show: 'eye', openFile: 'file', openFileWith: 'file', revealFile: 'file', downloadFile: 'download', showFileTypes: 'gear' } as const
+/** What a question shows: a file of its own, fetched at the first one. */
+const AskCard = lazy(() => import('./AskCard.tsx').catch(() => ({ default: NoCard })))
 
-function words(plugin: string, act: Asked): { title: ReactNode; text: ReactNode; yes: string } {
-  if (act.kind === 'show') return { title: `${plugin} wants to show ${act.what}`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
-  if (act.kind === 'showFileTypes') {
-    return { title: `${plugin} wants to show Settings › Files`, text: 'It asked without a click from you, so agentloft asks first.', yes: 'Show' }
-  }
-  if (act.kind === 'openFile' || act.kind === 'openFileWith' || act.kind === 'revealFile' || act.kind === 'downloadFile') {
-    // Where the file already is, a download shows it.
-    const does = act.kind === 'revealFile' || (act.kind === 'downloadFile' && revealFile && !ownOf(act.path)) ? 'show a file’s place' : act.kind === 'downloadFile' ? 'download' : 'open a file'
-    return {
-      title: `${plugin} wants to ${does === 'download' ? 'give you a download' : does}`,
-      text: (
-        <>
-          {'It asked without a click from you, so agentloft asks first. '}
-          {ownOf(act.path) ? 'The file is one it keeps itself.' : <span className="url">{plain(act.path, 400)}</span>}
-        </>
-      ),
-      yes: act.kind === 'openFile' ? 'Open' : act.kind === 'openFileWith' ? 'Open with…' : does === 'download' ? 'Download' : REVEAL,
-    }
-  }
-  if (act.kind === 'open') {
-    return {
-      title: (
-        <>
-          {`${plugin} wants to open `}
-          <span className="host">{linkShown(act.url)}</span>
-        </>
-      ),
-      text: (
-        <>
-          {'It asked without a click from you, so agentloft asks first. '}
-          <span className="url">{act.url}</span>
-        </>
-      ),
-      yes: 'Open',
-    }
-  }
-  return { title: `${plugin} wants to copy something`, text: <span className="url">{act.text}</span>, yes: 'Copy' }
+function NoCard({ plugin, answer }: AskCardProps): ReactNode {
+  return (
+    <div className="al-toast" data-tone="error">
+      <Icon name="warn" />
+      <span>{`${plugin} asked for something, and the question could not be loaded. Reload the page.`}</span>
+      <button type="button" className="al-ghost al-small" onClick={() => answer(false)}>
+        Not now
+      </button>
+    </div>
+  )
 }
 
 /** The window's plugin notices, over its toasts. */
@@ -176,22 +156,10 @@ export function PluginNoticeList({ notices }: { notices: PluginNotices }): React
     <output className="toasts pnotices" aria-live="polite">
       {items.map((n) => {
         if (n.ask) {
-          const w = words(n.plugin, n.ask.act)
-          const ask = n.ask
-          return (
-            <div key={n.id} className="al-toast pask">
-              <Icon name={ICONS[ask.act.kind]} />
-              <div className="b">
-                <b>{w.title}</b>
-                <span>{w.text}</span>
-              </div>
-              <button type="button" className="al-primary al-small" onClick={() => ask.answer(true)}>
-                {w.yes}
-              </button>
-              <button type="button" className="al-ghost al-small" onClick={() => ask.answer(false)}>
-                Not now
-              </button>
-            </div>
+          return items.find((x) => x.of === n.of) !== n ? null : (
+            <Suspense key={n.id}>
+              <AskCard plugin={n.plugin} {...n.ask} />
+            </Suspense>
           )
         }
         return (

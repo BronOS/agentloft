@@ -109,9 +109,10 @@ function hideStack(shown: number | null): void {
   else focus.off()
 }
 
-/** Hides every overlay, as Esc over them does: for a part that has done what the overlay was open for. */
+/** Hides every overlay that is in sight, as Esc over them does: for a part that has done what the overlay was open for, or for what
+ * the person opened behind them. */
 export function hideOverlays(): void {
-  hideStack(state.shown)
+  if (state.stack.shown) hideStack(state.shown)
 }
 
 /** A file the person opened from the shell they type in: over the stack when it is an overlay itself. Else the stack goes
@@ -121,10 +122,10 @@ export function raiseFile(f: Pick<FileInfo, 'id' | 'generation'>, overlays: read
   return raise(o && overlayId(o), (call) => call('files.place', { file: f.id, generation: f.generation, place: 'overlay' }))
 }
 
-/** The person opened a file here that is the top overlay already: the stack does not change for it, so it is shown now if
- * it was out of sight. */
+/** The person opened a file here that is the top overlay already, maybe brought up for them just now: the stack does not change
+ * for it, so it is shown now, with the keys. */
 export function showTopFile(file: number): void {
-  if (!state.stack.shown && state.stack.top !== null && fileOfId(state.stack.top) === file) showStack()
+  if (!(state.stack.shown && state.stack.keys) && state.stack.top !== null && fileOfId(state.stack.top) === file) showStack()
 }
 
 /** A view that comes to the front here is an overlay: the top one is shown, with the keys. `raised`: for the person's click,
@@ -155,7 +156,7 @@ export function raiseCommand(t: Pick<TabInfo, 'terminal' | 'project' | 'file'>, 
 
 function raise(id: OverlayId | undefined, up: (call: Call) => Promise<unknown>): boolean {
   if (id === undefined) {
-    if (state.stack.shown) hideStack(state.shown)
+    hideOverlays()
     return false
   }
   if (state.stack.top === id) showStack()

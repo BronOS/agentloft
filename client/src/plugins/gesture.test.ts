@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { ACTIVE_MS, Acts } from './gesture.ts'
 
 /** A browser: an act makes the window active, and a picker asked for uses that up. */
@@ -166,100 +166,32 @@ it('something may still come of an act: of core’s own control while the browse
   expect(acts.waits(now)).toBe(false)
 })
 
-/** By the clock itself: what is used up later is so by a timer. */
-function clock() {
-  vi.useFakeTimers()
-  const at = { isActive: false, hasBeenActive: true }
-  HTMLInputElement.prototype.showPicker = () => void (at.isActive = false)
-  const acts = new Acts({ userActivation: at as UserActivation })
-  return { acts, act: () => void (at.isActive = true), active: () => at.isActive, follow: () => acts.follow(at.isActive), wait: (ms: number) => vi.advanceTimersByTime(ms) }
-}
-const has = () => true
-
 describe('a link followed in a page', () => {
-  afterEach(() => void vi.useRealTimers())
-  it('needs an act made there: not the one that gave the page the keys, nor an older one in another page', () => {
-    const b = clock()
-    b.act()
-    b.acts.gave(true, has)
-    expect([b.follow(), b.follow()]).toEqual([false, false])
-    b.act()
-    expect([b.follow(), b.follow()], 'the first click there, right after').toEqual([true, false])
-    // A press in one page that nothing came of, and the window goes to another one.
-    b.act()
-    b.acts.pressed()
-    b.acts.gave(true, has)
-    expect(b.follow()).toBe(false)
-  })
-
-  it('where the act is still of use, it is left for a moment, and no page follows a link meanwhile, whatever it counted', () => {
-    const b = clock()
-    b.act()
-    b.acts.gave(false, has)
-    expect([b.follow(), b.active()]).toEqual([false, true])
-    b.acts.pressed()
-    b.wait(1100)
-    expect([b.active(), b.follow()]).toEqual([false, false])
-    b.act()
-    expect(b.follow()).toBe(true)
-  })
-
-  it('the act of a plugin’s button is left for what its backend opens', () => {
-    const b = clock()
-    b.act()
-    b.acts.own()
-    b.acts.gave(true, has)
-    b.wait(1000)
-    expect([b.active(), b.follow()]).toEqual([true, false])
-    b.acts.came()
-    b.act()
-    expect(b.follow()).toBe(true)
-  })
-
-  it('nor is what the person does elsewhere by then used up', () => {
-    const b = clock()
-    b.act()
-    b.acts.gave(false, () => false)
-    b.wait(2000)
-    expect(b.active()).toBe(true)
-    b.wait(ACTIVE_MS)
-    b.act()
-    expect(b.follow()).toBe(true)
-  })
-
-  it('a press that crossed with the keys on their way counts in the page they go back to', () => {
-    const b = clock()
-    b.act()
-    b.acts.pressed()
-    b.acts.gave(false, has)
-    b.acts.gaveBack()
-    expect(b.follow()).toBe(true)
-  })
-
-  it('is refused for an act that the page asked for a link in the browser with, and the other way round', () => {
-    const b = clock()
-    b.act()
-    expect(b.acts.opens(true).good).toBe(true)
-    expect(b.follow()).toBe(false)
-    b.acts.came()
-    b.act()
-    expect(b.follow()).toBe(true)
-    b.act()
-    // The desktop app's doors need the browser's word, which stays for them.
-    expect(b.acts.follow(true, true)).toBe(true)
-    expect(b.acts.opens(b.active()).good).toBe(false)
-    b.acts.spend()
-    // Nothing came of an ask: the clicks after it are not refused for ever.
-    b.act()
-    b.acts.opens(true)
-    b.wait(2100)
-    expect(b.follow()).toBe(true)
+  it('has an act of its own, and none that the page asked for a link in the browser with, nor the other way round', () => {
+    let now = 0
+    const at = { isActive: true, hasBeenActive: true }
+    HTMLInputElement.prototype.showPicker = () => void (at.isActive = false)
+    const acts = new Acts({ userActivation: at as UserActivation })
+    const act = () => ((now += 100), (at.isActive = true))
+    expect([acts.follow(false, now), at.isActive]).toEqual([true, false])
+    act()
+    expect(acts.opens(true, now)).toEqual({ act: 2, good: true })
+    expect([acts.follow(false, now), at.isActive], 'left for the browser').toEqual([false, true])
+    acts.came()
+    act()
+    // The system's app asks the browser for this one.
+    expect([acts.follow(true, now), at.isActive]).toEqual([true, true])
+    expect([acts.follow(true, now), acts.opens(true, now).good]).toEqual([false, false])
+    expect(acts.spentAt).toBeLessThanOrEqual(performance.now())
+    acts.spend()
+    act()
+    expect(acts.follow(false, now)).toBe(true)
   })
 
   it('is not refused for a message to the backend, which may go with every key', () => {
-    const b = clock()
+    const b = browser()
     b.act()
-    b.acts.of(true)
-    expect(b.follow()).toBe(true)
+    b.message()
+    expect(b.take()).toBe(true)
   })
 })

@@ -44,7 +44,7 @@ import { Hosts } from '../plugins/frames.ts'
 import { acts } from '../plugins/gesture.ts'
 import { focusPage, HostsContext, ViewLayer, windowPlacements } from '../plugins/ViewHost.tsx'
 import { askDialog, DialogHost, endCloseQuestion, endTrashQuestion } from './DialogHost.tsx'
-import { openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showTopFile, showView } from './Overlays.tsx'
+import { hideOverlays, openEntryByKey, overlayCommands, Overlays, raiseCommand, raiseFile, showTopFile, showView } from './Overlays.tsx'
 import { panelCommands, Panels, typingIn } from './Panels.tsx'
 import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStore } from './panelStore.ts'
 import { listsOf, sideOf } from './shown.ts'
@@ -225,6 +225,8 @@ export function Main({ route: asked }: { route: { project?: string; terminal?: n
     const p = now.current.project
     if (page === null || !p) return
     const side = [...l.left, ...l.bottom, ...l.right].some((d) => pagesOf(d).includes(page))
+    // One of a document's links, in an overlay, would open behind it.
+    if (topOfPage(l, page) || side) hideOverlays()
     if (topOfPage(l, page)) now.current.pick(p.id, { page })
     else if (side) panelStore.current?.show(`w${page}`)
     else if (!l.overlays.some((o) => pagesOf(o).includes(page))) return
@@ -257,6 +259,8 @@ export function Main({ route: asked }: { route: { project?: string; terminal?: n
     if (file === null || !p) return
     const side = [...l.left, ...l.bottom, ...l.right].some((d) => filesOf(d).includes(file))
     const keys = waitingKeys.current
+    // As `pagePlaced`; a look at it, or one that came back by itself, takes nothing out of sight.
+    if (keys && waitingAct.current && (topOfFile(l, file) || side)) hideOverlays()
     if (topOfFile(l, file)) {
       if (!waitingAct.current) now.current.giveWay(p.id, { file })
       // A look is one as well: on a phone what gives it covers the file, so it goes away and the file has the keys.
@@ -264,7 +268,12 @@ export function Main({ route: asked }: { route: { project?: string; terminal?: n
       else goFile(p.id, file)
     } else if (side) panelStore.current?.show(`f${file}`)
     else if (!l.overlays.some((o) => filesOf(o).includes(file))) return
-    else if (keys) showTopFile(file)
+    else if (keys) {
+      const f = now.current.model.files[file]
+      // Open under another overlay, maybe the very one with the link: it comes up.
+      if (f && !filesOf(l.overlays.at(-1)!).includes(file)) raiseFile(f, l.overlays)
+      else showTopFile(file)
+    }
     waitingFile.current = null
     if (side && keys) focusFile(file)
   }
@@ -596,6 +605,7 @@ export function Main({ route: asked }: { route: { project?: string; terminal?: n
       return m.project === projectId && m.keys === keys ? m : { project: projectId, keys }
     })
   }, [files, byId, guest, layout, projectId, selected, shown, focused, session])
+  const notices = useMemo(() => new PluginNotices(), [])
   const win: Win = {
     project,
     layout,
@@ -612,9 +622,9 @@ export function Main({ route: asked }: { route: { project?: string; terminal?: n
     actions,
     ask: (d: Ask) => askDialog(d),
     notice,
+    notices,
   }
   // A plugin's notices and effects in this window (none for a guest). The handlers read the window as it is now.
-  const notices = useMemo(() => new PluginNotices(), [])
   const pluginWin = useRef({ model, project, pick, byId, layout, actions })
   useEffect(() => {
     pluginWin.current = { model, project, pick, byId, layout, actions }

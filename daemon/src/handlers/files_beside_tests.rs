@@ -5,30 +5,146 @@ use std::collections::BTreeMap;
 use agentloft_protocol::{Axis, Leaf, Top};
 
 use super::*;
-use crate::ports::{Layouts as _, SaveTemps as _};
+use crate::plugins::host_fake::ManyRecords;
+use crate::ports::{DomainError, Layouts as _, SaveTemps as _};
+use crate::terminal::fake::{FakeBackend, FakeScript};
 use crate::transfers::upload::KEEP_FREE;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest";
 
 /// `docs` has the .md files and may write them, `agentloft.look` the .raw ones, both with an opener for any text beside
-/// it; `view` only shows .txt files, and `edit` has every other text. None has a right but `rights`, and `docs` names
+/// it; `view` only shows .txt files, `edit` has every other text, and `off` is on in no project. None has a right but `rights`, and `docs` names
 /// what no plugin's page gets by a link too.
 fn rig_with_links(rights: &[ProtocolRight]) -> Rig {
-    use crate::plugins::host_fake::ManyRecords;
+    rig_with_links_and(rights, &Default::default(), &Default::default())
+}
+
+/// What others do meanwhile, once: the next time that the daemon opens a folder, or that it reads who opens which kind.
+type Meanwhile = Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+struct Interrupted<T: ?Sized>(Arc<T>, Meanwhile);
+
+impl crate::plugins::ports::Fence for Interrupted<dyn crate::plugins::ports::Fence> {
+    fn root(&self, root: &Granted) -> Result<crate::plugins::fence::Root, WireError> {
+        let then = self.1.lock().unwrap().take();
+        then.into_iter().for_each(|then| then());
+        self.0.root(root)
+    }
+    fn open(&self, a: &Granted, b: &Path, c: crate::plugins::ports::Open) -> Result<std::os::fd::OwnedFd, WireError> {
+        self.0.open(a, b, c)
+    }
+    fn dir(&self, root: &Granted, rel: &Path) -> Result<PathBuf, WireError> {
+        self.0.dir(root, rel)
+    }
+    fn outside(&self, path: &Path) -> Result<std::os::fd::OwnedFd, WireError> {
+        self.0.outside(path)
+    }
+}
+
+impl crate::ports::FilePanes for Interrupted<dyn crate::ports::FilePanes> {
+    fn rules(&self) -> Result<rules::Rules, DomainError> {
+        let then = self.1.lock().unwrap().take();
+        then.into_iter().for_each(|then| then());
+        self.0.rules()
+    }
+    fn choose(&self, kind: &str, choice: Option<FileChoice>) -> Result<(), DomainError> {
+        self.0.choose(kind, choice)
+    }
+    fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
+        self.0.open_file(new)
+    }
+    fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {
+        self.0.close_file(id, generation)
+    }
+    fn place_file(&self, id: FileId, generation: u32, place: FilePlace, by: Opener) -> Result<(), LayoutError> {
+        self.0.place_file(id, generation, place, by)
+    }
+    fn file(&self, id: FileId) -> Option<FileInfo> {
+        self.0.file(id)
+    }
+    fn every_file(&self) -> Vec<FileInfo> {
+        self.0.every_file()
+    }
+    fn files_of(&self, project: &ProjectId) -> Vec<FileInfo> {
+        self.0.files_of(project)
+    }
+}
+
+/// Right before a terminal gets its place: what was waited for is over.
+impl crate::ports::Records for Interrupted<dyn crate::ports::Records> {
+    fn create_terminal(&self, new: crate::ports::NewTerminal) -> Result<crate::ports::Created, LayoutError> {
+        let then = self.1.lock().unwrap().take();
+        then.into_iter().for_each(|then| then());
+        self.0.create_terminal(new)
+    }
+    fn set_frame(&self, id: TerminalId, change: crate::ports::FrameChange) -> Result<(), DomainError> {
+        self.0.set_frame(id, change)
+    }
+    fn clear_buttons(&self, ids: &[TerminalId]) {
+        self.0.clear_buttons(ids)
+    }
+    fn opened(&self, id: TerminalId) {
+        self.0.opened(id)
+    }
+    fn update_terminal(
+        &self,
+        id: TerminalId,
+        change: crate::ports::TerminalChange,
+    ) -> Result<TerminalRecord, DomainError> {
+        self.0.update_terminal(id, change)
+    }
+    fn remove_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.0.remove_terminal(id)
+    }
+    fn delete_terminal(&self, id: TerminalId) -> Result<(), DomainError> {
+        self.0.delete_terminal(id)
+    }
+    fn forget_terminal(&self, id: TerminalId) {
+        self.0.forget_terminal(id)
+    }
+    fn changed(&self, id: TerminalId) {
+        self.0.changed(id)
+    }
+    fn set_program_title(&self, id: TerminalId, title: String) {
+        self.0.set_program_title(id, title)
+    }
+    fn clear_program_title(&self, id: TerminalId) {
+        self.0.clear_program_title(id)
+    }
+}
+
+fn rig_with_links_and(rights: &[ProtocolRight], looks: &Meanwhile, rules: &Meanwhile) -> Rig {
+    rig_with_plugins(rights, looks, rules).0
+}
+
+/// `looks`: at an opened folder, `rules`: at the rules.
+fn rig_with_plugins(rights: &[ProtocolRight], looks: &Meanwhile, rules: &Meanwhile) -> (Rig, Arc<ManyRecords>) {
+    // Programs that only stay.
+    rig_with_programs(FakeBackend::new(Default::default()), rights, [looks, rules, &Default::default()])
+}
+
+/// The moments: as in [`rig_with_plugins`], and before a terminal gets its place.
+fn rig_with_programs(
+    programs: FakeBackend,
+    rights: &[ProtocolRight],
+    [looks, rules, starts]: [&Meanwhile; 3],
+) -> (Rig, Arc<ManyRecords>) {
     use crate::plugins::ports::PluginRecords as _;
-    let r = rig_with(|d, p, ports| {
-        let registry = Arc::new(ManyRecords::new("/none".into()));
+    let registry = Arc::new(ManyRecords::new("/none".into()));
+    let r = rig_on(programs, |d, p, ports| {
         let any = json!({"id": "any", "title": "A", "view": "v", "files": ["*"], "write": true});
         let of =
             |files: Value, write: bool| json!({"id": "own", "title": "O", "view": "v", "files": files, "write": write});
         for (id, openers) in [
+            ("off", json!([of(json!([".off"]), true)])),
             ("edit", json!([any])),
             ("view", json!([of(json!([".txt"]), false)])),
             ("agentloft.look", json!([of(json!([".raw"]), true), any])),
             ("docs", json!([of(json!([".md", ".envrc", "Notes"]), true), any])),
         ] {
             let rights = crate::access::Rights { protocol: rights.iter().copied().collect(), ..Default::default() };
-            let mut r = crate::plugins::record::test_record(id, PluginScope::App, &[&p.0], rights);
+            let on: &[&str] = if id == "off" { &[] } else { &[&p.0] };
+            let mut r = crate::plugins::record::test_record(id, PluginScope::App, on, rights);
             let mut m = serde_json::to_value(&*r.manifest).unwrap();
             m["contributes"] = json!({
                 "views": [{"id": "v", "page": "v/index.html", "hosts": ["file"], "title": "V"}], "openers": openers,
@@ -42,7 +158,10 @@ fn rig_with_links(rights: &[ProtocolRight]) -> Rig {
             d.set_plugin(Arc::new(r.clone()));
             registry.add(r);
         }
-        ports.plugins.registry = registry;
+        ports.plugins.registry = registry.clone();
+        ports.plugins.fence = Arc::new(Interrupted(ports.plugins.fence.clone(), looks.clone()));
+        ports.file_panes = Arc::new(Interrupted(ports.file_panes.clone(), rules.clone()));
+        ports.records = Arc::new(Interrupted(ports.records.clone(), starts.clone()));
     });
     for (path, text) in [
         ("project/docs/a.md", "a"),
@@ -60,7 +179,7 @@ fn rig_with_links(rights: &[ProtocolRight]) -> Rig {
         std::fs::write(r.base.join(path), text).unwrap();
     }
     crate::ports::Folders::allow_folder(&*r.d, &r.p, &r.base.join("allowed"), true).unwrap();
-    r
+    (r, registry)
 }
 
 fn at(file: &FileInfo, with: Value) -> Value {
@@ -199,6 +318,101 @@ async fn a_followed_link_starts_no_command_without_terminals_open() {
     }
 }
 
+/// The command for the file may have to wait for the one before it to end, and the person changes their mind meanwhile.
+#[tokio::test]
+async fn a_followed_link_starts_a_command_only_while_it_may() {
+    let starts = Meanwhile::default();
+    let programs = FakeBackend::new(Default::default());
+    let log = programs.log.clone();
+    let rights = [ProtocolRight::TerminalsOpen];
+    let (r, registry) = rig_with_programs(programs, &rights, [&Default::default(), &Default::default(), &starts]);
+    let me = r.owner();
+    r.lay("allowed/x.txt", "x");
+    r.link("project/docs/ok.txt", "../../allowed/x.txt");
+    let from = r.kept(&me, "docs/a.md").await;
+    let command = json!({"opener": {"kind": "command", "argv": ["vim", "{file}"]}, "place": "tab"});
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    let (d, p, allowed) = (r.d.clone(), r.p.clone(), r.base.join("allowed"));
+    let take_back = move || crate::ports::Folders::forget_folder(&*d, &p, &allowed).unwrap();
+    *starts.lock().unwrap() = Some(Box::new(take_back));
+    r.call(&me, "files.follow", at(&from, json!({"path": "ok.txt"}))).await.unwrap_err();
+    let docs = (*crate::plugins::ports::Registry::record(&*registry, &PluginId("docs".into())).unwrap()).clone();
+    let turn_off = move || registry.add(crate::plugins::record::PluginRecord { on: Default::default(), ..docs });
+    *starts.lock().unwrap() = Some(Box::new(turn_off));
+    let e = r.call(&me, "files.follow", at(&from, json!({"path": "c.txt"}))).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Refused, "{e:?}");
+    assert!(starts.lock().unwrap().is_none());
+    assert_eq!((r.started(), log.spawns().len()), (0, 0), "nor is there a tab of it");
+}
+
+/// The program itself is looked for on the disk, which can take its time: the last word comes after that, for a first start
+/// and for one again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_command_starts_only_if_it_still_may_once_its_program_is_found() {
+    // Ends at once, and its tab stays.
+    let programs = FakeBackend::new(FakeScript { exit: Some(Some(1)), ..FakeScript::default() });
+    let log = programs.log.clone();
+    let none = Meanwhile::default();
+    let (r, registry) = rig_with_programs(programs, &[ProtocolRight::TerminalsOpen], [&none, &none, &none]);
+    let me = r.owner();
+    let from = r.kept(&me, "docs/a.md").await;
+    let command = json!({"opener": {"kind": "command", "argv": ["vim", "{file}"]}, "place": "tab"});
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    let docs = (*crate::plugins::ports::Registry::record(&*registry, &PluginId("docs".into())).unwrap()).clone();
+    for started in [0, 1] {
+        let (on, off) = (registry.clone(), docs.clone());
+        STARTING.set(Some(Box::new(move || {
+            on.add(crate::plugins::record::PluginRecord { on: Default::default(), ..off });
+        })));
+        let e = r.call(&me, "files.follow", at(&from, json!({"path": "c.txt"}))).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Refused, "{e:?}");
+        assert!(STARTING.take().is_none());
+        assert_eq!(log.spawns().len(), started);
+        if started == 0 {
+            registry.add(docs.clone());
+            let opened = r.follow(&me, &from, "c.txt").await;
+            let live = r.s.terminal(TerminalId(opened["opened"]["terminal"].as_u64().unwrap() as u32)).unwrap();
+            let late = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while live.exited().is_none() && std::time::Instant::now() < late {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+}
+
+/// The person's command for the file ends in the very moment in which the link brings it up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_followed_link_never_starts_again_what_ends_meanwhile() {
+    let until_a_key = FakeScript {
+        output: vec![b"bye".to_vec()],
+        wait_for_input: true,
+        // Its tab stays.
+        exit: Some(Some(1)),
+        ..FakeScript::default()
+    };
+    let programs = FakeBackend::new(until_a_key);
+    let log = programs.log.clone();
+    let none = Meanwhile::default();
+    let (r, _) = rig_with_programs(programs, &[], [&none, &none, &none]);
+    let me = r.owner();
+    let from = r.kept(&me, "docs/a.md").await;
+    let command = json!({"opener": {"kind": "command", "argv": ["vim", "{file}"]}, "place": "tab"});
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    let mine = r.call(&me, "files.open", json!({"project": r.p.0, "path": "a.txt"})).await.unwrap();
+    let live = r.s.terminal(TerminalId(mine["terminal"].as_u64().unwrap() as u32)).unwrap();
+    let ends = live.clone();
+    LOOKED.set(Some(Box::new(move || {
+        ends.terminal.write(b"q").unwrap();
+        let late = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while ends.exited().is_none() && std::time::Instant::now() < late {
+            std::thread::yield_now();
+        }
+    })));
+    assert_eq!(r.follow(&me, &from, "../a.txt").await["opened"]["terminal"], mine["terminal"]);
+    assert!(live.exited().is_some());
+    assert_eq!(log.spawns().len(), 1);
+}
+
 /// Without a plugin's page there is no link, and one that is off here has no page.
 #[tokio::test]
 async fn only_a_plugin_s_page_follows_links() {
@@ -207,17 +421,16 @@ async fn only_a_plugin_s_page_follows_links() {
     let card = r.kept(&me, "a.bin").await;
     let e = r.call(&me, "files.follow", at(&card, json!({"path": "docs/a.md"}))).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Refused);
-    assert_eq!(
-        why(r.make(&me, &card, "n.md", "n.md").await.unwrap_err()),
-        (ErrorCode::Refused, Some("viewOnly".into()))
-    );
-    let r = rig();
-    let me = r.owner();
-    let file = r.kept(&me, "a.md").await;
-    let with = OpenWith { opener: plugin("gone", "x"), place: FilePlace::Tab, always: None, by: Opener::Shell };
-    let file = r.d.open_with(file.id, file.generation, with).unwrap();
-    let e = r.call(&me, "files.follow", at(&file, json!({"path": "b.md"}))).await.unwrap_err();
-    assert_eq!(e.code, ErrorCode::Refused);
+    assert_eq!(r.make(&me, &card, "n.md", "n.md").await.unwrap_err().code, ErrorCode::Refused);
+    // Its pane may still say so, a moment after it went or was turned off.
+    let mut file = r.kept(&me, "a.md").await;
+    for (id, follows) in [("gone", false), ("off", false), ("docs", true)] {
+        let with = OpenWith { opener: plugin(id, "own"), place: FilePlace::Tab, always: None, by: Opener::Shell };
+        file = r.d.open_with(file.id, file.generation, with).unwrap();
+        let got = r.call(&me, "files.follow", at(&file, json!({"path": "b.md"}))).await;
+        assert_eq!(got.is_ok(), follows, "{id}: {got:?}");
+        assert!(follows || got.unwrap_err().code == ErrorCode::Refused, "{id}");
+    }
 }
 
 #[tokio::test]
@@ -447,6 +660,173 @@ async fn a_file_is_made_only_at_the_path_the_person_was_shown() {
     assert_eq!(r.make(&me, &from, "there/n.md", "other/n.md").await.unwrap(), "other/n.md");
 }
 
+/// The pane is asked for again once the wait is over, and right before the file is made.
+#[tokio::test]
+async fn a_file_is_made_only_for_a_pane_that_still_shows_the_page() {
+    let meanwhile = Meanwhile::default();
+    let r = rig_with_links_and(&[], &meanwhile, &Default::default());
+    let me = r.owner();
+    let from = r.kept(&me, "docs/a.md").await;
+    let shows = || OpenWith { opener: plugin("view", "own"), place: FilePlace::Tab, always: None, by: Opener::Shell };
+    let before = r.world();
+    // Its pane's places are all taken, so it waits.
+    let mut places = Vec::new();
+    for _ in 0..crate::files::beside::AT_ONCE {
+        places.push(r.s.near.place(from.id).await);
+    }
+    let mut waits = Box::pin(r.make(&me, &from, "new.md", "docs/new.md"));
+    assert!(futures_util::poll!(&mut waits).is_pending());
+    let from = r.d.open_with(from.id, from.generation, shows()).unwrap();
+    drop(places);
+    assert_eq!(why(waits.await.unwrap_err()).1.as_deref(), Some("changed"));
+    // While the disk is looked at.
+    let with = OpenWith { opener: plugin("docs", "own"), ..shows() };
+    let from = r.d.open_with(from.id, from.generation, with).unwrap();
+    let (d, id, generation) = (r.d.clone(), from.id, from.generation);
+    *meanwhile.lock().unwrap() = Some(Box::new(move || drop(d.open_with(id, generation, shows()).unwrap())));
+    let made = r.make(&me, &from, "new.md", "docs/new.md").await;
+    assert_eq!(why(made.unwrap_err()).1.as_deref(), Some("changed"));
+    assert_eq!(r.world(), before);
+}
+
+/// The person takes the folder back in the very moment in which the page looks there.
+#[tokio::test]
+async fn a_folder_taken_back_during_the_look_gives_nothing() {
+    let (meanwhile, rules) = (Meanwhile::default(), Meanwhile::default());
+    let r = rig_with_links_and(&[ProtocolRight::TerminalsOpen], &meanwhile, &rules);
+    let me = r.owner();
+    std::fs::write(r.base.join("allowed/x.png"), PNG).unwrap();
+    r.link("project/docs/ok.txt", "../../allowed/x.txt");
+    r.link("project/docs/ok.png", "../../allowed/x.png");
+    r.lay("allowed/x.txt", "x");
+    let from = r.kept(&me, "docs/a.md").await;
+    let command = json!({"opener": {"kind": "command", "argv": ["vim", "{file}"]}, "place": "tab"});
+    r.call(&me, "files.setType", json!({"kind": ".txt", "choice": command})).await.unwrap();
+    let allowed = r.base.join("allowed");
+    let take_back = |at: &Meanwhile| {
+        crate::ports::Folders::allow_folder(&*r.d, &r.p, &allowed, true).unwrap();
+        let (d, p, folder) = (r.d.clone(), r.p.clone(), allowed.clone());
+        let then = move || crate::ports::Folders::forget_folder(&*d, &p, &folder).unwrap();
+        *at.lock().unwrap() = Some(Box::new(then));
+    };
+    // Also after the look, while it is read what the person has for the file's kind.
+    for at in [&meanwhile, &rules] {
+        take_back(at);
+        assert_eq!(r.follow(&me, &from, "ok.txt").await, json!({"kind": "missing"}));
+        assert_eq!(r.started(), 0);
+    }
+    take_back(&meanwhile);
+    let there = r.call(&me, "files.beside", at(&from, json!({"paths": ["ok.txt", "b.MD"]}))).await.unwrap();
+    assert_eq!(there, json!({"there": [false, true]}));
+    take_back(&meanwhile);
+    let e = r.call(&me, "files.picture", at(&from, json!({"path": "ok.png"}))).await.unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("notFound"));
+    assert!(meanwhile.lock().unwrap().is_none() && rules.lock().unwrap().is_none());
+}
+
+/// The picture is the project's, and the page of a file whose folder was taken back gets no more of it all the same.
+#[tokio::test]
+async fn a_picture_ends_with_the_folder_of_the_file_it_is_near() {
+    let r = rig_with_links(&[]);
+    let me = r.owner();
+    std::fs::write(r.base.join("project/top.png"), PNG).unwrap();
+    let from = r.kept(&me, r.base.join("allowed/x.md").to_str().unwrap()).await;
+    let token = async || {
+        let got = r.call(&me, "files.picture", at(&from, json!({"path": "/top.png"}))).await.unwrap();
+        got["token"].as_str().unwrap().to_string()
+    };
+    let (sent, held) = (token().await, token().await);
+    let (sent, near) = r.s.transfers.take(&sent, Place::Here).unwrap();
+    assert!(near && r.s.transfers.gives(&sent.of));
+    // The pane is not told yet.
+    crate::ports::Folders::forget_folder(&*r.d, &r.p, &r.base.join("allowed")).unwrap();
+    assert_eq!(r.now(&from), from);
+    assert!(!r.s.transfers.gives(&sent.of), "in the middle");
+    assert!(r.s.transfers.take(&held, Place::Here).is_none());
+}
+
+/// Its pane keeps the opener, and what the page asked for before is on its way.
+#[tokio::test]
+async fn a_plugin_turned_off_ends_what_its_page_asked_for() {
+    let meanwhile = Meanwhile::default();
+    let (r, registry) = rig_with_plugins(&[], &meanwhile, &Default::default());
+    let me = r.owner();
+    std::fs::write(r.base.join("project/docs/x.png"), PNG).unwrap();
+    let from = r.kept(&me, "docs/a.md").await;
+    let docs = (*crate::plugins::ports::Registry::record(&*registry, &PluginId("docs".into())).unwrap()).clone();
+    let before = r.world();
+    for (method, with) in [
+        ("files.make", json!({"path": "new.md", "makes": "docs/new.md"})),
+        ("files.follow", json!({"path": "b.MD"})),
+        ("files.beside", json!({"paths": ["b.MD"]})),
+        ("files.picture", json!({"path": "x.png"})),
+        ("files.addPicture", json!({"name": "a.png", "size": PNG.len()})),
+    ] {
+        registry.add(docs.clone());
+        let (off, records) = (docs.clone(), registry.clone());
+        let turn_off = move || records.add(crate::plugins::record::PluginRecord { on: Default::default(), ..off });
+        *meanwhile.lock().unwrap() = Some(Box::new(turn_off));
+        let e = r.call(&me, method, at(&from, with)).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Refused, "{method}: {e:?}");
+        assert!(meanwhile.lock().unwrap().is_none(), "{method}");
+    }
+    assert_eq!((r.world(), r.d.files_of(&r.p)), (before.clone(), vec![from.clone()]));
+    // Between the token and the bytes, and between two of these.
+    registry.add(docs.clone());
+    let token = r.begin_picture(&me, &from, "a.png", PNG.len()).await.unwrap();
+    let shown = async || {
+        let got = r.call(&me, "files.picture", at(&from, json!({"path": "x.png"}))).await.unwrap();
+        got["token"].as_str().unwrap().to_string()
+    };
+    let (sent, held) = (shown().await, shown().await);
+    let (sent, _) = r.s.transfers.take(&sent, Place::Here).unwrap();
+    // The file's own bytes are not the page's alone: its text is still saved, and read.
+    let (own, _) = r.s.transfers.take(&r.token(&me, &from).await, Place::Here).unwrap();
+    assert!(r.s.transfers.gives(&sent.of));
+    registry.add(crate::plugins::record::PluginRecord { on: Default::default(), ..docs });
+    assert!(!r.s.transfers.gives(&sent.of) && r.s.transfers.take(&held, Place::Here).is_none());
+    assert!(r.s.transfers.gives(&own.of));
+    assert!(r.put_picture(&token, PNG).is_none());
+    assert_eq!(r.world(), before);
+}
+
+/// The disk answers after the caller was told `timeout`, or gave up: the person has heard that nothing was made.
+#[tokio::test]
+async fn a_file_is_made_only_while_its_caller_waits() {
+    let meanwhile = Meanwhile::default();
+    let r = rig_with_links_and(&[], &meanwhile, &Default::default());
+    let me = r.owner();
+    let from = r.kept(&me, "docs/a.md").await;
+    let before = r.world();
+    let (goes_on, slow) = std::sync::mpsc::channel::<()>();
+    *meanwhile.lock().unwrap() = Some(Box::new(move || slow.recv().unwrap()));
+    let mut waits = Box::pin(r.make(&me, &from, "new.md", "docs/new.md"));
+    while meanwhile.lock().unwrap().is_some() {
+        assert!(futures_util::poll!(&mut waits).is_pending());
+        tokio::task::yield_now().await;
+    }
+    drop(waits);
+    goes_on.send(()).unwrap();
+    // The looking holds one of the pane's places until it is over.
+    for _ in 0..crate::files::beside::AT_ONCE {
+        std::mem::forget(r.s.near.place(from.id).await);
+    }
+    assert_eq!(r.world(), before);
+}
+
+/// Its plugin was updated to one that only shows such files, or removed, before the bytes came.
+#[tokio::test]
+async fn a_picture_is_saved_only_while_its_opener_may_write() {
+    let r = rig_with_links(&[]);
+    let me = r.owner();
+    let from = r.kept(&me, "docs/a.md").await;
+    let token = r.begin_picture(&me, &from, "a.png", PNG.len()).await.unwrap();
+    let mut held = r.s.transfers.take_picture(&token, Place::Here).unwrap();
+    held.of.file.opener = plugin("gone", "own");
+    assert!(r.s.transfers.add_picture(&held, PNG).is_none());
+    assert!(!r.base.join("project/docs/images").exists());
+}
+
 #[tokio::test]
 async fn only_a_picture_is_added() {
     let r = rig_with_links(&[]);
@@ -486,10 +866,15 @@ async fn a_picture_goes_into_images_and_nowhere_else() {
     assert_eq!(r.world(), before, "nor the folder it would have made");
     r.s.transfers.uploads.set_room(u64::MAX);
     let images = r.base.join("project/docs/images");
+    r.lay("project/pics/x", "x");
     for (what, to) in [
         ("outside", Some("../../elsewhere")),
+        ("outside", Some(r.base.join("elsewhere").to_str().unwrap())),
+        ("outside", Some(r.base.join("allowed").to_str().unwrap())),
         ("denied", Some("../.git")),
         ("denied", Some("../.vscode")),
+        // The file system finds no way there: a file has no folder above it.
+        ("moved", Some("c.txt/../../pics")),
         ("notDir", None),
     ] {
         std::fs::create_dir_all(r.base.join("project/.vscode")).unwrap();
@@ -561,6 +946,13 @@ async fn a_picture_gets_its_ending_and_a_name_that_is_free() {
     r.link("project/docs/images", "../pics");
     assert_eq!(r.add(&me, &from, "linked.png", PNG).await.unwrap(), "images/linked.png");
     assert!(r.base.join("project/pics/linked.png").is_file());
+    // Also one that is named from the top of the disk: what the page is shown out of it, it may add to.
+    std::fs::remove_file(r.base.join("project/docs/images")).unwrap();
+    r.link("project/docs/images", r.base.join("project/pics").to_str().unwrap());
+    let there = r.call(&me, "files.beside", at(&from, json!({"paths": ["images/linked.png"]}))).await.unwrap();
+    assert_eq!(there, json!({"there": [true]}));
+    assert_eq!(r.add(&me, &from, "far.png", PNG).await.unwrap(), "images/far.png");
+    assert!(r.base.join("project/pics/far.png").is_file());
     let top = r.kept(&me, "b.md").await;
     assert_eq!(r.add(&me, &top, "top.png", PNG).await.unwrap(), "images/top.png");
     assert!(r.base.join("project/images/top.png").is_file());
