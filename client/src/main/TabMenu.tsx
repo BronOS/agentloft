@@ -13,6 +13,7 @@ import type { IconName } from '../ui/icons.ts'
 import { PluginMenuItems } from '../plugins/ActionButtons.tsx'
 import { ContextMenu, MenuItem, SubMenu, type MenuAt } from '../ui/menu.tsx'
 import { refusalWords } from './actions.ts'
+import { moveInSplit } from './moveInSplit.ts'
 import { CloseGroup, RenameNode } from './dialogs.tsx'
 import { PLACES } from '../browser/PageFrame.tsx'
 import type { Pages } from '../browser/names.ts'
@@ -186,6 +187,27 @@ function SplitItems({ terminal }: { terminal: number }) {
   )
 }
 
+const ALONG = [
+  ['left', 'moveLeft'],
+  ['right', 'moveRight'],
+  ['up', 'moveUp'],
+  ['down', 'moveDown'],
+] as const
+
+/** A pane of a split: one place along it, each way it can go. Nothing for any other. */
+function AlongItems({ leaf }: { leaf: Leaf }): ReactNode {
+  const { layout, actions } = useWin()
+  return ALONG.map(([side, command]) => {
+    const m = moveInSplit(layout, leaf, side)
+    return m ? (
+      <MenuItem key={side} className={`to-${side}`} command={command} onSelect={() => void actions.move(m.item, m.to)}>
+        <Icon name="back" />
+        <span className="al-lbl">Move {side} in the split</span>
+      </MenuItem>
+    ) : null
+  })
+}
+
 /** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
 function GroupItems({ terminal }: { terminal: number }) {
   const { layout, tabs, views, pages, rooms, files, actions, project } = useWin()
@@ -245,6 +267,7 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
       <SubMenu label="Split" icon="split">
         <SplitItems terminal={terminal} />
       </SubMenu>
+      <AlongItems leaf={terminal} />
       {inBlock ? (
         <MenuItem onSelect={() => void actions.move({ kind: 'terminal', terminal }, afterTop(layout, top))}>
           <Icon name="ungroup" />
@@ -333,6 +356,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
     return (
       <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room' in leaf ? 'room' : 'file'}`} onClose={onClose}>
         <div className="al-menu-cap">{name}</div>
+        <AlongItems leaf={leaf} />
         {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : 'room' in leaf ? <RoomItems room={leaf.room} /> : <FileItems file={leaf.file} />}
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>

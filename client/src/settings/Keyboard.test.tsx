@@ -92,6 +92,7 @@ describe('the page is the table', () => {
     expect(within(rowOf('Split right')).getByText('same')).toBeTruthy()
     expect(kbds(rowOf('Go to project 1 … 9'))).toEqual(['⌘1…9'])
     expect(kbds(rowOf('Focus the pane left, right, above or below'))).toEqual(['⌥⌘←→↑↓', '⌃⌥⌘←→↑↓'])
+    expect(kbds(rowOf('Move the pane left, right, up or down in its split'))).toEqual(['⌥⇧⌘←→↑↓', '⌃⌥⇧⌘←→↑↓'])
     expect(kbds(rowOf('Hide or show the overlays'))).toEqual(['⌃`'])
     expect(kbds(rowOf('Text bigger, smaller, back to normal'))).toEqual(['⌘=', '⌘-', '⌘0'])
     cleanup()

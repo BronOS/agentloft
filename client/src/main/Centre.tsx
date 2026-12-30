@@ -2,7 +2,7 @@
 // of panes, or a group's shown member alone; or what to do when there is none. On a phone the card is only what is under the
 // tabs: the same elements, with the card's look on another one. A lone terminal has no header (its tab is its title); each pane of a split
 // has the frame header and a click chooses it. The lines between panes move, and their sizes are this window's own.
-// Also the keys that act on panes: split right or down, and focus the pane beside.
+// Also the keys that act on panes: split right or down, focus the pane beside, and move a pane along its split.
 
 import { keyOf, leafKey, neighbour, panes, topOf, topOfFile, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
@@ -16,6 +16,7 @@ import { focusTerminal, TerminalView } from '../terminal/TerminalView.tsx'
 import { ContextMenu, openOnRelease, type MenuAt } from '../ui/menu.tsx'
 import { Notice, SecondsUntil } from '../ui/kit.tsx'
 import { Frame } from './Frame.tsx'
+import { moveInSplit } from './moveInSplit.ts'
 import { sizesFor, type Sizes } from './sizes.ts'
 import { Splitter } from './Splitter.tsx'
 import { OwnItems, onEqualize } from './TabMenu.tsx'
@@ -92,7 +93,7 @@ function viewWithKeys(): number | null {
 }
 
 /** The keys that act on the panes of the tab on show. */
-export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, `split${string}` | `focus${string}`>> {
+export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, `split${string}` | `focus${string}` | `move${string}`>> {
   const focused = () => {
     const t = w.view.focused
     return t !== null && topOf(w.layout, t) ? t : null
@@ -128,7 +129,12 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     else if ('room' in next) goToRoom(w, next.room)
     else goToFile(w, next.file)
   }
-  if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null }
+  const along = (side: Side) => () => {
+    const f = from()
+    const m = f === null ? null : moveInSplit(w.layout, f, side)
+    if (m) void w.actions.move(m.item, m.to)
+  }
+  if (w.guest) return { splitRight: null, splitDown: null, focusLeft: null, focusRight: null, focusUp: null, focusDown: null, moveLeft: null, moveRight: null, moveUp: null, moveDown: null }
   return {
     splitRight: split('right'),
     splitDown: split('down'),
@@ -136,6 +142,10 @@ export function paneCommands(w: Win): Pick<CommandHandlers, Extract<TabCommand, 
     focusRight: move('right'),
     focusUp: move('up'),
     focusDown: move('down'),
+    moveLeft: along('left'),
+    moveRight: along('right'),
+    moveUp: along('up'),
+    moveDown: along('down'),
   }
 }
 

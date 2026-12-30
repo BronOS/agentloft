@@ -243,6 +243,7 @@ const CORE = [
   { area: 'Splits', label: 'Split right', note: 'A new tab beside the focused pane', k: { cmd: 'S+M+D', ctrl: 'C+S+D', cs: 'C+S+D' } },
   { area: 'Splits', label: 'Split down', k: { cmd: 'A+S+M+D', ctrl: 'C+A+S+D', cs: 'C+A+S+D' } },
   { area: 'Splits', label: 'Focus the pane left, right, above or below', k: { cmd: 'A+M+←→↑↓', ctrl: 'C+A+←→↑↓', cs: 'C+A+←→↑↓' }, b: OS === 'mac' ? { cmd: 'C+A+M+←→↑↓' } : undefined },
+  { area: 'Splits', label: 'Move the pane left, right, up or down in its split', k: { cmd: 'A+S+M+←→↑↓', ctrl: 'C+A+S+←→↑↓', cs: 'C+A+S+←→↑↓' }, b: OS === 'mac' ? { cmd: 'C+A+S+M+←→↑↓' } : undefined },
   { area: 'Panels and overlays', label: 'Bottom panel', k: { cmd: 'M+J', ctrl: 'C+J', cs: 'C+S+J' } },
   { area: 'Panels and overlays', label: 'Right panel', k: { cmd: 'A+M+B', ctrl: 'C+A+B', cs: 'C+A+S+B' } },
   { area: 'Panels and overlays', label: 'Hide or show the overlays', note: 'The quick terminal’s key. A click outside hides them too; Esc stays with the program.', k: { all: 'C+`' }, from: 'quick' },

@@ -124,7 +124,7 @@ let activeEntry: ((id: EntryId) => void) | null = null
 /** Runs a plugin's action by the key the person gave it. */
 export type PluginKeyRun = (p: Extract<Hit, { kind: 'plugin' }>) => void
 
-/** The commands a page's forwarded chord may run: those that move around, or open core's own dialog or menu, where the
+/** The commands a page's forwarded chord may run: those that move around or move a pane along its split, or open core's own dialog or menu, where the
  * person acts again. Never one that starts or ends a program (a new tab, a split, closing a tab), a New tab menu
  * entry or a plugin's action: a page could send those itself, so they work only with the keys pressed outside a page. */
 const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
@@ -145,6 +145,10 @@ const FORWARDED: ReadonlySet<CommandId> = new Set<CommandId>([
   'focusRight',
   'focusUp',
   'focusDown',
+  'moveLeft',
+  'moveRight',
+  'moveUp',
+  'moveDown',
   'leftPanel',
   'bottomPanel',
   'rightPanel',

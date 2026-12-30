@@ -94,6 +94,47 @@ test('a split from the tab menu, then another by key', async ({ page }) => {
   await expect(textOf(pane(page, 't1'))).not.toContainText('pane-42')
 })
 
+test('a pane moves along its split, from its menu and by key, and keeps the keys', async ({ page }) => {
+  const p = await project('move-along', 3)
+  const [t1, t2, t3] = p.tabs as [TerminalId, TerminalId, TerminalId]
+  await owner.call('layout.move', { project: p.project, item: { kind: 'terminal', terminal: t2 }, to: { kind: 'beside', pane: t1, side: 'right' } })
+  const made = splitOf((await layoutOf(owner, p.project)).layout, t1)!
+  await owner.call('layout.rename', { project: p.project, node: made.id, name: 'pair' })
+  await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${p.project}/t/${t1}`)
+  await expect(panes(page)).toHaveCount(2)
+  const order = (want: TerminalId[]) => untilLayout(owner, p.project, (l) => String(terminalsOf(topOf(l, t1)!)) === String(want), `the order ${want}`)
+  const leftOf = async (a: string, b: string) => {
+    const [x, y] = [await pane(page, a).boundingBox(), await pane(page, b).boundingBox()]
+    return x!.x < y!.x
+  }
+
+  // The left pane can only go right. The split keeps its id and name.
+  await pane(page, 't1').locator('.fh').click({ button: 'right' })
+  await expect(menu(page).getByRole('menuitem', { name: /^Move left in the split/ })).toHaveCount(0)
+  await menu(page).getByRole('menuitem', { name: /^Move right in the split/ }).click()
+  const swapped = splitOf(await order([t2, t1]), t1)!
+  expect([swapped.id, swapped.name]).toEqual([made.id, 'pair'])
+  await expect.poll(() => leftOf('t2', 't1')).toBe(true)
+
+  // Back by key, and what is typed next still goes to the pane that moved.
+  await pane(page, 't1').locator('.xterm').click()
+  await page.keyboard.press('Control+Alt+Shift+ArrowLeft')
+  await order([t1, t2])
+  await expect.poll(() => leftOf('t1', 't2')).toBe(true)
+  await page.keyboard.type('echo moved-$((6*7))')
+  await page.keyboard.press('Enter')
+  await expect(textOf(pane(page, 't1'))).toContainText('moved-42')
+
+  // Past a split: t1 | (t2 over t3) becomes (t2 over t3) | t1.
+  await owner.call('layout.move', { project: p.project, item: { kind: 'terminal', terminal: t3 }, to: { kind: 'beside', pane: t2, side: 'down' } })
+  await expect(panes(page)).toHaveCount(3)
+  await page.keyboard.press('Control+Alt+Shift+ArrowRight')
+  const past = splitOf(await order([t2, t3, t1]), t1)!
+  expect(past.id).toBe(made.id)
+  expect(past.children.map((c) => c.kind)).toEqual(['split', 'pane'])
+})
+
 test('a group from the tab menu, and ▾ lists its members and picks the one shown', async ({ page }) => {
   const p = await project('group-menu', 3)
   const [t1, t2, t3] = p.tabs as [TerminalId, TerminalId, TerminalId]

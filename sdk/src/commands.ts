@@ -21,6 +21,10 @@ export type TabCommand =
   | 'focusRight'
   | 'focusUp'
   | 'focusDown'
+  | 'moveLeft'
+  | 'moveRight'
+  | 'moveUp'
+  | 'moveDown'
 export type PanelCommand = 'leftPanel' | 'bottomPanel' | 'rightPanel'
 export type OverlayCommand = 'overlays' | 'fileNotes'
 export type AppCommand = 'settings' | 'openProject' | 'palette' | 'pluginButtons'
@@ -62,6 +66,14 @@ const focus = (label: string, arrow: string): Command => ({
   keys: three(`Alt+Meta+${arrow}`, `Ctrl+Alt+${arrow}`, `Ctrl+Alt+${arrow}`),
   // A Mac's browsers keep ⌥⌘← and ⌥⌘→ for their own tabs.
   browserMac: { cmd: `Ctrl+Alt+Meta+${arrow}` },
+})
+
+/** The keys that focus the pane there, with Shift. */
+const move = (label: string, arrow: string): Command => ({
+  area: 'Splits',
+  label: `Move the pane ${label} in its split`,
+  keys: three(`Alt+Shift+Meta+${arrow}`, `Ctrl+Alt+Shift+${arrow}`, `Ctrl+Alt+Shift+${arrow}`),
+  browserMac: { cmd: `Ctrl+Alt+Shift+Meta+${arrow}` },
 })
 
 export const COMMANDS: Record<CommandId, Command> = {
@@ -118,6 +130,10 @@ export const COMMANDS: Record<CommandId, Command> = {
   focusRight: focus('right', 'ArrowRight'),
   focusUp: focus('above', 'ArrowUp'),
   focusDown: focus('below', 'ArrowDown'),
+  moveLeft: move('left', 'ArrowLeft'),
+  moveRight: move('right', 'ArrowRight'),
+  moveUp: move('up', 'ArrowUp'),
+  moveDown: move('down', 'ArrowDown'),
   // The left panel: ⌘B, as editors' left sidebar; under the Ctrl schemes Ctrl+Shift+B, since a plain Ctrl+B is the
   // program's (tmux's prefix) and Ctrl+Alt+L locks the screen on many Linux desktops.
   leftPanel: {
