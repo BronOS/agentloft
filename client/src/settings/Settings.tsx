@@ -52,7 +52,7 @@ export const CLIENT_PAGES: SettingsPage[] = [
     label: 'Appearance',
     icon: 'palette',
     render: () => <Appearance />,
-    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'Panels make room for the agent', 'The agent’s least width', 'The agent’s least height', 'Close button'],
+    finds: ['Theme', 'Light or dark', 'Overlay size', 'Font', 'Size', 'Cursor blinks', 'Panels make room for the agent', 'The agent’s least width', 'The agent’s least height', 'Close button', 'Ask before closing a tab', 'Ask before closing a tab in a project'],
   },
   {
     id: 'keyboard',
@@ -79,7 +79,7 @@ export const DAEMON_PAGES: SettingsPage[] = [
     render: ({ from }) => <Access from={from} />,
     finds: ['Clients', 'Allow a client', 'Guests', 'Invite a guest'],
   },
-  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Folders a project may show', 'Ask before closing a tab in a project'] },
+  { id: 'projects', label: 'Projects', icon: 'folder', render: () => <Projects />, finds: ['Project name', 'Project colour', 'Remove a project', 'Folders a project may show'] },
   {
     id: 'new-tab',
     label: 'New tab menu',
@@ -126,7 +126,7 @@ export const DAEMON_PAGES: SettingsPage[] = [
     label: 'General',
     icon: 'gear',
     render: () => <General />,
-    finds: ['When the app quits', 'Start when I log in', 'Stop agentloft and all sessions', 'When a program exits', 'Ask before closing a tab', 'Open pages in', 'Home page'],
+    finds: ['When the app quits', 'Start when I log in', 'Stop agentloft and all sessions', 'When a program exits', 'Open pages in', 'Home page'],
   },
 ]
 

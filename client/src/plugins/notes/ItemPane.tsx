@@ -31,7 +31,7 @@ export default function ItemPane({ v, notes, extra, onClose, ...head }: Head & {
     desk,
     itemPane(session, v, notes, at, (shown) => {
       if (shown) onClose?.()
-      actions.closeView(placement, { asked: true })
+      actions.closeView(placement)
       if (shown) hideOverlays()
     }),
   )

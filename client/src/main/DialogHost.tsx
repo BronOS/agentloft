@@ -1,7 +1,7 @@
 // The window's one dialog host: the dialog a part of the window asked for (`ask`), one at a time. A page holds one
 // window, so the dialog asked for is the page's, as the toasts are.
 
-import type { Layout, ProjectId, TabInfo, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
+import type { Layout, ProjectId, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
@@ -75,7 +75,6 @@ export function DialogHost() {
    * being made when it closes is there when it opens again, and never under another project's name. */
   const [sharing, setSharing] = useState<readonly ProjectId[]>([])
   if (asked?.kind === 'share' && project && !sharing.includes(project.id)) setSharing([...sharing, project.id])
-  const closingView = asked?.kind === 'closeViewAsk' ? (model.views[asked.placement] ?? null) : null
   // Ended or deleted meanwhile, elsewhere: nothing left to ask.
   const closingRoom = asked?.kind === 'closeRoom' || asked?.kind === 'endRoom' ? rooms.get(asked.room) : undefined
   const opening = asked?.kind === 'openWith' ? asked.file : null
@@ -143,7 +142,7 @@ export function DialogHost() {
           />
           <RenameDialog tab={renaming} onClose={back} />
           <CloseTab
-            what={closingOne ? closeOneTab(closingOne, inShells.get(closingOne.terminal)) : closingView ? { title: closingView.title || closingView.pluginName, row: <ViewRow view={closingView} />, stops: null } : null}
+            what={closingOne ? closeOneTab(closingOne, inShells.get(closingOne.terminal)) : null}
             onCancel={back}
             onClose={(never) => {
               done()
@@ -155,7 +154,6 @@ export function DialogHost() {
                   .catch((e: unknown) => notice(`${name} still asks before closing a tab. ${refusalWords(e)}`, { error: true }))
               }
               if (closingOne) actions.close([closingOne.terminal], { asked: true })
-              else if (closingView) actions.closeView(closingView.placement, { asked: true })
             }}
           />
           {openWith ? (
@@ -247,15 +245,5 @@ function CloseMany({ tabs, inShells, onCancel, onClose }: { tabs: TabInfo[] | nu
         ))}
       </ul>
     </Dialog>
-  )
-}
-
-/** A plugin view in the close question: its title, and the plugin it comes from. */
-function ViewRow({ view }: { view: ViewInfo }) {
-  return (
-    <>
-      {view.title || view.pluginName}
-      <span className="m">{view.pluginName}</span>
-    </>
   )
 }

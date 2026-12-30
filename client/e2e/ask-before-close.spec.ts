@@ -44,9 +44,9 @@ test('ask before closing a tab: not again in this project, set back in Settings,
   await expect.poll(() => titles(page)).toEqual(['t1'])
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
-  // Settings › Projects shows it and sets it back; then a running command asks again.
-  await page.goto(`${daemon.url}/settings/projects`)
-  const harbor = page.getByRole('region', { name: 'Ask before closing a tab' }).getByRole('combobox', { name: 'harbor' })
+  // Settings › Appearance shows it and sets it back; then a running command asks again.
+  await page.goto(`${daemon.url}/settings/appearance`)
+  const harbor = page.getByRole('region', { name: 'Closing tabs' }).getByRole('combobox', { name: 'In harbor' })
   await expect(harbor).toHaveValue('never')
   await harbor.selectOption('global')
   await expect.poll(own).toBeUndefined()
@@ -56,8 +56,8 @@ test('ask before closing a tab: not again in this project, set back in Settings,
   await page.getByRole('dialog', { name: 'Close s3?' }).getByRole('button', { name: 'Close tab' }).click()
   await expect.poll(() => titles(page)).toEqual(['t1'])
 
-  // Always, in General: even an idle shell asks, without the line about stopping it.
-  await page.goto(`${daemon.url}/settings/general`)
+  // Always, for every project: even an idle shell asks, without the line about stopping it.
+  await page.goto(`${daemon.url}/settings/appearance`)
   await page.getByRole('combobox', { name: 'Ask before closing a tab' }).selectOption('always')
   await expect.poll(async () => (await owner.call('state.sync', {})).settings?.askBeforeClose).toBe('always')
   await page.goto(`${daemon.url}/p/${project}`)
@@ -117,7 +117,7 @@ test('a shell asks while a program runs in it, as a tab and in the bottom panel;
   }
 })
 
-test('under Always a plugin view tab asks too; Cancel keeps it, Close tab closes it', async ({ context, page }) => {
+test('under Always a plugin view tab still closes at once', async ({ context, page }) => {
   const d = await pluginDaemon()
   try {
     const { project } = await d.seed(1)
@@ -131,21 +131,10 @@ test('under Always a plugin view tab asks too; Cancel keeps it, Close tab closes
     await tab.click()
     await untilReady(page, placement)
 
-    const closeFromMenu = async () => {
-      await tab.click({ button: 'right' })
-      await page.getByRole('menuitem', { name: 'Close view', exact: true }).click()
-    }
-    await closeFromMenu()
-    const confirm = page.getByRole('dialog', { name: /^Close Probe panel/ })
-    await expect(confirm).toBeVisible()
-    await expect(confirm.getByRole('checkbox', { name: 'Don’t ask again in this project' })).not.toBeChecked()
-    await confirm.getByRole('button', { name: 'Cancel' }).click()
-    await expect(confirm).toBeHidden()
-    expect((await viewsOf(owner)).some((v) => v.placement === placement)).toBe(true)
-
-    await closeFromMenu()
-    await confirm.getByRole('button', { name: 'Close tab' }).click()
+    await tab.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Close view', exact: true }).click()
     await expect.poll(async () => (await viewsOf(owner)).some((v) => v.placement === placement)).toBe(false)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   } finally {
     await d.stop()
   }
