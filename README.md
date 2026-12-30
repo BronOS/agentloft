@@ -1,18 +1,31 @@
 # agentloft
 
-agentloft is a Mac app for working with several coding agents at once. Claude Code and Codex run side by side in tabs, next to
-your files, terminals and web pages, and they keep running when you close the window.
+agentloft is a place to work with several coding agents at once. Claude Code and Codex run side by side in tabs, next to your
+files, terminals and web pages, and they keep running when you close the window. It runs on your Mac, your Linux computer or a
+server, and you use it in the desktop app or in a browser.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
   <img src="docs/images/hero-light.webp" alt="agentloft with three agents in tabs, the web page one of them changed on the right, and the dev server's terminal below">
 </picture>
 
+**On a Mac**, install the desktop app:
+
 ```sh
 brew install --cask bronos/tap/agentloft
 ```
 
-Open the app, choose a project's folder, and start an agent from the + menu. You need a Mac with Apple silicon and
+**On Linux**, unpack `agentloft-linux-x86_64.tar.gz` or `agentloft-linux-aarch64.tar.gz` from the
+[latest release](https://github.com/BronOS/agentloft/releases/latest), and use it in your browser:
+
+```sh
+./agentloft/aloft service install
+~/.local/share/agentloft/bin/aloft open --print   # a one-time link: open it in your browser
+```
+
+**On a Linux server**, there is nothing to do first: the desktop app connects over SSH and offers to install it there.
+
+Then choose a project's folder and start an agent from the + menu. You need
 [Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex/cli) installed; there is more under
 [What it needs](#what-it-needs). agentloft has no account of its own. Your agents use the sign-in, the model and the settings
 that they already have.
@@ -125,18 +138,10 @@ You can write your own in TypeScript: [Writing a plugin](docs/plugins/guide.md).
 
 ## What it needs
 
-- **The app:** a Mac with Apple silicon and macOS 13 or newer.
+- **A Mac:** Apple silicon and macOS 13 or newer.
+- **Linux, a computer or a server:** x86-64 or ARM64, with glibc 2.28 or newer. Ubuntu 22.04, Debian 12 and AlmaLinux 9 are among
+  those tried.
 - **Agents:** Claude Code, Codex or both, installed and signed in.
-- **A server:** Linux on x86-64 or ARM64, with glibc 2.28 or newer (Ubuntu 22.04, Debian 12 and AlmaLinux 9 are among those
-  tried). It needs no internet for the install.
-
-On a Linux computer you can use agentloft in a browser. Unpack `agentloft-linux-…tar.gz` from the
-[latest release](https://github.com/BronOS/agentloft/releases/latest) and run:
-
-```sh
-./agentloft/aloft service install
-~/.local/share/agentloft/bin/aloft open --print   # a one-time link: open it in your browser
-```
 
 To update on a Mac: `brew upgrade --cask agentloft`, then open the app again. It asks before it restarts the background service.
 
@@ -144,7 +149,8 @@ To update on a Mac: `brew upgrade --cask agentloft`, then open the app again. It
 
 agentloft is young. One person makes it and uses it every day, and things still change between versions.
 
-- There is no desktop app for Linux, Windows or Intel Macs.
+- The desktop app is packaged only for Macs with Apple silicon. On Linux you use a browser, or
+  [build the app yourself](docs/building.md#the-desktop-app). There is nothing for Windows or Intel Macs.
 - Guests can watch, but not type.
 - It speaks plain HTTP. For HTTPS, put a proxy or a tunnel in front of it.
 - It has not been tried on a real phone, only in a window of that size.
@@ -155,7 +161,7 @@ agentloft is young. One person makes it and uses it every day, and things still 
 ## Build it, change it
 
 [Building from source](docs/building.md) has the steps. The service is written in Rust, the window in TypeScript and React, and
-the Mac app is Electron. The design starts at [docs/design/foundations.md](docs/design/foundations.md), and the decisions
+the desktop app is Electron. The design starts at [docs/design/foundations.md](docs/design/foundations.md), and the decisions
 behind it are in [docs/decisions](docs/decisions).
 
 The pictures here show the real app with a made-up shop as its project. A stand-in plays the agents.
