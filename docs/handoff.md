@@ -8,7 +8,8 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    owner's own stay linked to `../agentloft-inbox` and `../agentloft-gmail`, so their `main` is live. Next is Secretary (it needs the
    model server's address, a part of agentloft), then Google Chat and Jira, Calendar
    (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
-2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault's is `use-a-card` of `../agentloft-vault`. The owner tries
+2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault is public since 2026-12-29:
+   `BronOS/agentloft-vault`, v1.0.0, in the index; the owner's own stays linked to `../agentloft-vault`, so its `main` is live. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
@@ -18,7 +19,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 Oleg asked for it on 2026-12-29, for Vault: an agent runs `gh` with a token that it is not handed.
 - The answer of a plugin's command may let the caller's own command after `--` run, with variables that the caller named, and hide texts from
   what it prints (ADR 0075). It is no protection against an agent that wants the secret. Codex in its default sandbox does not reach
-  agentloft's socket, so it does not work there. Vault's half is the branch `run-commands` of `../agentloft-vault`, not built yet.
+  agentloft's socket, so it does not work there. Vault 1.0.0 uses it (`aloft vault run`); the owner tried it with the real Claude Code.
 - Settings scrolls with the wheel over a plugin's page.
 - Discover has Check now, and says when what is searched is installed.
 - The red buttons (Uninstall) have dark words on the dark themes: white was at 2.9:1. It was so before; a test could not see it.
