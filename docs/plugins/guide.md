@@ -464,6 +464,75 @@ it opens (`contributes.openers`, at most 16 openers of 128 kinds each):
   opens these views with the file: `ctx.views.open` refuses the host `file`.
 - While the plugin cannot show a file (it is off in the project), core shows the text itself and says so.
 
+### What lies beside the file
+
+A page that shows a document may show the pictures near it, follow its links and save a pasted picture. All of it is on
+`view.file` and comes with being the file's opener: no right in the manifest. An older agentloft has none of it, so ask
+first: `if (typeof view.file.picture === 'function')`.
+
+```js
+img.src = URL.createObjectURL(await view.file.picture('images/shot.png'))
+
+const there = await view.file.hasFiles(links.map((a) => a.dataset.path))
+links.forEach((a, i) => a.classList.toggle('missing', !there[i]))
+
+// In the click's own handler: a link goes with the person's act.
+link.addEventListener('click', (e) => {
+  e.preventDefault()
+  view.file.openLink(link.dataset.path, { split: e.metaKey }).catch(() => {})
+})
+
+document.addEventListener('paste', async (e) => {
+  const picture = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'))
+  if (!picture) return
+  e.preventDefault()
+  const path = await view.file.savePicture(new Uint8Array(await picture.arrayBuffer()), picture.name)
+  insert(`![](${encodeURI(path)})`) // your editor's insert
+})
+```
+
+- **A path** is from the file's folder, or from the project's with a `/` in front. It is a path on the disk, not a URL:
+  decode `%20` first. `..` is taken away as text and may not climb out of the project (of a file in a folder the person
+  allowed: out of that folder). What is found, links on the disk followed, must lie in the project or an allowed folder.
+  Only a file counts, not a folder.
+- **One answer for no.** "Not there" and "not allowed" are the same: `false`, or a rejection with `notFound` as the
+  reason. A path over 4,096 characters is not there.
+- **`picture(path)`** resolves to a `Blob`: PNG, JPEG, GIF, WebP or AVIF by its first bytes, SVG by the file's own name,
+  at most 20 MiB. What is no picture or too big is `notFound` too. A window fetches 6 at once, 5 of one page, and the
+  others wait, so the deadline is 60 s.
+- **`hasFiles(paths)`**: at most 200 paths (`badParams`). Ask about all the links together: a pane may ask ten times at
+  once, then twice a second, and what is over waits (the deadline is 10 s by default).
+- **`openLink(path, { line?, split? })`** opens what the person has for the file's kind. Your own plugin gets it only for
+  a kind its manifest names by an ending or a whole name (`.md`), never by `*`, and never for a file that can make
+  something run (`.envrc`, `.git`, `.claude`); the person's command and the system's app only with `terminals.open`.
+  With `split` it goes beside this file where there is room, else in a tab. A file that is open comes up where it is.
+  - An `http` or `https` address, without a name or password in it, opens in agentloft's Browser. Any other scheme is
+    refused (`notAllowed`), so write `./a:b.md` for a file with `:` in its name.
+  - **One click, one link** (`noGesture` else). The click has to be made in your page: the click or Tab that gave the
+    page the keys does not count, and for half a second after the keys came a link may be refused. An act that also
+    asked for `openUrl` follows none.
+  - When the file is not there and your opener has `write`, agentloft asks the person whether to make it (empty, in a
+    folder of the project that is there). No such file after that: `notFound`.
+- **`savePicture(bytes, name)`** resolves to the picture's path from the file's folder (`images/shot.png`). The opener
+  needs `write` (`readOnly` else) and the file must be one of the project's. The bytes are PNG, JPEG, GIF, WebP or AVIF
+  (`notPicture`; no SVG), at most 20 MiB (`tooBig`). Core picks the place; of `name` only the last part counts, it gets
+  the ending of what the picture is, and a name that is taken gets a number.
+  - One act of the person's saves one picture. Without one (a second picture of a paste, a drop, the menu's Paste)
+    agentloft asks first, and rejects `cancelled` on a no; after that your page's pictures are not asked about again
+    until one comes with an act. At most four at once (`limited`).
+- **A value for the next page.** A page is loaded anew when the connection comes back, and has no storage.
+  `view.file.keep(value)` keeps up to 1 KiB of JSON (`limited` past it) in this window, for as long as the pane shows
+  this file; `view.file.kept` gives it to the next page, `undefined` when there is none. It does not outlive the window.
+- **The key for bold.** Under the ⌘ scheme ⌘B is the app's left panel. A page whose file can be changed may take it
+  while a text is typed in: return `true` when you used it, `false` and the app gets it.
+
+  ```js
+  view.file.onBold(() => editor.view.hasFocus && toggleBold(editor.view))
+  ```
+
+  It is not called when the person gave the key to a command themselves, or under a scheme where the app has no ⌘B
+  (Ctrl+B): there the key reaches your page as any other, so bind it in your editor as well.
+
 ### A small viewer
 
 A whole plugin that shows a `.csv` file as a table. Four files:
@@ -570,6 +639,20 @@ const editor = createEditor(document.querySelector('main'), { file: view.file, e
   them; a moved line takes its own along.
 - **It takes the person's notes** in an overlay (`view.file.takeNotes`): their marks, which move with the text, and a number
   beside each noted line.
+- **Without line numbers**, for a page of prose: `createEditor(el, { file: view.file, lineNumbers: false })`. The
+  numbers of the person's notes stay. To show line numbers at times, keep CodeMirror's `view.lineNumbers()` in a
+  `state.Compartment` among your extensions.
+- **Notes on what you draw in place of lines** (a table as a table): the editor puts the numbers of the notes that begin
+  in the block beside it, but its marks do not show inside. `notesIn(state)` says where they are, to mark them yourself:
+  `{ from, to, number }` in the order of the text (`number` 0: being written), never what they say. It is the same list
+  until the notes or the text change.
+
+  ```js
+  import { notesIn } from '/sdk/1/editor.js'
+
+  // In a cell of yours that shows the text from `from` to `to`:
+  const noted = notesIn(state).some((n) => n.from < to && n.to > from)
+  ```
 - **It fills its element**, which needs a height (`html, body, main { height: 100% }`). Its colours follow the person's
   theme by themselves, with or without `al.css`.
 - **In it**: line numbers, undo, find and replace (Ctrl+F or Cmd+F), go to line (Ctrl+Alt+G or Cmd+Option+G), several

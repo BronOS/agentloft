@@ -1,8 +1,8 @@
 # Design: the Markdown plugin
 
 Status: talked through with Oleg on 2026-12-30, part by part, and the look approved by him the same day as the clickable
-mock-up `docs/ux/screens/markdown.html`. Not built. The plans: `docs/plans/20261230-markdown-core.md` first, then the plugin's in its own repository; what they settled beyond
-this text is in the first one's Overview.
+mock-up `docs/ux/screens/markdown.html`. Core's part is built (ADR 0079), not released; the plugin is not built. The plans:
+`docs/plans/20261230-markdown-core.md` first, then the plugin's in its own repository.
 
 A `.md` file opens as a document that is read and typed in at once, as in Obsidian's live preview. For the plans, ADRs,
 READMEs and agents' texts in a project, one file at a time. A knowledge base (wiki links, backlinks, search) may follow;
@@ -103,21 +103,29 @@ yes to it the same day, so cells are edited in place. What it taught:
 
 ## Core's part
 
-It comes first, and in a release before the plugin's. It knows nothing of Markdown. Names are not final.
+It comes first, and in a release before the plugin's. It knows nothing of Markdown: any opener may use these. The rules are
+ADR 0079, the limits and refusals the plugin guide.
 
 | On `view.file` | Does |
 |---|---|
-| `picture(path)` | the bytes of a picture, relative to the open file |
-| `openLink(path, line?)` | opens another file after the person's click, or offers to make it |
-| `savePicture(bytes, name)` | saves a picture beside the file; for an opener with `write` only |
+| `picture(path)` | the bytes of a picture near the file |
+| `hasFiles(paths)` | which of these files are there, so a link to none can look different; "not allowed" is a no |
+| `openLink(path, { line, split })` | after the person's click: opens another file, or offers to make it; a web address opens in agentloft's Browser |
+| `savePicture(bytes, name)` | saves a picture into `images/` beside the file, a place core picks; for an opener with `write` only |
+| `kept`, `keep(value)` | a small value for the next page of the pane (the mode), since a page has no storage |
+| `onBold(handler)` | the key for bold |
 
-- The page asks the window; the daemon finds the path. The page never learns the folder.
+- A path is from the file's folder, or from the project's with a `/` in front. The page asks the window; the daemon finds
+  it. The page never learns the folder.
 - What a path really is, links on the disk followed, must lie in the project or an allowed folder (ADR 0060).
 - `picture` answers for kinds of pictures only, so a document cannot read `.env` with it.
 - "Not allowed" and "not there" are one answer to the page.
-- A guest has none of the three.
+- A guest has none of them.
 
-**No line numbers**: an option of `createEditor`.
+**No line numbers**: `createEditor(…, { lineNumbers: false })`.
+
+**Notes in a drawn block**: its marks do not show there, so the editor puts the numbers beside the block and gives the places
+out (`notesIn`) for the page to mark.
 
 **⌘B**: today the window gives each page the app's keys, and the page hands them over before its own code sees them.
 A page of an opener with `write` may keep the key for bold while the caret is in its text; anywhere else on the page, and
@@ -131,7 +139,7 @@ changes there.
 - Opening a file and changing its mode changes no byte: over many real files, this repository's docs among them.
 - A table's edits as plain functions, text in and text out.
 - Chromium and WebKit: cells, pasting, links, undo, ⌘B in the text and beside it.
-- Core: the three calls refuse all that lies outside, through links on the disk too, and a guest.
+- Core: the calls refuse all that lies outside, through links on the disk too, and a guest.
 
 ## Not in 1.0
 

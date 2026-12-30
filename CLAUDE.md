@@ -59,7 +59,8 @@ shown when it comes on, the mark on the room member whose tab is shown, pictures
 that goes on as the caller's own, Check now in Discover. In 0.8.0 (ADR 0076): the key to the plugins' secrets can live in the Mac's keychain (`aloft secrets`), and the
 Mac's app is signed and notarised. In 0.9.0 (ADR 0077): a setting for the address of a server of the person's own, asked for before a plugin
 may use it (`ctx.net.server`). In 0.10.0: a pane moves along its split (its menu, and the focus keys with Shift), and the README for people. In 0.11.0: a person's own keys for the
-app's commands (ADR 0078). Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
+app's commands (ADR 0078). Core's part of the Markdown plugin (ADR 0079, `docs/design/023-markdown/`: an opener's page reaches
+what lies beside its file) is built, not released; the plugin is `../agentloft-markdown`. Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
 
@@ -299,6 +300,20 @@ design system, the v1 findings), and every Step 3 screen follows it.
   may frame the web (`only_the_page_frame_may_frame_the_web`, `daemon/src/auth/front_door.rs`; goal 14).
 - A file a plugin keeps itself (ADR 0070) has an address no path is like, opens only in a signed-in window (never for an agent or
   the local shell), and is in no file or draft of agentloft's (`daemon/tests/files_own.rs`, `client/e2e/files-own.spec.ts`).
+- What lies near an open file (ADR 0079) is asked for by a window of the person's alone, is found only in the project and the
+  allowed folders, and "not there" and "not allowed" are one answer (`only_a_window_of_the_person_s_asks`,
+  `not_there_and_not_allowed_are_one_answer`, `daemon/tests/files_beside.rs`; the property
+  `nothing_resolves_outside_the_project_and_the_allowed_folders`, `daemon/src/files/beside_tests.rs`).
+- A followed link gives a plugin's own page only a kind its manifest names, never by `*` nor a file that can make something run,
+  and starts no command without `terminals.open` (`a_followed_link_never_gives_the_plugin_what_its_manifest_does_not_name`,
+  `a_followed_link_starts_no_command_without_terminals_open`, `daemon/src/handlers/files_beside_tests.rs`).
+- A page makes a file or saves a picture only with a `write` opener, in the project; the file only at the path the person said
+  yes to, the picture only into `images/` beside its file (`what_a_page_may_not_make_or_add_is_refused`,
+  `a_file_is_made_only_at_the_path_the_person_was_shown`, `a_picture_goes_into_images_and_nowhere_else`, same file).
+- One act of the person's made in a page follows one link or saves one picture, and the act that gave the page the keys does
+  neither (`client/src/plugins/gesture.test.ts`, `channel.test.ts`; `client/e2e/files-beside.spec.ts`).
+- The one key a page may take from the app is ⌘B, for bold, and never one the person gave to a command
+  (`client/src/plugins/frameKeys.test.ts`, `client/e2e/files-beside.spec.ts`).
 - A plugin's command that goes on as the caller's own (ADR 0075) starts only what the caller typed, with values only for variables it
   named, for an agent or a shell alone, and the values are in no log or file (`a_plugin_gives_values_and_chooses_nothing`,
   `protocol/src/plugin/command.rs`; `daemon/tests/plugins_goes_on.rs`, `aloft/tests/command.rs`).

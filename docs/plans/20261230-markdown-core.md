@@ -185,10 +185,10 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
 
 ### Task 6: Update documentation [model: sonnet]
 
-- [ ] `docs/plugins/guide.md`: a page that shows what lies beside its file; a value it keeps; notes on drawn blocks; the key for bold
-- [ ] `docs/design/023-markdown/design.md`: the final names, and what this plan settled (Overview)
-- [ ] `CLAUDE.md`: the state, and the rules that are code with their tests; `docs/handoff.md`
-- [ ] move this plan to `docs/plans/completed/`
+- [x] `docs/plugins/guide.md`: a page that shows what lies beside its file; a value it keeps; notes on drawn blocks; the key for bold
+- [x] `docs/design/023-markdown/design.md`: the final names, and what this plan settled (Overview)
+- [x] `CLAUDE.md`: the state, and the rules that are code with their tests; `docs/handoff.md`
+- [x] move this plan to `docs/plans/completed/` (left in place: the harness moves it after all phases)
 
 ## Post-Completion
 

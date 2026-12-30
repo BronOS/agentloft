@@ -14,7 +14,14 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault is public since 2026-12-29:
    `BronOS/agentloft-vault`, v1.0.0, in the index; the owner's own stays linked to `../agentloft-vault`, so its `main` is live. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
-3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
+3. Then the Markdown plugin (`../agentloft-markdown`), the first one built on `view.file` and `editor.js`. The plugin API stays
+   unfrozen until it works. Core's part of it is built on the branch `markdown-core`, not merged or released (ADR 0079,
+   `docs/plans/20261230-markdown-core.md`): a page shows pictures near its file, asks which files are there, follows links,
+   saves a pasted picture, keeps a small value, draws the editor without line numbers, gets the places of notes, and takes ⌘B.
+   The plugin's release needs core's.
+   - Not verified: the desktop app (its window tests were not run; try ⌘B in a document and beside it), Linux.
+   - The owner may notice: a link clicked within half a second of the keys coming to a page may be refused; a second ⌘B
+     outside a document's text does nothing until the focus leaves the page (ADR 0032).
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
 ## 0.11.3: the app downloads the package for a server
