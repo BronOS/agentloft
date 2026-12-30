@@ -169,6 +169,8 @@ export function apply(m: Model, c: Change): Model {
     case 'agents.changed':
     case 'agents.outcome':
     case 'network.changed':
+    // The Plugins page asks for the store of secrets itself.
+    case 'secrets.changed':
       return m
   }
 }

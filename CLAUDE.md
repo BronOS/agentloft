@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.7.0 since 2026-12-29; what he finds
+Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.7.0 since 2026-12-29, 0.8.0 released the same day; what he finds
 there comes first.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
@@ -56,7 +56,8 @@ agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the 
 0.4.0; the owner tried both on 2026-12-28. What the plugins of Step 4 need is in 0.5.0 (ADRs 0063 to 0069): plugins that call each
 other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. In 0.6.0 (ADRs 0070 to 0074): files a plugin keeps itself, a plugin's panels
 shown when it comes on, the mark on the room member whose tab is shown, pictures of plugins, and a tab taking a size nobody owns. In 0.7.0 (ADR 0075): a plugin's command
-that goes on as the caller's own, Check now in Discover. Open
+that goes on as the caller's own, Check now in Discover. In 0.8.0 (ADR 0076): the key to the plugins' secrets can live in the Mac's keychain (`aloft secrets`), and the
+Mac's app is signed and notarised. Open
 items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.

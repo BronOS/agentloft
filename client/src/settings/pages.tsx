@@ -80,7 +80,7 @@ const ASK_WORDS: Record<AskBeforeClose, string> = {
 const ASK_HELP: Record<AskBeforeClose, string> = {
   never: 'A tab closes at once, whatever runs in it.',
   whenRunning: 'An agent at work or asking you something, a command still running, or a shell with something running in it, asks first; an idle shell or an agent idle at its prompt closes at once.',
-  always: 'Every tab asks before it closes.',
+  always: 'Every terminal and agent tab asks before it closes.',
 }
 const ASKS: AskBeforeClose[] = ['never', 'whenRunning', 'always']
 
@@ -117,7 +117,7 @@ function PixelRow({ label, range, step, value, off, set }: { label: string; rang
 }
 
 export function Appearance() {
-  const { session } = useApp()
+  const { session, model } = useApp()
   const s = useOwn()
   const id = useId()
   const fonts = useSystemFonts(session)
@@ -194,6 +194,7 @@ export function Appearance() {
           </select>
         </Row>
       </Group>
+      {model.settings ? <AskBeforeClosing projects={model.projects} setting={model.settings.askBeforeClose} /> : null}
       <Group title="Terminal">
         <FontRow id={`${id}-tf`} saved={s.termFont} fonts={fonts} save={(termFont) => setOwn({ termFont })} />
         <Row id={`${id}-ts`} label="Size">
@@ -289,36 +290,38 @@ export function TabRules({ s }: { s: Settings }) {
             <option value="never">Keep the tab</option>
           </select>
         </Row>
-        <Row id={`${id}-ab`} label="Ask before closing a tab" help={ASK_HELP[s.askBeforeClose]}>
-          <select id={`${id}-ab`} value={s.askBeforeClose} onChange={(e) => set({ key: 'askBeforeClose', value: e.target.value as AskBeforeClose })}>
-            {ASKS.map((a) => (
-              <option key={a} value={a}>
-                {ASK_WORDS[a]}
-              </option>
-            ))}
-          </select>
-        </Row>
     </Group>
   )
 }
 
-/** Each project's own "Ask before closing a tab", or the setting's; "Don't ask again in this project" sets Never here. */
-function AskByProject({ projects, setting }: { projects: readonly ProjectInfo[]; setting: AskBeforeClose }) {
+/** When closing a terminal or agent tab asks first, and each project's own value; "Don't ask again in this project" sets
+ * Never there. The daemon keeps these, unlike the rest of Appearance. */
+function AskBeforeClosing({ projects, setting }: { projects: readonly ProjectInfo[]; setting: AskBeforeClose }) {
   const { session } = useApp()
+  const set = useSet()
   const id = useId()
   const pick = (p: ProjectInfo, value: ProjectAskBeforeClose) =>
     void session.call('project.update', { project: p.id, askBeforeClose: value }).catch((e: unknown) => toast(why(e), { error: true }))
+  const options = ASKS.map((a) => (
+    <option key={a} value={a}>
+      {ASK_WORDS[a]}
+    </option>
+  ))
   return (
-    <Group title="Ask before closing a tab" desc="A project follows General unless it has its own. “Don’t ask again in this project” sets Never here.">
+    <Group
+      title="Closing tabs"
+      desc="Kept by the daemon, so it is the same in every app and browser. A project follows the first row unless it has its own; “Don’t ask again in this project” sets Never there."
+    >
+      <Row id={`${id}-ab`} label="Ask before closing a tab" help={ASK_HELP[setting]}>
+        <select id={`${id}-ab`} value={setting} onChange={(e) => set({ key: 'askBeforeClose', value: e.target.value as AskBeforeClose })}>
+          {options}
+        </select>
+      </Row>
       {projects.map((p, i) => (
-        <Row key={p.id} id={`${id}-${i}`} label={p.name}>
+        <Row key={p.id} id={`${id}-${i}`} label={`In ${p.name}`}>
           <select id={`${id}-${i}`} value={p.askBeforeClose ?? 'global'} onChange={(e) => pick(p, e.target.value as ProjectAskBeforeClose)}>
-            <option value="global">As in General ({ASK_WORDS[setting].toLowerCase()})</option>
-            {ASKS.map((a) => (
-              <option key={a} value={a}>
-                {ASK_WORDS[a]}
-              </option>
-            ))}
+            <option value="global">As above</option>
+            {options}
           </select>
         </Row>
       ))}
@@ -339,7 +342,6 @@ export function Projects() {
           <ProjectRow key={p.id} p={p} onRemove={() => setRemoving(p)} />
         ))}
       </div>
-      {model.projects.length ? <AskByProject projects={model.projects} setting={model.settings?.askBeforeClose ?? 'whenRunning'} /> : null}
       <Dialog
         open={removing !== null}
         onClose={() => setRemoving(null)}

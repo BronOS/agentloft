@@ -82,8 +82,6 @@ export type Ask =
   | { kind: 'command'; side?: Zone }
   | { kind: 'rename'; item: LayoutItem }
   | { kind: 'close'; terminals: number[] }
-  /** Closing a plugin view when the person asked to be asked before every close. */
-  | { kind: 'closeViewAsk'; placement: number }
   /** A room's ✕: end the room, or only hide it. */
   | { kind: 'closeRoom'; room: number }
   /** "End this room…": its pane stays. */

@@ -22,7 +22,7 @@ use super::index::{SDK_RELEASES, Verdict, sdk_verdict};
 use super::install::Stages;
 use super::ports::{Granted, PluginRecords, Registry, Reloaded};
 use super::record::PluginRecord;
-use super::secret_store::KeyFile;
+use super::secret_store::Secrets;
 use super::settings::{GrantKind, Settings};
 use super::storage::Storage;
 use crate::access::{Identity, Rights};
@@ -136,7 +136,7 @@ pub struct Plugins {
     dirs: PluginDirs,
     pub settings: Settings,
     pub storage: Storage,
-    pub secrets: Arc<KeyFile>,
+    pub secrets: Arc<Secrets>,
     pub pictures: super::pictures::Pictures,
     rows: Mutex<BTreeMap<PluginId, PluginRow>>,
     /// Held by each change of a row from its read to its write and publish, so two changes never write back each
@@ -314,7 +314,7 @@ impl Plugins {
             data: deps.data.clone(),
             settings: Settings::new(deps.store.clone()),
             storage: Storage::new(deps.store.clone()),
-            secrets: super::secret_store::shared(&deps.data),
+            secrets: super::secret_store::shared(&deps.data, &deps.knobs),
             pictures: super::pictures::Pictures::over(&deps.data, &roots, deps.clock.clone()),
             rows: Mutex::new(loaded.into_iter().map(|r| (r.id.clone(), r)).collect()),
             edits: Mutex::new(()),

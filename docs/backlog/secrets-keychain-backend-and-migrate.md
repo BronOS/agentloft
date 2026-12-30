@@ -1,15 +1,12 @@
 ---
 worth: yes
-where: docs/design/foundations.md (§1, Platform: secrets), ADRs 0010, 0017
+where: ADR 0076, desktop/electron-builder.yml, scripts/build-release, scripts/build-app, .github/workflows/release.yml
 added: 2026-12-17
 ---
-# the secret store has only the key-file backend
+# the keychain: what is left after 0.8.0
 
-Foundations §1 describes two stores chosen at install (`secrets: keychain | keyfile`), a master key in the keychain,
-"locked" after a denied prompt, and `aloft secrets migrate` to switch. None of it existed before Step 3.3, which
-needed a store for `ctx.secrets` and the daemon's OAuth refresh tokens.
-
-Step 3.3 builds the trait, a fake and the key-file backend. Left for Step 3.6, with packaging: the keychain
-backend, the install-time setting, the "locked" state reaching plugins, and
-`aloft secrets migrate` from the local shell. Until then every install is a key-file install, including the desktop
-app's: say so in its first-run notes when 3.6 changes it, since secrets then move.
+The keychain backend, `aloft secrets` and the locked state are built (ADR 0076), and the Developer ID certificate is on the owner's Mac since
+2026-12-29. Two different builds signed with it read the same key without a question, in a throwaway home; an ad hoc build is refused. Left:
+- GitHub's Mac job has no certificate and still makes an unsigned app; the released ones are made on the owner's Mac (0.8.0 is the first);
+- the login service and an update of a real install with it;
+- whether a new install on a Mac starts with the keychain; say in `docs/remote.md` or the README what a backup then needs.

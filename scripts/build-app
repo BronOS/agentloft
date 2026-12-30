@@ -6,6 +6,9 @@
 # <folder> (target/dist) has the packages: this system's .tar.gz, and a .sha256 for each server the app may install on.
 # --carry puts the servers' packages themselves into the app too, for a build whose version is not released: the app
 # has nowhere to download them from. The app comes to target/app.
+#
+# On a Mac, with AGENTLOFT_SIGN (as scripts/build-release takes it, which must have had it too) the app is signed with that
+# certificate, and with AGENTLOFT_NOTARY, a profile kept by `xcrun notarytool store-credentials`, Apple checks it.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,4 +49,19 @@ done
 
 cd "$repo/desktop"
 node build.mjs
-pnpm exec electron-builder --publish never "$@"
+sign=()
+if [ "$own" = macos-aarch64 ] && [ -n "${AGENTLOFT_SIGN:-}" ]; then
+  # Apple refuses the app when a program inside it has no certificate's signature.
+  codesign --verify --strict -R='anchor apple generic' pack/agentloft/agentloft-daemon pack/agentloft/aloft pack/agentloft/deno ||
+    { echo "build-app: the package is not signed; run scripts/build-release with AGENTLOFT_SIGN" >&2; exit 2; }
+  # The packer adds "Developer ID Application:" itself.
+  sign=(-c.forceCodeSigning=true -c.mac.identity="${AGENTLOFT_SIGN#Developer ID Application: }" -c.mac.hardenedRuntime=true)
+  if [ -n "${AGENTLOFT_NOTARY:-}" ]; then
+    export APPLE_KEYCHAIN_PROFILE="$AGENTLOFT_NOTARY"
+    sign+=(-c.mac.notarize=true)
+  else
+    sign+=(-c.mac.notarize=false)
+    echo "build-app: no AGENTLOFT_NOTARY: Apple does not check this build" >&2
+  fi
+fi
+pnpm exec electron-builder --publish never ${sign[@]+"${sign[@]}"} "$@"

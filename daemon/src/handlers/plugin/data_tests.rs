@@ -184,12 +184,12 @@ pub(crate) fn rig_full(
 ) -> Rig {
     let data = tempfile::tempdir().unwrap();
     if locked {
-        use crate::plugins::secret_store::{KEY_FILE, KeyFile, Namespace, SecretKey};
+        use crate::plugins::secret_store::{KEY_FILE, Namespace, SecretKey, shared};
         let dir = data.path().join("plugins");
         std::fs::create_dir_all(&dir).unwrap();
         let key =
             SecretKey { plugin: "dev.t.x".into(), scope: "app".into(), namespace: Namespace::Secret, name: "k".into() };
-        KeyFile::open(&dir).set(&key, "v").unwrap();
+        shared(data.path(), &Default::default()).set(&key, "v").unwrap();
         std::fs::remove_file(dir.join(KEY_FILE)).unwrap();
     }
     let folders = tempfile::tempdir().unwrap();
@@ -444,7 +444,7 @@ async fn a_locked_store_answers_unavailable() {
         assert_eq!((e.code, e.reason.as_deref()), (ErrorCode::Unavailable, Some("locked")), "{method}");
     }
     let list = r.call(&crate::state::owner(), "plugin.list", json!({})).await.unwrap();
-    assert_eq!(list["secrets"], json!({ "backend": "keyfile", "state": "locked" }));
+    assert_eq!(list["secrets"], json!({ "backend": "keyfile", "state": "locked", "why": "missing" }));
 }
 
 #[tokio::test]

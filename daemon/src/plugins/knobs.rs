@@ -50,6 +50,8 @@ pub struct Knobs {
     /// The data folder with the home Trash of the desktop standard, on a Mac too (absolute); absent, a test daemon has no
     /// Trash.
     pub trash: Option<std::path::PathBuf>,
+    /// The keychain file a test made (absolute); absent, a debug build has no keychain.
+    pub keychain: Option<std::path::PathBuf>,
     /// The flag was given: a test daemon, which sees no bundled plugin it did not name.
     #[serde(skip)]
     pub given: bool,

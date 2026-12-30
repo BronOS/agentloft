@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-29, 0.7.0: a plugin's command that goes on as the caller's own)
+# Handoff: what is next (2026-12-29, 0.8.0: the keychain, and a signed Mac app)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -13,6 +13,22 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.8.0: the keychain, and a signed Mac app
+
+- The key to the plugins' secrets can live in the Mac's keychain (ADR 0076): `aloft secrets`, `aloft secrets migrate keychain`. Nothing
+  moves by itself; the owner has not moved his yet. What is left: `docs/backlog/secrets-keychain-backend-and-migrate.md`.
+- The Mac's package and app are signed with the owner's Developer ID and notarised, on his Mac: `AGENTLOFT_SIGN="Developer ID
+  Application: Oleg Bronzov (JKFNBCQ2QS)"` for `build-release` and `build-app`, `AGENTLOFT_NOTARY=agentloft-notary` for `build-app`.
+- A plugin's view closes without asking; Ask before closing a tab moved to Appearance.
+
+By Oleg's decision the tests were stopped for the release. On the merged code passed: the client's unit tests 1,322, the desktop's, the
+protocol's, clippy. NOT run on it: the daemon's (they passed on the keychain branch before the merge), `aloft`'s, and Playwright; two tests of
+`client/e2e/ask-before-close.spec.ts` failed in a run whose daemon had not been rebuilt, and were not run again.
+
+Released on 2026-12-29, on GitHub and Homebrew: the Linux packages from the release job (cancelled then, waiting for a Mac), the Mac's
+package and app from the owner's Mac, accepted by Apple and checked from the `.dmg`. The real install and update (`--service`) was not run.
+`scripts/check-app` can end with 1 after "good": its clean-up races with the app that is closing.
 
 ## 0.7.0: a plugin's command goes on as the caller's own
 

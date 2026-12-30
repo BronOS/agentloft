@@ -152,6 +152,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         | "access.pairLink"
         | "agents.list"
         | "daemon.stop"
+        | "secrets.unlock"
         | "access.windowTicket" => json!({}),
         "access.approve" => json!({"what": {"kind": "pair"}}),
         "terminal.openEntry" => json!({"project": a, "entry": "shell", "cols": 80, "rows": 24}),
@@ -206,6 +207,7 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "access.revokeInvite" => json!({"invite": "i1"}),
         "access.removeGuest" => json!({"guest": "g1"}),
         "access.removeDevice" | "access.deviceSeen" => json!({"device": "d1"}),
+        "secrets.migrate" => json!({"to": "keychain"}),
         "agents.check" => json!({}),
         "agents.sendText" => json!({"placement": 1}),
         "agents.itemText" => json!({"placement": 1}),

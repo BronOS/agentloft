@@ -360,6 +360,7 @@ pub struct HiddenEntry {
 #[serde(rename_all = "camelCase")]
 pub enum SecretBackend {
     Keyfile,
+    Keychain,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -369,11 +370,46 @@ pub enum SecretState {
     Locked,
 }
 
+/// Why the secret store is locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SecretsWhy {
+    /// The system asks the person, on the daemon's computer.
+    Asking,
+    /// The keychain said no.
+    Refused,
+    /// The key is gone.
+    Missing,
+    /// The key does not open the store, or a file of it is damaged.
+    Damaged,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SecretsInfo {
     pub backend: SecretBackend,
     pub state: SecretState,
+    /// Only while it is locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub why: Option<SecretsWhy>,
 }
+
+method!(SecretsUnlock, "secrets.unlock", "Try a locked secret store again; the system may ask the person first.", SettingsEdit, Empty => SecretsInfo, |_p| {
+    Target::None
+});
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct SecretsMigrateParams {
+    pub to: SecretBackend,
+}
+
+method!(SecretsMigrate, "secrets.migrate", "Move the secret store's key. The secrets stay. The local shell's.", SecretsMove, SecretsMigrateParams => SecretsInfo, |_p| {
+    Target::None
+});
+
+event!(SecretsChanged, "secrets.changed", "The secret store opened, locked or moved.", PluginRead, SecretsInfo, |_d| {
+    Target::None
+});
 
 // ---- plugin.list, plugin.link, plugin.stage, plugin.staged, plugin.approve, plugin.discard ----------------------
 

@@ -79,9 +79,10 @@ Updating the daemon itself restarts the ptys: agents resume, shells reopen fresh
 visible, since running agents use memory and tokens after a "quit".
 
 **Platform: secrets, keep-awake, updates.**
-- **Secrets (ADRs 0010, 0017):** an install-time setting `secrets: keychain | keyfile` (a desktop installer sets
-  keychain, a headless package keyfile), never decided by the keychain's state, so a keychain that fails once never
-  moves secrets to a file. It is switched only by `aloft secrets migrate` from the local shell. With the keychain, one
+- **Secrets (ADRs 0010, 0017, 0076):** the key is in a key file (every install starts so) or in a Mac's keychain; the sealed
+  file itself says which, never the keychain's state, so a keychain that fails once never moves secrets to a file. It is
+  switched only by `aloft secrets migrate` from the local shell, and only a build signed with an Apple certificate takes the
+  keychain. With the keychain, one
   master key lives there and every other secret is encrypted with it in a file, so an update asks at most once. An
   unanswered or denied prompt leaves secrets "locked" (plugins say so), never a silent fallback to another store.
   Developer ID signing and notarization come before the public release.

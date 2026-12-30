@@ -30,7 +30,8 @@ electronFuses:
 mac:
   icon: build/icon.png
   category: public.app-category.developer-tools
-  # Ad hoc: Apple silicon runs nothing unsigned. Not notarised, so macOS asks once at the first start.
+  # Ad hoc: Apple silicon runs nothing unsigned. A release is signed and notarised: scripts/build-app
+  # with AGENTLOFT_SIGN and AGENTLOFT_NOTARY.
   identity: '-'
   hardenedRuntime: false
   # As they were built: the daemon runs its Deno only when its sha256 is the pinned one.

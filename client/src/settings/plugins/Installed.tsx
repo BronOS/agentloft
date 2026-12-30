@@ -124,12 +124,15 @@ export function Installed({
   env,
   trusted,
   stopped = new Set(),
+  secrets,
 }: {
   plugins: readonly PluginInfo[]
   env: FlowEnv
   /** This device is the trusted one (a linked folder only from there). */
   trusted: boolean
   stopped?: ReadonlySet<string>
+  /** What there is to say about the store of secrets. */
+  secrets?: ReactNode
 }): ReactNode {
   const { open, node } = useFlows(env)
   const here = env.project
@@ -145,6 +148,7 @@ export function Installed({
         right={<AddMenu open={open} trusted={trusted} />}
       />
       <PluginTabs at="installed" installed={plugins.length} />
+      {secrets}
       {updates.map((p) => (
         <div key={p.id} className="pl-update">
           <Notice

@@ -51,7 +51,8 @@ there. Today every setting is in the daemon. They are sorted so:
 | Theme, light or dark, terminal font and size, cursor blink, close button's side, overlay size | the client |
 | Keyboard scheme, the person's keys for plugins' actions | the client |
 | New tab menu with its entries' shortcuts, New tab starts, Switch to a tab I open | the daemon |
-| Ask before closing a tab (and a project's own), When a program exits | the daemon |
+| Ask before closing a tab (and a project's own) | the daemon, shown on the Appearance page |
+| When a program exits | the daemon |
 | Open pages in, Home page | the daemon |
 | Rooms, agents, plugins and the plugin index, projects | the daemon |
 | Start when I log in, When the app quits | the daemon on this computer, shown in the desktop app only |

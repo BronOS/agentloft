@@ -110,6 +110,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `agent.hook` | `agent.hook` | `aloft hook <event>`: an agent's CLI reports a hook; only that terminal's agent, for its own terminal. |
 | `daemon.stop` | `daemon.stop` | "Stop agentloft and all sessions": every program ends and the daemon exits; connections close with 4410. |
 | `plugin.list` | `plugin.read` | The installed plugins, and the secret store's state. |
+| `secrets.unlock` | `settings.edit` | Try a locked secret store again; the system may ask the person first. |
+| `secrets.migrate` | `secrets.move` | Move the secret store's key. The secrets stay. The local shell's. |
 | `plugin.bundled` | `plugin.read` | The plugins that come with agentloft and are not approved yet. |
 | `plugin.picture` | `plugin.read` | A token for the bytes of one of a plugin's pictures, checked again as they are sent. |
 | `plugin.link` | `plugin.link` | Stage a plugin from a folder on this machine (the trusted device and the local shell only). |
@@ -276,6 +278,7 @@ A connection receives an event only if its principal holds the capability on the
 | `notice.show` | `connected` | A plugin's notice, in this client. |
 | `plugin.changed` | `plugin.read` | A plugin was installed or changed. |
 | `plugin.removed` | `plugin.read` | A plugin was uninstalled. |
+| `secrets.changed` | `plugin.read` | The secret store opened, locked or moved. |
 | `plugin.host` | `plugin.read` | One of a plugin's backends changed state. |
 | `plugin.call` | `plugin.self` | The daemon calls a plugin's backend (directed to that backend only). |
 
