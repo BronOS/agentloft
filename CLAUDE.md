@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.8.0 since 2026-12-29; what he finds
+Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.10.1 since 2026-12-29; what he finds
 there comes first.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
