@@ -12,7 +12,7 @@ import type { OpenFile } from '../../view/src/types.ts'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from './breaks.ts'
 import { changesTo, indentOf } from './text.ts'
 import { languageOf } from './languages.ts'
-import { takeNotes } from './notes.ts'
+import { placesIn, takeNotes } from './notes.ts'
 import { find } from './search.ts'
 import { carets, theme } from './theme.ts'
 
@@ -21,6 +21,11 @@ export interface EditorOptions {
   readonly file: OpenFile
   /** CodeMirror extensions of your own, made with the modules this file exports. They go before the editor's. */
   readonly extensions?: Extension
+  /**
+   * `false`: no line numbers, for a page of prose. One that wants them at times keeps CodeMirror's own in a `Compartment`
+   * among its extensions (`view.lineNumbers`, `view.highlightActiveLineGutter`). The numbers of the person's notes stay.
+   */
+  readonly lineNumbers?: boolean
 }
 
 /** An editor on a page. */
@@ -38,6 +43,23 @@ export interface Editor {
   goToLine(line: number): void
   /** Takes it off the page. What was typed stays with the window. */
   destroy(): void
+}
+
+/** Where a note of the person's is in the text, in CodeMirror's positions. */
+export interface NotePlace {
+  readonly from: number
+  readonly to: number
+  /** What the person knows it by, from 1. 0: they are writing it now. */
+  readonly number: number
+}
+
+/**
+ * Where the person's notes are, in the order of their text, for a page that draws lines its own way (a table in place of its
+ * text): the editor's marks do not show in there, and it marks the passages itself. Never what a note says. The same list for
+ * as long as neither the notes nor the text changed, so a `StateField` or a plugin of yours can compare two states'.
+ */
+export function notesIn(state: EditorState): readonly NotePlace[] {
+  return placesIn(state)
 }
 
 /** The longest text the window keeps, in characters (`view.file.edited`). */
@@ -114,9 +136,8 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
         tooLong,
         history(),
         noted.of([]),
-        lineNumbers(),
+        options.lineNumbers === false ? [] : [lineNumbers(), highlightActiveLineGutter()],
         highlightActiveLine(),
-        highlightActiveLineGutter(),
         highlightSpecialChars(),
         bracketMatching(),
         indentOnInput(),

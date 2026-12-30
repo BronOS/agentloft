@@ -61,6 +61,8 @@ export interface FileSide {
   leave(): void
   /** The person asked to save; false when the page cannot change the file. */
   save(): boolean
+  /** The person pressed the key for bold; false when the page did not use it. */
+  bold(): boolean
 }
 
 export interface FileDeps {
@@ -88,6 +90,7 @@ export function fileSide(d: FileDeps): FileSide {
   const lines = new Listeners<[number]>()
   const changes = new Listeners<[string]>()
   const bytes = new Listeners<[]>()
+  const bolds = new Listeners<[]>()
   const notes = notesSide<FilePassage, FileNote>(d.send, ({ line, column, endLine, endColumn, quote }) => ({ line, column, endLine, endColumn, quote: quote.slice(0, MAX_QUOTE) }))
 
   const handOver = () => {
@@ -165,6 +168,7 @@ export function fileSide(d: FileDeps): FileSide {
       if (path === undefined) throw new AgentloftError('failed', 'the window did not say where the picture is')
       return path
     },
+    onBold: (h) => bolds.add(h),
     get kept() {
       return kept
     },
@@ -224,5 +228,17 @@ export function fileSide(d: FileDeps): FileSide {
       saveNow(true)
       return true
     },
+    // One that throws did not use it: the next is asked, and else the key is the app's.
+    bold: () =>
+      bolds.newest().some((fn) => {
+        try {
+          return fn() === true
+        } catch (e) {
+          queueMicrotask(() => {
+            throw e
+          })
+          return false
+        }
+      }),
   }
 }

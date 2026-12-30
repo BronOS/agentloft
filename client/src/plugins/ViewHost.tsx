@@ -2,12 +2,12 @@
 // core's header and keeps a place under it; the frame layer draws the view's page over that place (`FrameLayer.tsx`),
 // so moving the view moves only the place. Core's header names the plugin on every view: a page cannot pass for core.
 
-import { appKeys, chord, parse } from '@agentloft/sdk/keymap.ts'
+import { appKeys, chord, parse, type Where } from '@agentloft/sdk/keymap.ts'
 import { filesOf, placements as viewsOf } from '@agentloft/sdk/layout.ts'
 import type { Layout, PlacementId, PluginInfo, Theme, ViewInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useApp, useShownTab, useWin, WinContext } from '../context.ts'
-import { forwardedChord, where } from '../keys.ts'
+import { entryKeys, forwardedChord, where } from '../keys.ts'
 import { palette, resolvedScheme } from '../look.ts'
 import { useOwn } from '../own.ts'
 import { refusalWords } from '../main/actions.ts'
@@ -22,7 +22,7 @@ import { toast } from '../ui/toast.tsx'
 import { ActionGroups } from './ActionButtons.tsx'
 import type { HostSize, PageError, PageTheme, UploadAsk } from './channel.ts'
 import { FrameLayer, UNDER_ANY_DIALOG } from './FrameLayer.tsx'
-import { pageKeys } from './frameKeys.ts'
+import { boldKey, pageKeys, type PageKeys } from './frameKeys.ts'
 import { Hosts } from './frames.ts'
 import { ViewFrame, type Attached, type FrameHandle } from './ViewFrame.tsx'
 import { SendToAgent } from '../agents/SendHost.tsx'
@@ -233,15 +233,17 @@ function hostKind(v: ViewInfo | undefined, placement: PlacementId, layout: Layou
   return { kind: v?.place ?? 'tab' }
 }
 
-/** The keys a view's page is told: the app's and the person's chords, which it sends on, and the chords its plugin
- * declared for it (the manifest's `keys`), which it keeps, less any of the others. */
-export function keysOf(v: ViewInfo | undefined, notes = false): ReturnType<typeof pageKeys> {
-  const w = where()
-  return pageKeys(
+/** The keys a view's page is told: the app's and the person's chords, which it sends on, the chords its plugin
+ * declared for it (the manifest's `keys`), which it keeps, less any of the others, and, for a page of an opener that writes
+ * whose file can be changed (`typed`), the one for bold. */
+export function keysOf(v: ViewInfo | undefined, notes = false, typed = false, w: Where = where()): PageKeys {
+  const keys = pageKeys(
     appKeys({ ...w, notes }),
     (w.plugins ?? []).map((k) => chord(k.shortcut, w.preset) ?? k.shortcut),
     (v?.keys ?? []).map(parse),
   )
+  const bold = v?.file?.write && typed && boldKey(keys.app, w)
+  return bold ? { ...keys, bold } : keys
 }
 
 /** A refused call, as a page's request hears it. */
@@ -304,14 +306,16 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
     (l) => hosts.subscribe(l),
     () => (v?.notes && !guest ? hosts.notesOf(placement) : null),
   )
-  const { termFont, termSize } = useOwn()
+  const { termFont, termSize, preset, commandKeys, pluginKeys } = useOwn()
   // As a CSS family list with the terminal's fallbacks: a bare name this computer lacks would leave the page serif.
   const theme = useMemo(() => pageTheme(look, { family: fontFamily(termFont), size: termSize }), [look, termFont, termSize])
   // As the page is asked for: a change of look later goes to the page, and never loads it anew.
   const lookNow = useRef(look)
   useEffect(() => void (lookNow.current = look))
-  // A file's notes have a key only while it is in an overlay.
-  const keys = keysOf(v, takes !== null || (v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file)))
+  // A file's notes have a key only while it is in an overlay. The person's own keys and the menu's come from where they are
+  // kept: when they change, this is drawn before the window's table has them.
+  const noted = takes !== null || (v?.file !== undefined && layout?.overlays.some((o) => 'file' in o && o.file === v.file!.file))
+  const keys = keysOf(v, noted, file?.readOnly === false, { ...where(), preset, entries: entryKeys(model.settings?.newTabMenu ?? []), keys: commandKeys, plugins: pluginKeys })
   const [attached, setAttached] = useState<(Attached & { instance: number }) | null>(null)
   const page = useRef<FrameHandle | null>(null)
 
@@ -458,41 +462,6 @@ function LiveView({ placement, size, shown, onEscape, handle }: { placement: Pla
         handle?.(h)
       }}
     />
-  )
-}
-
-/** A settings view's card: as tall as its page says its content is, within these; past the most, the page scrolls. */
-export const SETTINGS_VIEW_MIN = 48
-export const SETTINGS_VIEW_MAX = 800
-
-/** A plugin's standing settings view, on its settings page under its rows: core's heading names it, the page is
- * drawn in core's card by a layer of its own. */
-export function SettingsView({ placement }: { placement: PlacementId }): ReactNode {
-  const { model } = useApp()
-  const [hosts] = useState(() => new Hosts())
-  const said = useSyncExternalStore(
-    (l) => hosts.subscribe(l),
-    () => hosts.height(placement),
-  )
-  const v = model.views[placement]
-  const name = v?.title || 'Its own settings'
-  return (
-    <HostsContext.Provider value={hosts}>
-      <section className="al-set-group sv-group" aria-label={name}>
-        <div className="al-set-head">
-          <div>
-            <h2>{name}</h2>
-            <p>{`Drawn by ${v?.pluginName ?? 'the plugin'}.`}</p>
-          </div>
-        </div>
-        <div className="al-set-card sv" data-plugin={v?.plugin}>
-          <ViewPlace placement={placement} {...(said === null ? {} : { height: Math.min(SETTINGS_VIEW_MAX, Math.max(SETTINGS_VIEW_MIN, said)) })} />
-        </div>
-        {/* Inside the group, so the next group keeps its space after this one, and part of what scrolls, so that the wheel over the
-            page scrolls Settings once the page itself has nothing to scroll. */}
-        <ViewLayer placements={[placement]} className="along" />
-      </section>
-    </HostsContext.Provider>
   )
 }
 

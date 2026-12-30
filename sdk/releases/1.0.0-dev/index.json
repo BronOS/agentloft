@@ -1,7 +1,7 @@
 {
   "version": "1.0.0-dev",
   "editor": {
-    "first": 467417,
+    "first": 468125,
     "languages": {
       "css": 55697,
       "dockerfile": 4342,
@@ -21,9 +21,9 @@
   },
   "files": {
     "al.css": "73b7bbe1a97ed1db861b8613dc969c14df1824835c1cb7929e0c914da94a3660",
-    "api.json": "7ba1213cead5e64f86f8d0de48f87d0648e0550f59759613e40e5a6ead269ab9",
-    "editor.d.ts": "a60241d95b7cf9f88607a6fe32c0fb74ab90d834ab6d2525e1db564a7e0d1c45",
-    "editor.js": "f1ff55fe7dd1596cbd68a4f753917145b186ba17c6ecb640c8fd0c9a7e58d158",
+    "api.json": "7c5b0aed743c4c85f3ef80762f047fc58b83077f90a0fbb291f0a0340686f953",
+    "editor.d.ts": "a68b1c5acf5c7193547b89a09f746065dbf3aea51f6c2e219f6cc9a3940fae82",
+    "editor.js": "39262a23b6d5a34c13dee0ab93e9fda77a390267ba11ad41e676ae27b977a0f4",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
     "editor/chunk-5AMDVQAS.js": "14256562c316914329f67002c69e59f11d273c5374cc5a69e6b89f59ae61ada3",
     "editor/chunk-6YDYFZBX.js": "c49f17d2bb665bb92ab76b089c425ce89ca62c102a2e431f177a67c3e10ee5ef",
@@ -61,7 +61,7 @@
     "manifest.schema.json": "f5488760aabee525d9e4dd75a78467c22f298a5c939c7ad616ed1e15260c18f2",
     "plugin.d.ts": "9bd436e9da4b2f2570f00a4e23e75ad360c123e9fb4f77fa72c91f7107dca51d",
     "since.json": "3dd45ff114765e2987731dbeb048e8e228a495c8b156747dd357d00e8df158eb",
-    "view.d.ts": "b1a58c314795011cbb64bac7b26e199b425629b4e732f0e7d7ae6faf151a5ccf",
-    "view.js": "03f0bbb28d3d9bf18f99c65f72b82dfc945fc654ac1adc7092faaf99038e633b"
+    "view.d.ts": "3d056aab8a6b8a3400f8698ebfe2305fe5f136db32efb416e7160dddeddc1108",
+    "view.js": "ca2d41ec47a376a6e566909955305bb2bd0153568592190d415d37405d716134"
   }
 }

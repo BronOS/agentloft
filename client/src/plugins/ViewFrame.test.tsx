@@ -556,6 +556,19 @@ describe('a view frame', () => {
     port.close()
   })
 
+  it('the keys go to the page again when they change: the person may give one away while it is open', async () => {
+    const B = { code: 'KeyB', ctrl: false, alt: false, shift: false, meta: true }
+    const v = await mount({ keys: { app: [B], declared: [], bold: B } })
+    const port = await handshake(v.iframe()!)
+    expect(await nextOn(port, 'keys')).toEqual({ t: 'keys', app: [B], declared: [], bold: B })
+    const got: unknown[] = []
+    port.addEventListener('message', (e) => (e.data as { t: string }).t === 'keys' && got.push(e.data))
+    v.rerender(<ViewFrame {...v.props} keys={{ app: [B], declared: [], bold: B }} />)
+    v.rerender(<ViewFrame {...v.props} keys={{ app: [B], declared: [] }} />)
+    await vi.waitFor(() => expect(got).toEqual([{ t: 'keys', app: [B], declared: [] }]))
+    port.close()
+  })
+
   it('a_file_s_page_gets_its_name_line_and_bytes_and_never_where_it_is', async () => {
     const asked: string[] = []
     const drawn = vi.fn()

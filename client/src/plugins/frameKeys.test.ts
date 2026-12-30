@@ -1,7 +1,7 @@
-import { appKeys, parse } from '@agentloft/sdk/keymap.ts'
+import { appKeys, parse, type Where } from '@agentloft/sdk/keymap.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forwardedChord, listen, setWhere, where } from '../keys.ts'
-import { pageKeys } from './frameKeys.ts'
+import { boldKey, pageKeys } from './frameKeys.ts'
 
 const k = parse
 
@@ -18,6 +18,42 @@ describe('the keys a page keeps', () => {
     const app = appKeys(w)
     expect(app).toContainEqual(k('Shift+Meta+KeyP'))
     expect(pageKeys(app, [], [k('Shift+Meta+KeyP')]).declared).toEqual([])
+  })
+})
+
+describe('the key for bold', () => {
+  const cmd = { ...where(), mac: true, preset: 'cmd', otherPreset: 'ctrl', entries: [], plugins: [], keys: {} } satisfies Where
+  const bold = (w: Partial<Where>) => {
+    const all = { ...cmd, ...w }
+    return boldKey(pageKeys(appKeys(all), (all.plugins ?? []).map((p) => p.shortcut), []).app, all)
+  }
+  const B = k('Meta+KeyB')
+
+  it('is the left panel’s of the ⌘ scheme, and of no other', () => {
+    expect(bold({})).toEqual(B)
+    expect(bold({ mac: false })).toEqual(B)
+    expect(bold({ desktop: true, overlay: 'keys' })).toEqual(B)
+    expect(bold({ preset: 'ctrl' })).toBeUndefined()
+    expect(bold({ preset: 'ctrlShift' })).toBeUndefined()
+  })
+
+  it.each<[string, Partial<Where>]>([
+    ['another command', { keys: { settings: B } }],
+    ['the left panel itself', { keys: { leftPanel: B } }],
+    ['a command, the left panel having another', { keys: { settings: B, leftPanel: k('Meta+KeyL') } }],
+    ['an entry of the New tab menu', { entries: [{ entry: 'logs', shortcut: B }] }],
+    ['a plugin’s command', { plugins: [{ plugin: 'dev.x.review', action: 'next', shortcut: B }] }],
+  ])('is not, once the person gave it to %s', (_, w) => {
+    expect(bold(w)).toBeUndefined()
+  })
+
+  it('is not told where the app leaves it alone: it reaches the page as any key does', () => {
+    for (const leftPanel of [k('Meta+KeyL'), null]) {
+      expect(bold({ keys: { leftPanel } })).toBeUndefined()
+      expect(appKeys({ ...cmd, keys: { leftPanel } })).not.toContainEqual(B)
+    }
+    // Another command's own key is nothing to it.
+    expect(bold({ keys: { settings: k('Meta+KeyG') } })).toEqual(B)
   })
 })
 

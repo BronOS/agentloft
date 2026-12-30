@@ -3,7 +3,7 @@
 import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { App as AppCtx } from './context.ts'
 import { PRESETS } from '@agentloft/sdk/client-settings.ts'
-import { setWhere, where } from './keys.ts'
+import { entryKeys, setWhere, where } from './keys.ts'
 import { appearanceOf, applyCloseButton, applyLook, knownTheme, palette, watchSystemScheme, type Look } from './look.ts'
 import { downNotice } from './main/actions.ts'
 import { Main } from './main/Main.tsx'
@@ -60,7 +60,7 @@ export function App({ session }: { session: Session }) {
     setWhere({
       preset,
       otherPreset: where().mac ? PRESETS.other : PRESETS.mac,
-      entries: (settings?.newTabMenu ?? []).flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+      entries: entryKeys(settings?.newTabMenu ?? []),
       keys: commandKeys,
       plugins: pluginKeys,
     })

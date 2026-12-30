@@ -9,6 +9,7 @@ import { UPLOAD_FILES_MAX, type JsonValue, type Shortcut } from '@agentloft/sdk/
 import { openInSystem } from '../files/system.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 import { crossed, hasKeys } from './frameFocus.ts'
+import type { PageKeys } from './frameKeys.ts'
 import type { FileAnswer, FileForm, Link, NoteMark, PageBox, Passage, TextPassage } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
@@ -34,7 +35,7 @@ export interface Init extends Omit<HostSize, 'kind'> {
   from: unknown
   params?: unknown
   theme: PageTheme
-  keys: { app: Shortcut[]; declared: Shortcut[] }
+  keys: PageKeys
   backend: 'up' | 'down'
   /** The path a page reads and posts its blobs under. */
   blob: string
@@ -58,7 +59,7 @@ export type ToPage =
   | { t: 'msg'; data: unknown; re?: number; error?: PageError }
   | ({ t: 'theme' } & PageTheme)
   | ({ t: 'host' } & HostSize)
-  | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
+  | ({ t: 'keys' } & PageKeys)
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
   /** `paths`: of an upload, where each file is. `path`: of a picture that was saved, from its file's folder. */

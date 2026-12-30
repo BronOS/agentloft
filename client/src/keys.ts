@@ -5,6 +5,7 @@
 import { appWindow } from '@agentloft/sdk/bridge.ts'
 import { isTerminalCommand, type CommandHandlers, type CommandId, type EntryId, type Shortcut, type TerminalCommand } from '@agentloft/sdk/commands.ts'
 import { resolve, type Hit, type Where } from '@agentloft/sdk/keymap.ts'
+import type { MenuEntry } from '@agentloft/sdk/protocol.gen.ts'
 import { itemWithKeys } from './files/keys.ts'
 
 function onMac(): boolean {
@@ -36,6 +37,11 @@ let current: Where = {
 
 export function where(): Where {
   return current
+}
+
+/** The New tab menu's entries that have a key, as `Where` wants them. */
+export function entryKeys(menu: readonly MenuEntry[]): Where['entries'] {
+  return menu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : []))
 }
 
 export function setWhere(w: Partial<Where>): void {

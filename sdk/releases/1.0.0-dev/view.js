@@ -154,6 +154,7 @@ function fileSide(d) {
   const lines = new Listeners();
   const changes = new Listeners();
   const bytes = new Listeners();
+  const bolds = new Listeners();
   const notes = notesSide(d.send, ({ line: line2, column, endLine, endColumn, quote }) => ({ line: line2, column, endLine, endColumn, quote: quote.slice(0, MAX_QUOTE) }));
   const handOver = () => {
     clearTimeout(timer);
@@ -227,6 +228,7 @@ function fileSide(d) {
       if (path === void 0) throw new AgentloftError("failed", "the window did not say where the picture is");
       return path;
     },
+    onBold: (h) => bolds.add(h),
     get kept() {
       return kept;
     },
@@ -282,7 +284,18 @@ function fileSide(d) {
       if (at === void 0 || d.info().readOnly) return false;
       saveNow(true);
       return true;
-    }
+    },
+    // One that throws did not use it: the next is asked, and else the key is the app's.
+    bold: () => bolds.newest().some((fn) => {
+      try {
+        return fn() === true;
+      } catch (e) {
+        queueMicrotask(() => {
+          throw e;
+        });
+        return false;
+      }
+    })
   };
 }
 
@@ -402,6 +415,7 @@ function createView(env) {
   let size;
   let theme;
   let keys = { app: [], declared: [] };
+  let boldHere = false;
   let backend = "up";
   let wentDown = false;
   let nextId = 1;
@@ -503,7 +517,7 @@ function createView(env) {
         return;
       }
       case "keys": {
-        keys = { app: m["app"] ?? [], declared: m["declared"] ?? [] };
+        keys = { app: m["app"] ?? [], declared: m["declared"] ?? [], ...m["bold"] ? { bold: m["bold"] } : {} };
         return;
       }
       case "state": {
@@ -650,7 +664,10 @@ function createView(env) {
     if (app !== void 0) {
       e.preventDefault();
       e.stopPropagation();
-      send({ t: "key", chord: app });
+      if (keys.bold !== void 0 && matches(keys.bold, e)) {
+        if (e.repeat !== true) boldHere = side.bold();
+      } else boldHere = false;
+      if (!boldHere) send({ t: "key", chord: app });
       return;
     }
     if (init.file !== void 0 && find(SAVE_KEYS, e) !== void 0 && side.save()) {

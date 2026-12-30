@@ -13,7 +13,7 @@ import { PluginIcon } from './Approve.tsx'
 import { LockedSecrets } from './Secrets.tsx'
 import { PluginPage, type PanelPlace } from './PluginPage.tsx'
 import type { Model } from '../../session/model.ts'
-import { SettingsView } from '../../plugins/ViewHost.tsx'
+import { SettingsView } from '../../plugins/SettingsView.tsx'
 
 /** Each plugin's backends, as `plugin.status` read them and `plugin.host` changes them since. */
 export function useHosts(plugins: readonly PluginInfo[] | null): ReadonlyMap<string, readonly HostStatus[]> {

@@ -9,7 +9,7 @@ import type { BlobRef, Json, TerminalId, ViewHost } from '../../src/plugin/base.
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
 import { fileSide, type ActedOut, type FileOut, type NearOut } from './file.ts'
-import { find, type KeyLike } from './keys.ts'
+import { find, matches, type KeyLike } from './keys.ts'
 import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
 import { MAX_QUOTE, notesSide, type NotesOut } from './taker.ts'
@@ -129,6 +129,8 @@ interface Init {
 interface Keys {
   readonly app: readonly Chord[]
   readonly declared: readonly Chord[]
+  /** The one of the app's that is bold's while a text is typed in. */
+  readonly bold?: Chord
 }
 
 type Outgoing =
@@ -208,6 +210,8 @@ export function createView(env: Env): View {
   let size: ViewSize | undefined
   let theme: ViewTheme | undefined
   let keys: Keys = { app: [], declared: [] }
+  /** The last press of the key for bold was the page's: held down, it is so until it is let go. */
+  let boldHere = false
   let backend: BackendState = 'up'
   let wentDown = false
   let nextId = 1
@@ -319,7 +323,7 @@ export function createView(env: Env): View {
         return
       }
       case 'keys': {
-        keys = { app: (m['app'] ?? []) as Chord[], declared: (m['declared'] ?? []) as Chord[] }
+        keys = { app: (m['app'] ?? []) as Chord[], declared: (m['declared'] ?? []) as Chord[], ...(m['bold'] ? { bold: m['bold'] as Chord } : {}) }
         return
       }
       case 'state': {
@@ -468,9 +472,13 @@ export function createView(env: Env): View {
     if (init === null) return
     const app = find(keys.app, e)
     if (app !== undefined) {
+      // Stopped before the page is asked: whatever its handler does, the key is not the browser's.
       e.preventDefault()
       e.stopPropagation()
-      send({ t: 'key', chord: app })
+      if (keys.bold !== undefined && matches(keys.bold, e)) {
+        if (e.repeat !== true) boldHere = side.bold()
+      } else boldHere = false
+      if (!boldHere) send({ t: 'key', chord: app })
       return
     }
     // Ctrl or Cmd with S, whichever the person's system has: the window saves, the browser does not.

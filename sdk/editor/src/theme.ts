@@ -38,6 +38,8 @@ const look = EditorView.theme({
   '.al-note.al-flash': { outline: `2px solid ${v('focus')}`, outlineOffset: '1px' },
   '.al-notes': { minWidth: '24px' },
   '.al-notes .cm-gutterElement > span': { display: 'flex', alignItems: 'center', gap: '1px', height: '100%', paddingLeft: '5px' },
+  // Room for three in a row. `safe`: more rows than the block is high are cut off at its end, never at its start.
+  '.al-notes .cm-gutterElement > span.al-rows': { flexWrap: 'wrap', alignContent: 'safe center', boxSizing: 'border-box', maxWidth: '60px' },
   '.al-num': {
     display: 'inline-grid', placeItems: 'center', minWidth: '17px', height: '17px', margin: '0', padding: '0 4px', border: '0', borderRadius: '9px',
     font: '700 10.5px/1 var(--al-font-ui, system-ui, sans-serif)', color: 'var(--al-accent-fg, #fff)', backgroundColor: v('accent'), cursor: 'pointer',

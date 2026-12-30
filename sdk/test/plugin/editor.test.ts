@@ -12,7 +12,7 @@ import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec }
 import { EDITOR_MODULES, RELEASES, SDK, releaseFolders, sortVersions } from '../../scripts/release.mjs'
 import { lineBreaks, readBreaks, setBreaks, wholeText } from '../../editor/src/breaks.ts'
 import { LANGUAGES, languageOf } from '../../editor/src/languages.ts'
-import { anchor, marks, passageOf, trimmed } from '../../editor/src/notes.ts'
+import { anchor, marks, numbered, passageOf, placesIn, trimmed } from '../../editor/src/notes.ts'
 import { found } from '../../editor/src/search.ts'
 import { changesTo, indentOf } from '../../editor/src/text.ts'
 
@@ -297,6 +297,21 @@ describe('notes', () => {
     assert.equal(state.field(marks).list[0]!.gone, true)
     assert.ok(undo({ state, dispatch: (tr) => void (state = tr.state) }))
     assert.equal(text(state.doc, state.field(marks).list[0]!), long)
+  })
+
+  it('gives out where the notes are, in the order of their text, and never what they are on', () => {
+    const d = doc('one\n| a | b |\n| c | d |\nend')
+    const at = (id: number, number: number, from: number, to: number, gone = false) => ({ id, number, from, to, size: to - from, quote: 'q', gone })
+    const list = [at(9, 2, 18, 19), at(4, 1, 20, 23), at(5, 0, 6, 7), at(6, 3, 6, 6, true)]
+    assert.deepEqual(placesIn(EditorState.create({ doc: d })), [], 'an editor without notes')
+    let state = EditorState.create({ doc: d, extensions: [marks.init(() => ({ list, flash: null, drawn: undefined as never }))] })
+    assert.deepEqual(placesIn(state), [{ from: 6, to: 7, number: 0 }, { from: 18, to: 19, number: 2 }, { from: 20, to: 23, number: 1 }])
+    assert.equal(placesIn(state.update({ selection: { anchor: 3 } }).state), placesIn(state), 'the same list while nothing changed')
+    // Beside a block over the lines 2 and 3 go the numbers of the notes in it; the one being written has none yet.
+    const numbers = (line: number, end: number) => numbered(state, d.line(line).from, d.line(end).to).map((m) => m.number)
+    assert.deepEqual([numbers(1, 1), numbers(2, 3), numbers(2, 2), numbers(3, 4)], [[], [1, 2], [], [1, 2]])
+    state = state.update({ changes: { from: 0, insert: 'zero\n' } }).state
+    assert.deepEqual(placesIn(state).map((n) => n.from), [11, 23, 25])
   })
 
   it('the spaces around a selection are no part of it', () => {

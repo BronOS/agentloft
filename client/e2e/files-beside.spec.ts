@@ -1,19 +1,20 @@
 // What a page reaches beside its file (ADR 0079), in a real window: pictures, links, a file made for a link to none, a picture
-// pasted, a web address, and what it keeps for its next page. The plugin here opens `.md` with `write` and has no right at all.
+// pasted, a web address, and what it keeps for its next page; and what a page of prose has of the SDK's editor: no line numbers,
+// the key for bold, and the numbers of the notes in what it draws. The plugin here opens its files with `write` and has no right at all.
 
 import AxeBuilder from '@axe-core/playwright'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { expect, test, type FrameLocator, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type FrameLocator, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 import type { FileInfo, LayoutItem, PluginInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
 import { said, shown, text } from './goals/files-helpers.ts'
-import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
+import { ctrlKeysEverywhere, freshProject, mark, open, panelButton, topTab } from './goals/layout-helpers.ts'
 import { linkAndApprove, wholeLayout } from './goals/plugin-helpers.ts'
-import { paneOf, signIn } from './pages.ts'
+import { ownSettings, paneOf, signIn } from './pages.ts'
 
 // Without a trace's snapshots: they run code in every frame, which Chromium takes for an act of the person's there.
 // Nor pictures: WebKit's leave surfaces behind on a Mac (`playwright.config.ts`).
@@ -98,16 +99,73 @@ $('#paste').addEventListener('paste', (e) => {
 said.textContent = 'ready'
 `
 
+const PROSE = `<!doctype html><html lang="en"><head><title>Prose</title><link rel="stylesheet" href="/sdk/1/al.css">
+<style>main { height: 320px }</style><script type="module" src="prose.js"></script></head><body><p><label>Title <input></label></p><main></main></body></html>`
+/** Lines that begin with `|` are drawn as one block in their place, with the notes in it marked. */
+const PROSE_SCRIPT = `import { view } from '/sdk/1/view.js'
+import { createEditor, notesIn, state, view as cm } from '/sdk/1/editor.js'
+await view.ready
+class Block extends cm.WidgetType {
+  constructor(text, notes) { super(); this.text = text; this.notes = notes }
+  eq(o) { return o.text === this.text && JSON.stringify(o.notes) === JSON.stringify(this.notes) }
+  toDOM() {
+    const at = document.createElement('div')
+    at.className = 'block'
+    let from = 0
+    for (const n of this.notes) {
+      const mark = document.createElement('mark')
+      mark.dataset.note = n.number
+      mark.textContent = this.text.slice(n.from, n.to)
+      at.append(this.text.slice(from, n.from), mark)
+      from = n.to
+    }
+    at.append(this.text.slice(from))
+    return at
+  }
+}
+const draw = (s) => {
+  const blocks = []
+  for (let n = 1; n <= s.doc.lines; n++) {
+    const first = n
+    while (n <= s.doc.lines && s.doc.line(n).text.startsWith('|')) n++
+    if (n === first) continue
+    const from = s.doc.line(first).from
+    const to = s.doc.line(n - 1).to
+    const notes = notesIn(s).filter((x) => x.from >= from && x.to <= to).map((x) => ({ number: x.number, from: x.from - from, to: x.to - from }))
+    blocks.push(cm.Decoration.replace({ widget: new Block(s.sliceDoc(from, to), notes), block: true }).range(from, to))
+  }
+  return cm.Decoration.set(blocks)
+}
+const drawn = state.StateField.define({
+  create: draw,
+  update: (was, tr) => (tr.docChanged || notesIn(tr.startState) !== notesIn(tr.state) ? draw(tr.state) : was),
+  provide: (f) => cm.EditorView.decorations.from(f),
+})
+const bold = (v) => (v.dispatch(v.state.replaceSelection('**')), true)
+const editor = (globalThis.editor = createEditor(document.querySelector('main'), {
+  file: view.file,
+  lineNumbers: false,
+  // Its own binding too, for where the app has not the key: one press is never both.
+  extensions: [drawn, cm.keymap.of([{ key: 'Meta-b', run: bold }])],
+}))
+view.file.onBold(() => editor.view.hasFocus && bold(editor.view))
+`
+
 function write(): string {
   const dir = join(daemon.home, 'plugins', 'doc')
   mkdirSync(join(dir, 'page'), { recursive: true })
   const manifest = {
     api: 2, id: 'test.doc', name: 'Test docs', version: '1.0.0', sdk: '^1.0', scope: 'project', main: 'main.js', description: 'Shows documents.',
-    contributes: { views: [{ id: 'doc', page: 'page/index.html', title: 'Docs', hosts: ['file'] }], openers: [{ id: 'doc', title: 'Docs', view: 'doc', files: ['.md'], write: true }] },
+    contributes: {
+      views: [{ id: 'doc', page: 'page/index.html', title: 'Docs', hosts: ['file'] }, { id: 'prose', page: 'page/prose.html', title: 'Prose', hosts: ['file'] }],
+      openers: [{ id: 'doc', title: 'Docs', view: 'doc', files: ['.md'], write: true }, { id: 'prose', title: 'Prose', view: 'prose', files: ['.prose'], write: true }],
+    },
   }
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest))
   writeFileSync(join(dir, 'page/index.html'), PAGE)
   writeFileSync(join(dir, 'page/page.js'), SCRIPT)
+  writeFileSync(join(dir, 'page/prose.html'), PROSE)
+  writeFileSync(join(dir, 'page/prose.js'), PROSE_SCRIPT)
   writeFileSync(join(dir, 'main.js'), "import { definePlugin } from 'agentloft:plugin'\nexport default definePlugin({ activate() {} })\n")
   return dir
 }
@@ -295,4 +353,100 @@ test('what a page keeps is there for the one that comes after a reconnect, and n
   await press(page, 'Open', 'b.md')
   await expect(heading(page)).toHaveText('b.md')
   await expect(shown(page).getByLabel('Kept')).toHaveText('nothing')
+})
+
+const TABLE = 'Before it\n\n| Name | Status |\n| Mail | done |\n\nAfter it\n'
+/** A page of prose in front, in a tab or an overlay. */
+async function prose(page: Page, place: 'tab' | 'overlay') {
+  const p = await at(page)
+  writeFileSync(join(p.folder, 'docs/a.prose'), TABLE)
+  const file = paneOf(await p.owner.call('files.open', { project: p.id, path: 'docs/a.prose', keep: true, place }))
+  await (place === 'tab' ? topTab(page, 'a.prose') : mark(page)).click()
+  // The file behind an overlay is on show too.
+  const doc = frame(page, file)
+  const body = doc.getByRole('textbox', { name: 'a.prose: text' })
+  await expect(body).toContainText('Before it')
+  return { doc, body }
+}
+const typed = (body: Locator) => body.evaluate(() => (globalThis as unknown as { editor: { view: { state: { doc: object } } } }).editor.view.state.doc.toString())
+
+test('⌘B is bold in the text of a page that asks for it, the left panel’s beside the text, and a command’s the person gave it to', async ({ page }) => {
+  const { doc, body } = await prose(page, 'tab')
+  await expect(doc.locator('.cm-gutters')).toHaveCount(0)
+  await ownSettings(page.context(), { preset: 'cmd' })
+  const left = panelButton(page, 'Left panel')
+  const bottom = panelButton(page, 'Bottom panel')
+  const [wasLeft, wasBottom] = [(await left.getAttribute('aria-pressed'))!, (await bottom.getAttribute('aria-pressed'))!]
+
+  const line = doc.locator('.cm-line', { hasText: 'After it' })
+  await line.click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Meta+b')
+  await expect.poll(() => typed(body)).toBe(TABLE.replace('After it', 'After it**'))
+  await expect(left).toHaveAttribute('aria-pressed', wasLeft)
+
+  await doc.getByLabel('Title').click()
+  await page.keyboard.press('Meta+b')
+  await expect(left).not.toHaveAttribute('aria-pressed', wasLeft)
+  await left.click()
+  await expect(left).toHaveAttribute('aria-pressed', wasLeft)
+  // A page's chord counts once until the keys were elsewhere, and a click on a button leaves them where they are in WebKit.
+  await left.focus()
+
+  // Given to a command while the page is open: it is that one's in the text too.
+  await ownSettings(page.context(), { commandKeys: { bottomPanel: { code: 'KeyB', ctrl: false, alt: false, shift: false, meta: true } } })
+  await line.click()
+  await page.keyboard.press('Meta+b')
+  await expect(bottom).not.toHaveAttribute('aria-pressed', wasBottom)
+  await expect(left).toHaveAttribute('aria-pressed', wasLeft)
+  expect(await typed(body)).toBe(TABLE.replace('After it', 'After it**'))
+})
+
+test('a note in a block drawn in place of lines has its number beside the block, and its place for the page to mark', async ({ page }) => {
+  const { doc, body } = await prose(page, 'overlay')
+  const over = page.locator('dialog.ovl[open]')
+  const block = doc.locator('.block')
+  await expect(block).toContainText('| Mail | done |')
+  const note = async (on: string, words: string) => {
+    // The click gives the text the keys: a page that takes them by itself is paused (ADR 0032).
+    await doc.locator('.cm-line', { hasText: 'Before it' }).click()
+    await expect(body).toBeFocused()
+    await body.evaluate((_, what) => {
+      const { view } = (globalThis as unknown as { editor: { view: { state: { doc: object }; dispatch(t: object): void } } }).editor
+      const from = view.state.doc.toString().indexOf(what)
+      view.dispatch({ selection: { anchor: from, head: from + what.length } })
+    }, on)
+    await over.getByRole('group', { name: 'Selected text' }).getByRole('button', { name: /^Add note/ }).click()
+    await expect(over.getByRole('group', { name: 'New note' }).getByRole('textbox')).toBeFocused()
+    // The words it is written on show, also in the block.
+    if (on !== 'After it') await expect(block.locator('mark[data-note="0"]')).toHaveText(on)
+    await page.keyboard.type(words)
+    await page.keyboard.press('Enter')
+    await expect(over.getByRole('group', { name: 'New note' })).toHaveCount(0)
+  }
+  await note('done', 'Since when?')
+  await note('After it', 'Say more')
+  await note('Name', 'Whose?')
+  await note('Status', 'Which?')
+  await note('Mail', 'Both?')
+  await expect(block.locator('mark')).toHaveText(['Name', 'Status', 'Mail', 'done'])
+  // Notes are numbered by where they are in the text.
+  await expect(block.locator('mark').nth(0)).toHaveAttribute('data-note', '1')
+  await expect(block.locator('mark').nth(1)).toHaveAttribute('data-note', '2')
+  const numbers = doc.locator('.al-notes button')
+  await expect(numbers).toHaveText(['1', '2', '3', '4', '5'])
+  // Beside the block, not beside the line after it.
+  const [b, one, two] = [(await block.boundingBox())!, (await numbers.nth(0).boundingBox())!, (await numbers.nth(4).boundingBox())!]
+  expect(one.y).toBeGreaterThanOrEqual(b.y - 1)
+  expect(one.y + one.height).toBeLessThanOrEqual(b.y + b.height + 1)
+  expect(two.y).toBeGreaterThanOrEqual(b.y + b.height)
+  // The block's four go into rows within it: in one row they would push the whole text aside.
+  const four = (await numbers.nth(3).boundingBox())!
+  expect(four.y).toBeGreaterThan(one.y)
+  expect(four.y + four.height).toBeLessThanOrEqual(b.y + b.height + 1)
+  expect((await doc.locator('.al-notes').boundingBox())!.width).toBeLessThanOrEqual(61)
+  await page.screenshot({ path: test.info().outputPath('notes-in-a-block.png') })
+  // Pressed, it shows its note, as one beside a line does.
+  await numbers.nth(0).click()
+  await expect(over.getByRole('complementary', { name: 'Notes' }).getByText('Whose?')).toBeVisible()
 })

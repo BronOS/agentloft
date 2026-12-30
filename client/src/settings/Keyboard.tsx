@@ -8,7 +8,7 @@ import { COMMANDS, type Command, type CommandId } from '@agentloft/sdk/commands.
 import { chord, conflicts, holderOf, keyOf, presetKey, show, TAKEN, type Where } from '@agentloft/sdk/keymap.ts'
 import { useState, type ReactNode } from 'react'
 import { useApp } from '../context.ts'
-import { where as current } from '../keys.ts'
+import { entryKeys, where as current } from '../keys.ts'
 import { setOwn, useOwn } from '../own.ts'
 import { navigate } from '../router.ts'
 import { Notice } from '../ui/kit.tsx'
@@ -116,7 +116,7 @@ export function whereFrom(s: Settings, own: Pick<ClientSettings, 'preset' | 'com
     preset: own.preset,
     otherPreset: base.mac ? PRESETS.other : PRESETS.mac,
     keys: own.commandKeys,
-    entries: s.newTabMenu.flatMap((e) => (e.shortcut ? [{ entry: e.id, shortcut: e.shortcut, scope: e.scope }] : [])),
+    entries: entryKeys(s.newTabMenu),
     overlay: 'none',
   }
 }

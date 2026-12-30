@@ -10,8 +10,8 @@ import { expect, test, type Page } from '@playwright/test'
 import type { FilesOpenParams, PluginId, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
-import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
-import { paneOf, signIn } from './pages.ts'
+import { ctrlKeysEverywhere, freshProject, open, panelButton, topTab } from './goals/layout-helpers.ts'
+import { ownSettings, paneOf, signIn } from './pages.ts'
 
 let daemon: Daemon
 test.beforeAll(async () => {
@@ -361,6 +361,20 @@ for (const scheme of ['light', 'dark'] as const)
       await expect(frame(page).getByRole('img', { name: 'mark.svg' })).toBeVisible()
       expect((await p.file('docs/third.svg')).id).toBeGreaterThan(0)
     })
+
+test('⌘B in the editor is the left panel’s, and its lines keep their numbers', async ({ page }) => {
+  const p = await project()
+  await at(page, p.id, (await p.file('src/webhooks/retry.ts')).id)
+  await ownSettings(page.context(), { preset: 'cmd' })
+  await expect(frame(page).locator('.cm-lineNumbers')).toContainText('5')
+  const left = panelButton(page, 'Left panel')
+  const was = (await left.getAttribute('aria-pressed'))!
+  await text(page).click()
+  await page.keyboard.press('Meta+b')
+  await expect(left).not.toHaveAttribute('aria-pressed', was)
+  await expect(saved(page)).toHaveText('')
+  expect(p.read('src/webhooks/retry.ts')).toBe(RETRY)
+})
 
 test('what is typed and not saved goes along to another opener and back', async ({ page }) => {
   const p = await project()

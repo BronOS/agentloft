@@ -4,15 +4,18 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { renderInApp } from '../../test/app.tsx'
 import data from '../../theme/themes.json'
-import { appKeys } from '@agentloft/sdk/keymap.ts'
+import { clientDefaults } from '@agentloft/sdk/client-settings.ts'
+import { appKeys, parse } from '@agentloft/sdk/keymap.ts'
 import { setWhere, where } from '../keys.ts'
+import { setOwn } from '../own.ts'
 import { HereContext, WinContext, type Win } from '../context.ts'
 import type { Actions } from '../main/actions.ts'
 import { BarSlots } from './BarSlot.tsx'
 import { pageSrc } from './ViewFrame.tsx'
 import { SendSplit, SendToAgent, type SplitSend } from '../agents/SendHost.tsx'
 import { Hosts } from './frames.ts'
-import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView, toldTab, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
+import { SETTINGS_VIEW_MAX, SETTINGS_VIEW_MIN, SettingsView } from './SettingsView.tsx'
+import { blobBase, clickEnds, CloseUnsaved, HostsContext, keysOf, pageTheme, toldTab, ViewHost, ViewLayer, windowPlacements } from './ViewHost.tsx'
 import { NO_PANEL_STATE } from '../main/panelStore.ts'
 
 afterEach(cleanup)
@@ -284,6 +287,15 @@ describe('the keys a view’s page keeps', () => {
     expect(keys.declared).toEqual([free])
     expect(keysOf(view(5)).declared).toEqual([])
   })
+
+  it('the key for bold only for an opener that writes, in a file that can be changed', () => {
+    const w = { ...where(), preset: 'cmd' as const, keys: {}, entries: [], plugins: [] }
+    const told = (write: boolean, typed: boolean) => 'bold' in keysOf(view(5, { file: { file: 3, generation: 1, write } }), false, typed, w)
+    expect(told(true, true)).toBe(true)
+    expect(told(true, false)).toBe(false)
+    expect(told(false, true)).toBe(false)
+    expect(keysOf(view(5), false, true, w)).not.toHaveProperty('bold')
+  })
 })
 
 /** Lets what a page posted on its port arrive. */
@@ -348,6 +360,32 @@ describe('a page and the window’s connection', () => {
     expect(document.querySelector('.vframe[data-placement="5"] iframe')).toBeNull()
     await act(async () => setClient('new'))
     expect(attaches(calls)).toBe(2)
+  })
+
+  it('a page hears at once that a New tab menu entry got or lost the key for bold', async () => {
+    const { hosts, update } = inWindow(both, {
+      views: [view(5, { file: { file: 3, generation: 1, write: true } })],
+      answer: (m) => (m === 'view.attach' ? ATTACH : {}),
+    })
+    act(() => {
+      setOwn({ ...clientDefaults(where().mac), preset: 'cmd' })
+      hosts.setFile(3, { generation: 1, name: 'a.md', readOnly: false, read: async () => ({ text: '' }), drawn: () => {} })
+    })
+    await act(async () => {})
+    const port = await pagePort(document.querySelector<HTMLIFrameElement>('.vframe[data-placement="5"] iframe')!, 'n1')
+    const got = heard(port)
+    const menu = (newTabMenu: unknown[]) => update((m) => ({ ...m, settings: { ...m.settings, newTabMenu } as typeof m.settings }))
+    const bold = () => got.findLast((x) => x.t === 'init' || x.t === 'keys')?.['bold']
+    await settle()
+    const B = parse('Meta+KeyB')
+    expect(bold()).toEqual(B)
+    menu([{ id: 'logs', shortcut: B, scope: { kind: 'all' } }])
+    await settle()
+    expect(bold()).toBeUndefined()
+    menu([])
+    await settle()
+    expect(bold()).toEqual(B)
+    port.close()
   })
 
   it('a post with its id is answered done, or with the daemon’s code and reason when refused; a request, with its re', async () => {

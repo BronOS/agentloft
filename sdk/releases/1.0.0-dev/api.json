@@ -7660,6 +7660,24 @@
           "readonly": true,
           "type": "string"
         },
+        "onBold": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "handler: () => boolean",
+                  "type": "() => boolean",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Registration"
+            }
+          ]
+        },
         "onBytesChange": {
           "kind": "method",
           "optional": false,
@@ -8853,6 +8871,38 @@
           "optional": false,
           "readonly": true,
           "type": "OpenFile"
+        },
+        "lineNumbers": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
+    "NotePlace": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": false,
+      "members": {
+        "from": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "number": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
+        },
+        "to": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "number"
         }
       }
     },
@@ -8876,6 +8926,23 @@
             }
           ],
           "returns": "Editor"
+        }
+      ]
+    },
+    "notesIn": {
+      "kind": "function",
+      "signatures": [
+        {
+          "typeParams": "",
+          "params": [
+            {
+              "text": "state: EditorState",
+              "type": "EditorState",
+              "optional": false,
+              "rest": false
+            }
+          ],
+          "returns": "readonly NotePlace[]"
         }
       ]
     }

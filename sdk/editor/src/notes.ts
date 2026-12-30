@@ -2,9 +2,10 @@
 // is selected, for core's own button and field (`view.file.takeNotes`).
 
 import { RangeSet, StateEffect, StateField, type EditorState, type Extension, type Text } from '@codemirror/state'
-import { Decoration, EditorView, GutterMarker, ViewPlugin, gutter, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, GutterMarker, ViewPlugin, gutter, type BlockInfo, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { MAX_QUOTE } from '../../view/src/taker.ts'
 import type { FileNote, FilePassage, NoteReports, OpenFile } from '../../view/src/types.ts'
+import type { NotePlace } from './api.ts'
 
 /** How long a note the person asked to see stands out, in milliseconds. */
 const FLASH = 900
@@ -122,19 +123,38 @@ export const marks = StateField.define<Marks>({
   provide: (f) => EditorView.decorations.from(f, (m) => m.drawn),
 })
 
+const places = new WeakMap<readonly Mark[], readonly NotePlace[]>()
+const NO_PLACES: readonly NotePlace[] = []
+
+/** Where the notes are, in the order of their text: the same list while it is the same (`notesIn` of api.ts). */
+export function placesIn(state: EditorState): readonly NotePlace[] {
+  const list = state.field(marks, false)?.list
+  if (list === undefined) return NO_PLACES
+  let at = places.get(list)
+  if (at === undefined) {
+    at = list.filter((m) => !m.gone).map(({ from, to, number }) => ({ from, to, number })).sort((a, b) => a.from - b.from || a.to - b.to)
+    places.set(list, at)
+  }
+  return at
+}
+
 class Numbers extends GutterMarker {
   readonly notes: readonly { id: number; number: number }[]
   readonly press: (id: number) => void
-  constructor(notes: readonly { id: number; number: number }[], press: (id: number) => void) {
+  /** Beside a drawn block, which gathers the notes of all its lines: they go into rows, or they would widen the gutter. */
+  readonly rows: boolean
+  constructor(notes: readonly { id: number; number: number }[], press: (id: number) => void, rows = false) {
     super()
     this.notes = notes
     this.press = press
+    this.rows = rows
   }
   override eq(other: Numbers) {
-    return this.notes.length === other.notes.length && this.notes.every((n, i) => n.id === other.notes[i]!.id && n.number === other.notes[i]!.number)
+    return this.rows === other.rows && this.notes.length === other.notes.length && this.notes.every((n, i) => n.id === other.notes[i]!.id && n.number === other.notes[i]!.number)
   }
   override toDOM() {
     const at = document.createElement('span')
+    if (this.rows) at.className = 'al-rows'
     for (const { id, number } of this.notes) {
       // The gutters are hidden from what reads the page, which has the notes' own list beside the text.
       const b = document.createElement('button')
@@ -151,14 +171,25 @@ class Numbers extends GutterMarker {
   }
 }
 
+/** The notes with a number that begin from `from` to `to`, by their numbers. */
+export function numbered(state: EditorState, from = 0, to = state.doc.length): Mark[] {
+  return state.field(marks).list.filter((m) => !m.gone && m.number !== 0 && m.from >= from && m.from <= to).sort((a, b) => a.number - b.number)
+}
+
 function numbers(state: EditorState, press: (id: number) => void): RangeSet<GutterMarker> {
-  const lines = new Map<number, { id: number; number: number }[]>()
-  for (const m of state.field(marks).list) {
-    if (m.gone || m.number === 0) continue
+  const lines = new Map<number, Mark[]>()
+  for (const m of numbered(state)) {
     const at = state.doc.lineAt(m.from).from
-    lines.set(at, [...(lines.get(at) ?? []), { id: m.id, number: m.number }])
+    lines.set(at, [...(lines.get(at) ?? []), m])
   }
-  return RangeSet.of([...lines].map(([at, notes]) => new Numbers(notes.toSorted((a, b) => a.number - b.number), press).range(at)), true)
+  return RangeSet.of([...lines].map(([at, notes]) => new Numbers(notes, press).range(at)), true)
+}
+
+/** Beside a block that is drawn in place of lines, the numbers of the notes in it. One drawn between two lines has none: they
+ * stand beside the lines. */
+function blockNumbers(state: EditorState, block: BlockInfo, press: (id: number) => void): GutterMarker | null {
+  const notes = block.length === 0 ? [] : numbered(state, block.from, block.to)
+  return notes.length === 0 ? null : new Numbers(notes, press, true)
 }
 
 /** The selection and the marks, told to the window as they change. */
@@ -249,7 +280,12 @@ export function takeNotes(v: EditorView, file: OpenFile, set: (e: Extension) => 
   const press = (id: number) => reports?.pressed(id)
   const parts: Extension = [
     marks,
-    gutter({ class: 'al-notes', markers: (w) => numbers(w.state, press), renderEmptyElements: false }),
+    gutter({
+      class: 'al-notes',
+      markers: (w) => numbers(w.state, press),
+      widgetMarker: (w, _, block) => blockNumbers(w.state, block, press),
+      renderEmptyElements: false,
+    }),
     ViewPlugin.define((w) => new Teller(w, () => reports)),
   ]
   const draw = () => {

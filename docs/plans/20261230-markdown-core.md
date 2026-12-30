@@ -159,18 +159,19 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
   `client/src/plugins/frameKeys.test.ts`, `client/src/plugins/ViewHost.tsx`, `client/e2e/{files-editor,files-beside}.spec.ts`,
   `sdk/plugin-api/api.json`, `sdk/releases/1.0.0-dev/`
 
-- [ ] `createEditor(…, { lineNumbers: false })` leaves the numbers and the active line's gutter out; a plugin that wants them at times adds
+- [x] `createEditor(…, { lineNumbers: false })` leaves the numbers and the active line's gutter out; a plugin that wants them at times adds
       CodeMirror's own (`view.lineNumbers` of `editor.js`)
-- [ ] `notesIn(state)` gives out where the notes are (from, to, number; never what they say), and a block drawn in place of lines gets the numbers of
+- [x] `notesIn(state)` gives out where the notes are (from, to, number; never what they say), and a block drawn in place of lines gets the numbers of
       the notes in it (`widgetMarker` of the gutter)
-- [ ] the window tells a page of a `write` opener which chord is bold's: `Meta+KeyB`, only while the left panel has it by its
+- [x] the window tells a page of a `write` opener which chord is bold's: `Meta+KeyB`, only while the left panel has it by its
       preset (`holderOf`, `presetKey` in `sdk/src/keymap.ts`; `appKeys` gives chords without commands); never when the person gave that key
       to a command themselves (ADR 0078), and to no other page
-- [ ] the page: for that chord ask `onBold`'s handler; true ends it there, false or no handler hands it to the app as before
-- [ ] tests: a table of scheme, own key, opener with and without `write`; the spec: ⌘B in the text reaches the page, beside the text
+- [x] ➕ the window tells an open page again when its keys change, so a key the person gives away is that command's at once
+- [x] the page: for that chord ask `onBold`'s handler; true ends it there, false or no handler hands it to the app as before
+- [x] tests: a table of scheme, own key, opener with and without `write`; the spec: ⌘B in the text reaches the page, beside the text
       the left panel closes, in the bundled editor nothing changed; a note
       in a drawn block shows its number
-- [ ] green before task 5
+- [x] green before task 5
 
 ### Task 5: Verify acceptance criteria [model: sonnet]
 

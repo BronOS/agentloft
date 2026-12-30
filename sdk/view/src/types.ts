@@ -241,6 +241,14 @@ export interface OpenFile {
    */
   savePicture(bytes: Uint8Array, name: string): Promise<string>
   /**
+   * The person pressed Cmd+B where the app has that key too, for its left panel: it is bold while they type in a text and the
+   * app's everywhere else. Return `true` when the page used it; else the app gets it. The newest handler is asked first, once
+   * for a key held down. Only for a file that can be changed here, and never when the person gave the key to a command
+   * themselves. Where the app leaves the key alone (Ctrl+B under its other schemes) it is not told here: it reaches your
+   * page as any other does, so bind it in your editor as well.
+   */
+  onBold(handler: () => boolean): Registration
+  /**
    * What an earlier page of this very pane gave `keep`, `undefined` when none did: a page is loaded anew when the connection
    * comes back, and has no storage of its own. It lives in this window for as long as the pane shows this file.
    */

@@ -321,6 +321,78 @@ describe('the page module', () => {
     only.close()
   })
 
+  const B = { code: 'KeyB', ctrl: false, alt: false, shift: false, meta: true }
+  const press = { code: 'KeyB', key: 'b', metaKey: true }
+  const bolds = async (keys: object = { bold: B }) => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.md', readOnly: false }, keys: { app: [B], declared: [], ...keys } })
+    return h
+  }
+
+  it('the_key_for_bold_is_the_page_s_when_it_uses_it_and_else_the_app_s', async () => {
+    const h = await bolds()
+    const app = { t: 'key', chord: B }
+    assert.equal(h.key(press).prevented, true)
+    assert.deepEqual(await h.next(), app, 'nobody asked for it')
+    let typing = true
+    const asked: string[] = []
+    const first = h.view.file!.onBold(() => (asked.push('first'), typing))
+    const then = h.view.file!.onBold(() => (asked.push('then'), false))
+    assert.equal(h.key(press).prevented, true, 'also for the browser, which has a bold of its own')
+    // Held down: once, and the app gets none of it.
+    h.key({ ...press, repeat: true } as never)
+    await settle()
+    assert.deepEqual([asked, h.pending()], [['then', 'first'], 0])
+    typing = false
+    h.key(press)
+    assert.deepEqual(await h.next(), app)
+    assert.equal(asked.length, 4)
+    // The app's other keys are asked of nobody, and nor is one like it.
+    h.key({ ...press, altKey: true })
+    typing = true
+    then.dispose()
+    first.dispose()
+    h.key(press)
+    assert.deepEqual(await h.next(), app)
+    assert.equal(asked.length, 4)
+    h.close()
+  })
+
+  it('a_handler_for_bold_that_throws_did_not_use_the_key', async (t) => {
+    const h = await bolds()
+    const later: (() => void)[] = []
+    h.view.file!.onBold(() => {
+      throw new Error('no editor yet')
+    })
+    const tick = t.mock.method(globalThis, 'queueMicrotask', (fn: () => void) => void later.push(fn))
+    const pressed = h.key(press)
+    tick.mock.restore()
+    assert.equal(pressed.prevented, true, 'not the browser’s either')
+    assert.deepEqual(await h.next(), { t: 'key', chord: B })
+    assert.throws(() => later.forEach((fn) => fn()), /no editor yet/, 'reported later')
+    h.close()
+  })
+
+  it('a_page_that_is_not_told_the_key_for_bold_never_has_it', async () => {
+    const h = await bolds({})
+    let asked = 0
+    h.view.file!.onBold(() => (asked++, true))
+    h.key(press)
+    assert.deepEqual(await h.next(), { t: 'key', chord: B })
+    // Told while it is open, and taken away again when the person gives it to a command.
+    h.send({ t: 'keys', app: [B], declared: [], bold: B })
+    await settle()
+    h.key(press)
+    await settle()
+    assert.deepEqual([asked, h.pending()], [1, 0])
+    h.send({ t: 'keys', app: [B], declared: [] })
+    await settle()
+    h.key(press)
+    assert.deepEqual(await h.next(), { t: 'key', chord: B })
+    assert.equal(asked, 1)
+    h.close()
+  })
+
   it('an_edit_needs_a_text_it_is_based_on_and_a_file_that_may_change', async () => {
     const h = harness()
     await ready(h, { ...INIT, host: 'file', file: { name: 'a.txt', readOnly: false } })

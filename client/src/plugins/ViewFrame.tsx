@@ -10,6 +10,7 @@ import { Icon, Notice } from '../ui/kit.tsx'
 import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
 import { openChannel, type EffectAct, type Channel, type HostSize, type Init, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
+import type { PageKeys } from './frameKeys.ts'
 import { ACTIVE_MS } from './gesture.ts'
 import { inFile, type NotesPage, type PageEdits, type PageFile, type PageNear, type PageNotes, type Passage, type TakesNotes, type TextPassage } from './pageFile.ts'
 
@@ -67,7 +68,7 @@ export interface ViewFrameProps {
   host: HostSize
   theme: PageTheme
   /** The app's keys and the ones the plugin declared, for the page to forward what it does not use. */
-  keys: { app: Shortcut[]; declared: Shortcut[] }
+  keys: PageKeys
   blob: string
   /** The file it shows, in a file's pane. */
   file?: PageFile
@@ -530,6 +531,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   useEffect(() => {
     if (ready) channel.current?.send({ t: 'theme', ...theme })
   }, [ready, theme])
+  // The person may change their keys, or move the file to an overlay, while its page is there.
+  const keys = JSON.stringify(p.keys)
+  useEffect(() => {
+    if (ready) channel.current?.send({ t: 'keys', ...(JSON.parse(keys) as PageKeys) })
+  }, [ready, keys])
   const down = p.backend !== 'up'
   useEffect(() => {
     if (ready) channel.current?.send({ t: 'state', backend: down ? 'down' : 'up' })
