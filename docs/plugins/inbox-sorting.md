@@ -21,7 +21,8 @@ and checks of `inbox-feed.md` hold here too: ids, revs, times, clean text, `was`
 | `again` | nothing | `null`: tries now what waits, for the person's click on "Try now" |
 
 **`describe`**: `groups` is `[{ id, name }]` in the order Inbox shows them, 1 to 20; `id` as an item's, at most 32 characters, `name` at most 60. **The
-first group is what needs the person now**: the number on Inbox's icon counts it. A `sync` follows when any of it changes.
+first group is what needs the person now**: the number on Inbox's icon counts it. **The last of three or more is
+everything else**: Inbox shows it closed until the person opens it. A `sync` follows when any of it changes.
 How many it marked read today, or would mark, Inbox counts from the verdicts' `mark`.
 
 **The state** is `{ state, text, at }`: `ok`; `setup` when the person has something to set first; `error` when it cannot sort just now. `text` is one line for
@@ -52,6 +53,8 @@ read. `note` is at most 500 characters. It holds for this `rev`, at once; what t
 the person's correction.
 
 Both are refused with `notFound` when the item is gone and with `changed` when it has another `rev` by now.
+`wrong` is refused with `noGroup` when the group is not there any more, `undo` with `nothing` when there is nothing to take back. Inbox shows
+words of its own for each.
 
 ## Events
 
