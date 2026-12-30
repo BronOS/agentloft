@@ -17,6 +17,12 @@ describe('successorOf', () => {
     expect(successorOf(l, 5, {})).toBe(2)
     expect(successorOf(layoutOf(pane(1)), 1, {})).toBeNull()
   })
+  it('the tab the person came from, wherever it is; in a group, one of its members first', () => {
+    expect(successorOf(l, 5, {}, ['t5', 't9', 't1'])).toBe(1)
+    expect(successorOf(l, 1, {}, ['t1', 't4', 't5'])).toBe(4)
+    expect(successorOf(l, 3, {}, ['t3', 't1', 't2'])).toBe(2)
+    expect(successorOf(l, 3, {}, ['t3', 't1'])).toBe(4)
+  })
   it('in a split: another pane of it', () => {
     const s = layoutOf({ kind: 'split', id: 's', axis: 'row', children: [pane(1), pane(2)] }, pane(3))
     expect(successorOf(s, 1, {})).toBe(2)

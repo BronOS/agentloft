@@ -60,7 +60,7 @@ test('closing tabs: the x, a middle click, the confirm for a running command, an
   await expect(page.getByRole('main', { name: 't3' })).toBeVisible()
 })
 
-test('when the shown tab closes elsewhere, the next one is shown, without the keys', async ({ page }) => {
+test('when the shown tab closes elsewhere, the one the person came from is shown, without the keys', async ({ page }) => {
   const owner = await daemon.owner()
   const project = (await owner.call('state.sync', {})).projects[0]!.id
   const open = async (title: string) =>
@@ -69,6 +69,8 @@ test('when the shown tab closes elsewhere, the next one is shown, without the ke
   const second = await open('a2')
   await open('a3')
   await signIn(page, daemon)
+  await page.goto(`${daemon.url}/p/${project}/t/${second}`)
+  await expect(page.getByRole('main', { name: 'a2' })).toBeVisible()
   await page.goto(`${daemon.url}/p/${project}/t/${first}`)
   await expect(page.getByRole('main').locator('.xterm')).toBeVisible()
   const shownTitle = await page.getByRole('main').getAttribute('aria-label')
@@ -91,7 +93,7 @@ test('when the shown tab closes elsewhere, the next one is shown, without the ke
   await expect(page.getByRole('main').locator('.xterm')).toContainText('moved-42')
 })
 
-test('a shell that exits closes its tab whatever its status (the default), and the next tab takes the keys; a failed command stays', async ({ page }) => {
+test('a shell that exits closes its tab whatever its status (the default), and the tab the person came from takes the keys; a failed command stays', async ({ page }) => {
   const owner = await daemon.owner()
   const project = (await owner.call('state.sync', {})).projects[0]!.id
   const open = async (title: string, argv?: string[]) =>
@@ -109,6 +111,8 @@ test('a shell that exits closes its tab whatever its status (the default), and t
   const failed = await open('b3', ['sh', '-c', 'echo broke; exit 3'])
   await signIn(page, daemon)
 
+  await page.goto(`${daemon.url}/p/${project}/t/${next}`)
+  await expect(page.getByRole('main', { name: 'b2' })).toBeVisible()
   await page.goto(`${daemon.url}/p/${project}/t/${shell}`)
   const keys = page.getByRole('main').locator('textarea.xterm-helper-textarea')
   await page.getByRole('main').locator('.xterm').click()

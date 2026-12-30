@@ -50,7 +50,8 @@ import { coversAll, createPanelStore, NO_PANEL_STATE, overCentre, type PanelStor
 import { listsOf, sideOf } from './shown.ts'
 import { loadRestore, type Restore } from './sizes.ts'
 import { useViewState } from './TabRow.tsx'
-import { guestSelection, openProjects, selection, successorOf, viewName } from './tabs.ts'
+import { guestSelection, leaves, openProjects, selection, successorOf, viewName } from './tabs.ts'
+import { inRow, shownBy, trailOf, wentTo } from './trail.ts'
 import { giveBack, uncover } from './covered.ts'
 
 const EMPTY: Layout = { main: [], left: [], right: [], bottom: [], overlays: [], slots: [] }
@@ -86,11 +87,15 @@ function viewOf(first: Layout, start: number | null, restore?: Restore): { view:
   }
 }
 
-export function Main({ route }: { route: { project?: string; terminal?: number; view?: number; web?: number; room?: number; file?: number } }) {
+export function Main({ route: asked }: { route: { project?: string; terminal?: number; view?: number; web?: number; room?: number; file?: number } }) {
   const app = useApp()
   const { session, model, guest } = app
   const agents = useAgents()
   // A guest sees the one project shared with it, whether or not the host has it open.
+  const askedProject = guest ? null : selection(model, asked).project
+  const askedLayout = askedProject && model.layouts[askedProject.id]?.layout
+  // The address may name no tab (a window that opens), or one that is gone: the person is back where they were before.
+  const route = askedProject && askedLayout ? { project: askedProject.id, ...shownBy(asked, askedLayout, trailOf(askedProject.id, guest)) } : asked
   const { project, tab } = guest ? guestSelection(model, route.terminal, route.view, route.web, route.file) : selection(model, route)
   const tabs = useMemo(() => (project ? (model.tabs[project.id] ?? []) : []), [project, model.tabs])
   const layout = (project && model.layouts[project.id]?.layout) || EMPTY
@@ -123,10 +128,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   /** Shows an open file's tab. */
   const goFile = (p: string, file: number) => navigate(guest ? { page: 'guest', file } : { page: 'main', project: p, file })
 
-  /** A tab this page just opened and switched to, and the tab the person was on: if the new tab closes by itself
-   * before the person goes anywhere else (a command that exits at once), the view goes back there. */
-  const cameFrom = useRef<{ opened: number; from: number } | null>(null)
-
   /** Whether a panel holds this pane. */
   const inPanel = (projectId: string, leaf: Leaf): boolean => {
     const { model: m } = now.current
@@ -135,7 +136,6 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   /** Puts a tab on show, with the keys going to it unless they stay where they are. */
   const show = (projectId: string, leaf: Leaf, keys: boolean) => {
-    cameFrom.current = null
     // One of a panel is shown there, too.
     if (inPanel(projectId, leaf)) panelsOf(projectId).show(leafKey(leaf))
     if (typeof leaf === 'number') {
@@ -175,11 +175,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   useEffect(() => {
     if (seen.current.now !== layout) seen.current = { now: layout, was: seen.current.now }
   }, [layout])
-  /** What takes a terminal's place in the tab row: its group's or split's next member, else the previous, else the
-   * next tab, else the previous (the view's own rule, so the address follows what the view shows). */
+  /** What takes a terminal's place in the tab row: the tab the person came from, else its neighbour (`successorOf`). */
   const placeOf = (terminal: number): Leaf | null => {
     const { now: l, was } = seen.current
-    return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current)
+    const p = now.current.project
+    const came = p ? trailOf(p.id, guest).filter((key) => l.main.some((t) => leaves(t).some((x) => leafKey(x) === key))) : []
+    return successorOf(topOf(l, terminal) ? l : was, terminal, shownNow.current, came)
   }
 
   // What the actions read when they run: the window as it is then, not as it was drawn.
@@ -190,13 +191,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
 
   /** A terminal this window opened and has not yet seen placed: it gets the address once the layout puts it in the
    * tab row, and is let go once the layout puts it anywhere else. */
-  const waiting = useRef<{ terminal: number; project: string; from: number | null } | null>(null)
+  const waiting = useRef<{ terminal: number; project: string } | null>(null)
   const placedNow = (l: Layout) => {
     const w = waiting.current
     if (!w) return
     if (topOf(l, w.terminal)) {
       waiting.current = null
-      cameFrom.current = w.from !== null ? { opened: w.terminal, from: w.from } : null
       uncover(panelStore.current)
       now.current.go(w.project, w.terminal)
       focusTerminal(w.terminal)
@@ -211,9 +211,9 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   }
   /** The terminal of the person's command for a file: shown where it is, whatever new tabs do. */
   const showCommand = (terminal: number) => {
-    const { project: p, tab: from } = now.current
+    const { project: p } = now.current
     if (!p) return
-    waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
+    waiting.current = { terminal, project: p.id }
     placedNow(seen.current.now)
   }
   const commandNow = useRef(showCommand)
@@ -334,12 +334,12 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     ask: askDialog,
     panels: () => panelStore.current,
     opened: (terminal) => {
-      const { project: p, tab: from, model: m } = now.current
+      const { project: p, model: m } = now.current
       setFresh(terminal)
       if (!p || !(m.settings?.switchToOpened ?? true)) return
       // Only a terminal placed in the tab row gets the address; one opened into a panel or an overlay stays there.
       // The layout that places it may come before or after the open's answer.
-      waiting.current = { terminal, project: p.id, from: from?.terminal ?? null }
+      waiting.current = { terminal, project: p.id }
       placedNow(seen.current.now)
     },
     openedCommand: (terminal) => {
@@ -422,24 +422,22 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   )
 
   // The tab on screen went away without a close from here (its program exited and the tab closes then, or another
-  // window closed it): the next tab below, else above, is shown in its place. The keys are the focus controller's: they
+  // window closed it): the tab the person came from is shown in its place, else a neighbour. The keys are the focus controller's: they
   // follow only when the program ended by itself; closed from elsewhere, they stay off until a person's act.
   const before = useRef({ project: project?.id, tabs, shown: tab?.terminal })
   useEffect(() => {
     const { project: then, tabs: was, shown } = before.current
     before.current = { project: project?.id, tabs, shown: tab?.terminal }
-    // The person moved on from the tab just opened: its closing no longer means going back.
-    if (cameFrom.current && tab && tab.terminal !== cameFrom.current.opened && shown === cameFrom.current.opened && tabs.some((t) => t.terminal === shown))
-      cameFrom.current = null
     if (project && then === project.id && shown !== undefined && !tabs.some((t) => t.terminal === shown)) {
       const at = was.findIndex((t) => t.terminal === shown)
       const still = (t: TabInfo) => tabs.some((x) => x.terminal === t.terminal)
-      const back = cameFrom.current?.opened === shown ? tabs.find((t) => t.terminal === cameFrom.current?.from) : undefined
-      const inRow = placeOf(shown)
-      const next = back ?? tabs.find((t) => t.terminal === inRow) ?? was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
+      const place = placeOf(shown)
+      const lone = place !== null && typeof place !== 'number' && inRow(layout, place) ? place : null
+      const next = lone ? undefined : tabs.find((t) => t.terminal === place) ?? was.slice(at + 1).find(still) ?? was.slice(0, Math.max(at, 0)).toReversed().find(still)
       const gone = was[at]
       const closed = gone?.state.kind === 'exited' ? gone.state.closed : null
-      if (next) go(project.id, next.terminal)
+      if (lone) show(project.id, lone, false)
+      else if (next) go(project.id, next.terminal)
       focus.ended(shown, next?.terminal ?? null, closed)
     }
   })
@@ -460,16 +458,16 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
   const routeRoom = tab ? undefined : route.room
   const routeFile = tab ? undefined : route.file
 
-  // The file on show left the tab row (closed here or elsewhere, moved out of it): the next tab takes its place, as a
+  // The file on show left the tab row (closed here or elsewhere, moved out of it): another tab takes its place, as a
   // terminal's does, with the keys only when this window's person closed it.
-  const fileBefore = useRef({ project: projectId, file: route.file, layout })
+  const fileBefore = useRef({ project: projectId, file: asked.file, layout })
   useEffect(() => {
     const was = fileBefore.current
-    fileBefore.current = { project: projectId, file: route.file, layout }
-    if (!projectId || was.project !== projectId || was.file === undefined || was.file !== route.file) return
+    fileBefore.current = { project: projectId, file: asked.file, layout }
+    if (!projectId || was.project !== projectId || was.file === undefined || was.file !== asked.file) return
     if (!topOfFile(was.layout, was.file) || topOfFile(layout, was.file)) return
     const here = filesClosing.delete(was.file)
-    const next = successorOf(was.layout, { file: was.file }, viewed.view.shown)
+    const next = successorOf(was.layout, { file: was.file }, viewed.view.shown, trailOf(projectId, guest))
     if (next === null) return go(projectId)
     if (here) return now.current.giveWay(projectId, next)
     if (typeof next === 'number') go(projectId, next)
@@ -490,6 +488,13 @@ export function Main({ route }: { route: { project?: string; terminal?: number; 
     else if (routeFile !== undefined) viewed.view.showFile(routeFile)
     else if (routeView !== undefined) viewed.view.showView(routeView)
   }, [viewed, address, tab, routeView, routePage, routeRoom, routeFile])
+
+  // Where the person is, for the way back. Not while the address names a tab that is gone: what is drawn then is on its way.
+  useEffect(() => {
+    if (currentRoute() !== address || !projectId) return
+    const at: Leaf | null = tab ? tab.terminal : routePage !== undefined ? { page: routePage } : routeRoom !== undefined ? { room: routeRoom } : routeFile !== undefined ? { file: routeFile } : routeView !== undefined ? { view: routeView } : null
+    if (at !== null && inRow(layout, at)) wentTo(projectId, at, guest)
+  })
 
   const handlers = useRef<CommandHandlers>(NONE)
   const byKey = useRef<(entry: string) => void>(() => {})

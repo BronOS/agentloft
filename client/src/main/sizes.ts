@@ -16,8 +16,9 @@ export type Restore = { shown: Record<NodeId, string>; focused: number | null }
 
 /** `pinned`: the panels that stay beside the centre whatever the room. `on`: what each panel shows, or comes back with, the one shown longest first. `shares`: the part of its panel each
  * thing takes beside others. Both by the things' keys (shown.ts). `known`: the plugins' views in the panels that were on show
- * or came before this browser looked; one that is not named is marked as new. Absent until this browser kept it. */
-type Saved = { known?: string[]; sizes: Record<string, number>; restore?: Restore; told: number[]; hidden: string[]; pinned: string[]; on: Record<string, string[]>; shares: Record<string, number> }
+ * or came before this browser looked; one that is not named is marked as new. Absent until this browser kept it. `trail`: the
+ * tabs the person was on, the latest first (trail.ts). */
+type Saved = { trail?: string[]; known?: string[]; sizes: Record<string, number>; restore?: Restore; told: number[]; hidden: string[]; pinned: string[]; on: Record<string, string[]>; shares: Record<string, number> }
 
 /** This browser's storage; null where there is none (or it may not be used): then nothing outlives the page. */
 export function browserStore(): KeyStore | null {
@@ -47,6 +48,7 @@ function read(store: KeyStore | null, project: ProjectId): Saved {
   if (Array.isArray(raw.told)) out.told = raw.told.filter((t): t is number => Number.isInteger(t))
   if (Array.isArray(raw.hidden)) out.hidden = raw.hidden.filter((h): h is string => typeof h === 'string')
   if (Array.isArray(raw.pinned)) out.pinned = raw.pinned.filter((h): h is string => typeof h === 'string')
+  if (Array.isArray(raw.trail)) out.trail = raw.trail.filter((k): k is string => typeof k === 'string')
   if (Array.isArray(raw.known)) out.known = raw.known.filter((k): k is string => typeof k === 'string')
   if (isRecord(raw.on)) for (const [side, keys] of Object.entries(raw.on)) if (Array.isArray(keys)) out.on[side] = keys.filter((k): k is string => typeof k === 'string')
   if (isRecord(raw.shares)) for (const [k, v] of Object.entries(raw.shares)) if (typeof v === 'number' && v > 0 && v <= 1) out.shares[k] = v
@@ -101,6 +103,15 @@ export function loadRestore(project: ProjectId, store: KeyStore | null = browser
 
 export function saveRestore(project: ProjectId, r: Restore, store: KeyStore | null = browserStore()): void {
   write(store, project, (s) => ({ ...s, restore: { shown: { ...r.shown }, focused: r.focused } }))
+}
+
+/** The tabs the person was on in this project, the latest first (trail.ts). */
+export function loadTrail(project: ProjectId, store: KeyStore | null = browserStore()): readonly string[] {
+  return read(store, project).trail ?? []
+}
+
+export function saveTrail(project: ProjectId, trail: readonly string[], store: KeyStore | null = browserStore()): void {
+  write(store, project, (s) => ({ ...s, trail: [...trail] }))
 }
 
 /** What the panels showed: `hidden`, the ones ("bottom", "right") this device's person hid (one that holds something shows

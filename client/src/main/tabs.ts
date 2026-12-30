@@ -216,11 +216,21 @@ export function focusedPane(t: Top, view: Pick<ClientView, 'shown' | 'focused'>)
   return view.focused !== null && panes(t).includes(view.focused) ? view.focused : drawnPane(t, view.shown)
 }
 
+/** The latest of `came` (keys, the latest first) that `among` holds. */
+export function latest(came: readonly string[], among: readonly Leaf[]): Leaf | null {
+  for (const key of came) {
+    const leaf = among.find((l) => leafKey(l) === key)
+    if (leaf !== undefined) return leaf
+  }
+  return null
+}
+
 /**
- * What takes a pane's place when it goes, in layout `l` as it was: in a group or split, its next member, else the
- * previous one; a plain tab, the next tab, else the previous. Null when nothing is left, or it was not in the tab row.
+ * What takes a pane's place when it goes, in layout `l` as it was: the one the person was on before it (`came`, the latest
+ * first), in its own group first. With none of those left: in a group or split, its next member, else the previous one; a
+ * plain tab, the next tab, else the previous. Null when nothing is left, or it was not in the tab row.
  */
-export function successorOf(l: Layout, gone: Leaf, shown: Readonly<Record<string, string>>): Leaf | null {
+export function successorOf(l: Layout, gone: Leaf, shown: Readonly<Record<string, string>>, came: readonly string[] = []): Leaf | null {
   const key = leafKey(gone)
   const holds = (t: Top | Item) => leaves(t).some((x) => leafKey(x) === key)
   const at = l.main.findIndex(holds)
@@ -233,9 +243,13 @@ export function successorOf(l: Layout, gone: Leaf, shown: Readonly<Record<string
     // A member that is a split keeps its other panes.
     const rest = leaves(self).filter((p) => leafKey(p) !== key)
     if (rest.length) return rest[0]!
+    const back = latest(came, kids.filter((k) => k !== self).flatMap(leaves))
+    if (back !== null) return back
     const next = kids[i + 1] ?? kids[i - 1]
     if (next) return drawnPane(next, shown)
   }
+  const back = latest(came, l.main.filter((t) => t !== top).flatMap(leaves))
+  if (back !== null) return back
   const next = l.main[at + 1] ?? l.main[at - 1]
   return next ? drawnPane(next, shown) : null
 }
