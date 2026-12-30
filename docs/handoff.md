@@ -26,6 +26,10 @@ By Oleg's decision the tests were stopped for the release. On the merged code pa
 protocol's, clippy. NOT run on it: the daemon's (they passed on the keychain branch before the merge), `aloft`'s, and Playwright; two tests of
 `client/e2e/ask-before-close.spec.ts` failed in a run whose daemon had not been rebuilt, and were not run again.
 
+Released on 2026-12-29, on GitHub and Homebrew: the Linux packages from the release job (cancelled then, waiting for a Mac), the Mac's
+package and app from the owner's Mac, accepted by Apple and checked from the `.dmg`. The real install and update (`--service`) was not run.
+`scripts/check-app` can end with 1 after "good": its clean-up races with the app that is closing.
+
 ## 0.7.0: a plugin's command goes on as the caller's own
 
 Oleg asked for it on 2026-12-29, for Vault: an agent runs `gh` with a token that it is not handed.
