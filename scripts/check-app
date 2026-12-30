@@ -36,7 +36,9 @@ done
 
 # The window: on throwaway data, the app finds the daemon there and shows its page.
 mkdir -m 700 "$dir/data" "$dir/home"
-own() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME AGENTLOFT_DATA_DIR="$dir/data" HOME="$dir/home" "$@"; }
+# Run with `&` only: `exec`, so that $! is the program itself and not a shell around it, which would leave it running.
+# No token of the tab this may be run in: a daemon and an app on other data do not know it.
+own() { exec env -u AGENTLOFT_TOKEN -u XDG_CONFIG_HOME -u XDG_DATA_HOME AGENTLOFT_DATA_DIR="$dir/data" HOME="$dir/home" "$@"; }
 own "$rel/agentloft-daemon" --port 0 >"$dir/daemon.log" 2>&1 &
 pids+=($!)
 port=""

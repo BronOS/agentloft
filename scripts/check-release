@@ -15,6 +15,8 @@ fail() { echo "check-release: $1" >&2; cat "$dir/log" >&2 2>/dev/null || true; e
 
 tar -xzf "$package" -C "$dir"
 mkdir -m 700 "$dir/data" "$dir/home"
+# The token of the agentloft tab this may be run in: the new daemon does not know it.
+unset AGENTLOFT_TOKEN
 export AGENTLOFT_DATA_DIR="$dir/data" HOME="$dir/home"
 at="$dir/agentloft"
 
