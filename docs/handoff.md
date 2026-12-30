@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-30, 0.11.1: the microphone in tabs)
+# Handoff: what is next (2026-12-30, 0.11.2: updates of plugins, and what tabs may ask macOS for)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -17,7 +17,10 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
 
-## In `main`, for the next release
+## 0.11.2: updates of plugins, and what tabs may ask macOS for
+
+A newer version in the index is said in Settings › Plugins (a notice with Update…, a badge) and in Discover; Check for updates reads the index now,
+and the daemon does so five minutes after its start and daily. What is new is read from the plugin's own manifest, in the approval.
 
 A program in a tab can ask macOS for what it can in iTerm: other apps (`osascript`), the camera, contacts, calendars, reminders, photos,
 the location, speech, Bluetooth (`daemon/entitlements.plist`, texts in `daemon/Info.plist`). macOS asks once for each and the answer is
