@@ -236,6 +236,33 @@ await ctx.files.ownChanged(key)    // it changed by another way than `write`, or
 - Texts up to 512 KiB can be changed, files up to 16 MiB open. The bar says your plugin's name and `within`.
 - It is in no file, log or draft of agentloft's, and no agent, guest or command of the person's gets it. The plugin that opens it does.
 
+### A server of the person's
+
+A model server or another service at home has an address only the person knows, and a plugin reaches no private address by itself.
+Declare a `server` setting and name it in `net`:
+
+```jsonc
+"capabilities": { "net": ["$setting:model"] },
+"contributes": { "settings": { "fields": [
+  { "key": "model", "type": "server", "label": "Model server" },
+  { "key": "apiKey", "type": "secret", "label": "API key" }
+] } }
+```
+
+The person types the address on your settings page (`http://studio.local:8080/v1`), and agentloft asks before it saves it. Then:
+
+```ts
+const r = await ctx.net.server('model', { path: 'chat/completions', json: { model, messages }, bearer: 'apiKey' })
+const answer = JSON.parse(new TextDecoder().decode(r.bytes))
+```
+
+- The daemon makes the request (ADR 0076): a `GET`, or a `POST` with `json`, under the saved address and nowhere else. A redirect comes
+  back as the answer. Your backend's own `fetch` does not reach the server.
+- `bearer` names a `secret` setting, sent as `Authorization: Bearer`. While it is empty, nothing is sent.
+- 2 minutes, 4 requests at once, 900 KiB sent, 16 MiB received.
+- `notSet`: no address is saved yet. `badPath`: the path leaves the address. `ownPort`: it is agentloft itself. `failed`: nothing answered.
+- Never in answer to a guest. A `server` is not a field of a `list`.
+
 ### Another plugin's services
 
 A service is a named contract: one plugin `provides` it, others name it in `uses` (the project's pick answers) or in

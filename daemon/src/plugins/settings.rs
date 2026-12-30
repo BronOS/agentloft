@@ -35,6 +35,8 @@ pub enum GrantKind {
     FolderWrite,
     Program,
     Host,
+    /// One server, by its origin (`http://10.0.0.5:8080`), also on the person's own network.
+    Server,
 }
 
 impl GrantKind {
@@ -44,6 +46,7 @@ impl GrantKind {
             GrantKind::FolderWrite => "folderWrite",
             GrantKind::Program => "program",
             GrantKind::Host => "host",
+            GrantKind::Server => "server",
         }
     }
 
@@ -53,6 +56,7 @@ impl GrantKind {
             "folderWrite" => GrantKind::FolderWrite,
             "program" => GrantKind::Program,
             "host" => GrantKind::Host,
+            "server" => GrantKind::Server,
             _ => return None,
         })
     }
@@ -192,6 +196,11 @@ fn check_in(field: &Field, value: &Value, home: Option<&Path>) -> Result<Value, 
             };
             Ok(Value::String(s.to_ascii_lowercase()))
         }
+        FieldType::Server => match value.as_str().map(super::server::address) {
+            Some(Ok(a)) => Ok(Value::String(a.shown())),
+            Some(Err(why)) => bad(format!("{label}: {why}")),
+            None => bad(format!("{label} takes an address")),
+        },
         FieldType::List => {
             let Some(items) = value.as_array() else { return bad(format!("{label} takes a list")) };
             let max = field.max_items.map_or(MAX_ITEMS, |m| (m as usize).min(MAX_ITEMS));
@@ -299,6 +308,11 @@ pub fn grants_of(field: &Field, value: &Value) -> Vec<Grant> {
         FieldType::Host => {
             if let Some(s) = value.as_str() {
                 push(GrantKind::Host, s);
+            }
+        }
+        FieldType::Server => {
+            if let Some(a) = value.as_str().and_then(|s| super::server::address(s).ok()) {
+                push(GrantKind::Server, &a.origin());
             }
         }
         FieldType::List => {

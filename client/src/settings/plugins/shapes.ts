@@ -24,7 +24,7 @@ export type PluginId = string
 
 
 /** The field types that widen what a plugin may do: saving one is a grant. */
-export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host', 'argv'])
+export const GRANT_TYPES: ReadonlySet<Field['type']> = new Set(['folder', 'program', 'host', 'server', 'argv'])
 
 /** What the screens ask the daemon. `approval`: the system dialog's answer in the desktop app. */
 export interface PluginApi {

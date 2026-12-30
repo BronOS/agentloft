@@ -136,6 +136,11 @@ impl Files {
         Ok(served)
     }
 
+    /// The ports it serves on.
+    pub fn ports(&self) -> Vec<u16> {
+        self.roots.lock().expect("roots lock").values().map(|s| s.port).collect()
+    }
+
     /// The file a page's own address names, with its root, when it is one of these: `Some(None)` for an address of
     /// a served port that names no file.
     pub fn file_at(&self, url: &str) -> Option<Option<PathBuf>> {

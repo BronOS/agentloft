@@ -950,6 +950,42 @@ method!(HostNetFetchPublic, "host.net.fetchPublic", "GET a public address throug
     Target::None
 });
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum ServerMethod {
+    #[serde(rename = "GET")]
+    Get,
+    #[serde(rename = "POST")]
+    Post,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HostNetServerParams {
+    /// The `server` setting that holds the address.
+    pub setting: String,
+    pub method: ServerMethod,
+    /// Under the saved address, without a leading slash (`chat/completions`).
+    pub path: String,
+    /// JSON, as text; with `POST` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub body: Option<String>,
+    /// A `secret` setting whose value goes as `Authorization: Bearer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bearer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_bytes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
+}
+
+method!(HostNetServer, "host.net.server", "Ask the server whose address the person saved in a setting, through the daemon (16 MiB, 2 min).", NetServer, HostNetServerParams => HostNetFetchPublicResult, |p| {
+    project_target(&p.project)
+});
+
 /// An OAuth provider, as the plugin declares it per call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

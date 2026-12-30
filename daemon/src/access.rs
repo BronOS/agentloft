@@ -161,6 +161,8 @@ pub struct Rights {
     pub files_write: bool,
     /// `net` holds `public`.
     pub net_public: bool,
+    /// `net` names a `server` setting.
+    pub net_server: bool,
     /// `capabilities.oauth` names a host.
     pub oauth: bool,
 }
@@ -764,6 +766,7 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             plugin_may(who, target, |p| p.rights.protocol.contains(&ProtocolRight::FilesOpen) && not_for_a_guest(p))
         }
         Capability::NetPublic => plugin_may(who, target, |p| p.rights.net_public),
+        Capability::NetServer => plugin_may(who, target, |p| p.rights.net_server && not_for_a_guest(p)),
         Capability::OAuthSignIn => plugin_may(who, target, |p| p.rights.oauth && not_for_a_guest(p)),
         Capability::Notify => plugin_may(who, target, has(ProtocolRight::Notify)),
         Capability::TransfersOffer => plugin_may(who, target, |p| {

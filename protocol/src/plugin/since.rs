@@ -55,6 +55,7 @@ pub const SINCE: &[(&str, &str)] = &[
     ("contributes.settings.fields[].type=number", "1.0"),
     ("contributes.settings.fields[].type=program", "1.0"),
     ("contributes.settings.fields[].type=secret", "1.0"),
+    ("contributes.settings.fields[].type=server", "1.0"),
     ("contributes.settings.fields[].type=string", "1.0"),
     ("contributes.skills", "1.0"),
     ("contributes.views", "1.0"),

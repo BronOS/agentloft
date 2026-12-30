@@ -262,6 +262,9 @@ design system, the v1 findings), and every Step 3 screen follows it.
   (`nothing_resolves_outside_the_root`, `daemon/src/plugins/fence_tests.rs`).
 - The guest closure never widens by a hidden plugin (`the_closure_never_widens_by_a_hidden_plugin`,
   `the_closure_is_closed`, `daemon/src/plugins/closure_tests.rs`).
+- `ctx.net.server` reaches only the origin the person saved in a `server` setting, never agentloft's own ports here, a redirect's target or
+  for a guest's cause (ADR 0076; `daemon/src/plugins/server_tests.rs`, `a_saved_server_is_the_only_one_a_backend_asks`,
+  `daemon/tests/plugins_reach.rs`; `client/e2e/plugin-server.spec.ts`).
 - A plugin's secret, a secret setting and a sign-in's refresh token are kept only sealed
   (`daemon/tests/no_secret_anywhere.rs`).
 - The plugin API within a major only grows (`only_additions_within_a_major`, `api_json_is_current`,

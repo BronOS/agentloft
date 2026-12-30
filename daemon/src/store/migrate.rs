@@ -47,6 +47,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 21, sql: include_str!("../../migrations/0021_terminal_file.sql"), then: None },
     Migration { version: 22, sql: include_str!("../../migrations/0022_allowed_folders.sql"), then: None },
     Migration { version: 23, sql: include_str!("../../migrations/0023_agent_typed_mode.sql"), then: None },
+    Migration { version: 24, sql: include_str!("../../migrations/0024_server_grants.sql"), then: None },
 ];
 
 /// Schema 3's settings: menu entries that run exactly `claude` or `codex` become those agents (an edited one stays a
@@ -670,6 +671,46 @@ mod tests {
         let kept: (String, String, bool) =
             store.read(|c| c.query_row("SELECT project, folder, change FROM allowed_folders", [], row)).unwrap();
         assert_eq!(kept, ("p1".into(), "/srv/mocks".into(), false));
+    }
+
+    /// The table of grants is made anew for the new kind: what was granted before stays granted, and goes with its plugin.
+    #[test]
+    fn what_settings_granted_before_stays_beside_the_new_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(Store::open(dir.path()).unwrap());
+        let insert = |raw: &Connection, key: &str, kind: &str| {
+            raw.execute("INSERT INTO plugin_setting_grants VALUES ('dev.a.b', 'app', ?1, ?2, 'v')", [key, kind])
+        };
+        let plugin = {
+            let raw = Connection::open(dir.path().join(DB_FILE)).unwrap();
+            let not_null =
+                "SELECT group_concat(name), group_concat(CASE type WHEN 'INTEGER' THEN '0' ELSE '''{}''' END)
+                FROM pragma_table_info('plugins') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND name <> 'id'";
+            let (names, values): (String, String) =
+                raw.query_row(not_null, [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            format!(
+                "PRAGMA ignore_check_constraints = 1; INSERT INTO plugins (id, {names}) VALUES ('dev.a.b', {values});
+                PRAGMA ignore_check_constraints = 0;"
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        drop(Store::open_with(dir.path(), &MIGRATIONS[..23]).unwrap());
+        {
+            let raw = Connection::open(dir.path().join(DB_FILE)).unwrap();
+            raw.execute_batch(&plugin).unwrap();
+            for kind in ["folderRead", "folderWrite", "program", "host"] {
+                insert(&raw, kind, kind).unwrap();
+            }
+            assert!(insert(&raw, "model", "server").is_err());
+        }
+        drop(Store::open(dir.path()).unwrap());
+        let raw = Connection::open(dir.path().join(DB_FILE)).unwrap();
+        let count = || raw.query_row("SELECT count(*) FROM plugin_setting_grants", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(), 4);
+        insert(&raw, "model", "server").unwrap();
+        assert!(insert(&raw, "x", "anything").is_err());
+        raw.execute_batch("PRAGMA foreign_keys = 1; DELETE FROM plugins;").unwrap();
+        assert_eq!(count(), 0);
     }
 
     /// Nobody can tell whether the person typed in an agent's tab from before: it counts as typed in.

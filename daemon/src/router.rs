@@ -1184,6 +1184,7 @@ mod tests {
             files_read: true,
             files_write: true,
             net_public: true,
+            net_server: true,
             oauth: true,
         };
         let records = vec![

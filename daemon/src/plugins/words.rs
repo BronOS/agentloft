@@ -88,6 +88,8 @@ pub struct Opens {
 }
 
 const SETTING: &str = "$setting:";
+/// A `net` entry whose setting is a server's address: here only, so it has its own line.
+const SERVER: &str = "$server:";
 /// The key of the line on its openers (one for them all), before `read` or `write`.
 const OPENS: &str = "opens:";
 
@@ -273,7 +275,7 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             Some("Never your own computer or local network."),
         ));
     }
-    for host in caps.net.iter().filter(|n| *n != "public" && !setting(n)) {
+    for host in caps.net.iter().filter(|n| *n != "public" && !n.starts_with('$')) {
         out.push(line(format!("net:{host}"), Tone::Net, "globe", vec![t("Connect to "), c(host)], None));
     }
     if caps.net.iter().any(|n| setting(n)) {
@@ -283,6 +285,15 @@ pub fn lines(caps: &Caps) -> Vec<Line> {
             "globe",
             vec![t("Connect to servers you choose in its settings")],
             Some("You approve each server when you save it. Never your own computer or local network."),
+        ));
+    }
+    if caps.net.iter().any(|n| n.starts_with(SERVER)) {
+        out.push(line(
+            "net:$server".into(),
+            Tone::Net,
+            "globe",
+            vec![t("Talk to a server at an address you type in its settings")],
+            Some("It may be on your own computer or local network. You approve the address when you save it, and it reaches no other."),
         ));
     }
     if caps.views && !caps.net.is_empty() {
@@ -379,7 +390,14 @@ pub fn caps(m: &Manifest) -> Caps {
             .iter()
             .map(|f| Files { root: f.root.clone(), write: f.access == Access::Write, also: f.also.clone() })
             .collect(),
-        net: c.net.clone(),
+        net: c
+            .net
+            .iter()
+            .map(|n| match super::server::settings_of(m).any(|key| n.strip_prefix(SETTING) == Some(key)) {
+                true => n.replacen(SETTING, SERVER, 1),
+                false => n.clone(),
+            })
+            .collect(),
         oauth: c.oauth.clone(),
         protocol: c.protocol.clone(),
         provides: services.map(|s| s.provides.keys().cloned().collect()).unwrap_or_default(),
@@ -502,6 +520,18 @@ pub fn for_grants(key: &str, grants: &[super::settings::Grant]) -> Permission {
             tone = Tone::Net;
         }
     }
+    let server = of(GrantKind::Server);
+    if !server.is_empty() {
+        let mut w = vec![t("Send what it works with to ")];
+        w.extend(list(&server));
+        w.push(t(" and read the answers"));
+        add(&w);
+        if tone == Tone::Other {
+            tone = Tone::Net;
+            let plain = server.iter().any(|s| s.starts_with("http://"));
+            more = plain.then_some("The address starts with http: others on the network between could read it.");
+        }
+    }
     if !read.is_empty() {
         let mut w = vec![t("Read ")];
         w.extend(list(&read));
@@ -583,6 +613,9 @@ pub fn widening_lines(old: &Caps, new: &Caps) -> Vec<Line> {
             openers_line(openers_added(old, new))
         } else if let Some(root) = l.key.strip_prefix("read:") {
             (!had.contains(&l.key) && !had.contains(&format!("write:{root}"))).then_some(l)
+        } else if l.key == "net:$server" {
+            // Each setting is its own grant, as below.
+            new.net.iter().any(|n| n.starts_with(SERVER) && !old.net.contains(n)).then_some(l)
         } else if l.key == "net:$setting" || l.key == "run:$setting" {
             // One line words every setting a host or a program comes from, but each is its own grant (a value saved
             // there earlier joins at once): a setting not named before makes the line new again.
@@ -922,6 +955,13 @@ mod tests {
         );
         assert_eq!(for_grants("x", &[g(GrantKind::Host, "h.org")]).tone, agentloft_protocol::Tone::Net);
         assert_eq!(for_grants("x", &[]).tone, agentloft_protocol::Tone::Other);
+        let server = |at| serde_json::to_value(for_grants("x", &[g(GrantKind::Server, at)])).unwrap();
+        let plain = server("http://10.0.0.5:8080");
+        assert_eq!(plain["tone"], "net");
+        let words = serde_json::json!(["Send what it works with to ", { "code": "http://10.0.0.5:8080" }, " and read the answers"]);
+        assert_eq!(plain["text"], words);
+        assert!(plain["more"].as_str().unwrap().contains("others on the network"), "{plain}");
+        assert!(server("https://models.example.org")["more"].is_null());
     }
 }
 
@@ -1109,6 +1149,27 @@ mod scope_tests {
         assert!(!widening(&one, &two_hosts).is_empty(), "a second host setting");
         assert!(!widening(&one, &two_runs).is_empty(), "a second program setting");
         assert!(widening(&two_hosts, &one).is_empty(), "one fewer is no widening");
+        assert!(widening(&one, &one).is_empty());
+    }
+
+    /// A server's address has its own line, for it may be at home; and a second one, or a host that becomes one, asks.
+    #[test]
+    fn a_server_setting_has_its_own_line() {
+        let of = |fields: &[(&str, &str)]| {
+            let net: Vec<String> = fields.iter().map(|(key, _)| format!("$setting:{key}")).collect();
+            let mut m = with(serde_json::json!({ "net": net }));
+            let fields: Vec<_> =
+                fields.iter().map(|(k, t)| serde_json::json!({ "key": k, "type": t, "label": k })).collect();
+            m.contributes.settings = serde_json::from_value(serde_json::json!({ "fields": fields })).unwrap();
+            m
+        };
+        let line = "Net Talk to a server at an address you type in its settings";
+        let one = of(&[("model", "server")]);
+        assert_eq!(render(&lines(&caps(&one))), [line]);
+        let host = of(&[("model", "host")]);
+        assert_eq!(render(&lines(&caps(&host))), ["Net Connect to servers you choose in its settings"]);
+        assert!(!widening(&one, &of(&[("model", "server"), ("b", "server")])).is_empty());
+        assert!(!widening(&host, &one).is_empty() && !widening(&one, &host).is_empty());
         assert!(widening(&one, &one).is_empty());
     }
 }

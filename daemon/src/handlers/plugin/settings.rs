@@ -19,7 +19,7 @@ use super::files::{blocking, host_of};
 use super::storage::{manager, project_for};
 use crate::auth::Links;
 use crate::plugins::ports::{HostKey, SecretKey};
-use crate::plugins::settings::SettingError;
+use crate::plugins::settings::{GrantKind, SettingError};
 use crate::plugins::storage::Scope;
 use crate::router::{Call, Caller, HandlerError, Limit, Router};
 use crate::state::State;
@@ -44,10 +44,7 @@ pub fn register(r: &mut Router<State>, links: Arc<Links>) {
         if field.kind != FieldType::Secret {
             return Err(HandlerError::bad_params("not a secret setting: read it with host.settings.get"));
         }
-        // A project's backend still names only its own project.
-        let project = project_for(&key, p.project.as_ref()).map_err(HandlerError)?;
-        let at = setting_secret(&key.plugin, field, project.as_ref());
-        Ok(HostSecretValueResult { value: s.plugins.secrets.get(&at).map_err(HandlerError)? })
+        Ok(HostSecretValueResult { value: secret_value(s, &key, field, p.project.as_ref()).map_err(HandlerError)? })
     });
     r.add_later::<HostSettingsWatch>(Limit::DEFAULT, |s, call, p| {
         let s = s.clone();
@@ -70,7 +67,7 @@ fn fields(m: &Manifest) -> &[Field] {
     m.contributes.settings.as_ref().map_or(&[], |d| d.fields.as_slice())
 }
 
-fn field<'a>(m: &'a Manifest, key: &str) -> Result<&'a Field, WireError> {
+pub(super) fn field<'a>(m: &'a Manifest, key: &str) -> Result<&'a Field, WireError> {
     fields(m).iter().find(|f| f.key == key).ok_or_else(|| wire(SettingError::NoField))
 }
 
@@ -83,6 +80,38 @@ pub(super) fn wire(e: SettingError) -> WireError {
 
 fn project_str(p: Option<&ProjectId>) -> Option<&str> {
     p.map(|p| p.0.as_str())
+}
+
+/// A secret field's value for a backend; a project's backend still names only its own project.
+pub(super) fn secret_value(
+    s: &State,
+    key: &HostKey,
+    field: &Field,
+    named: Option<&ProjectId>,
+) -> Result<Option<String>, WireError> {
+    let project = project_for(key, named)?;
+    s.plugins.secrets.get(&setting_secret(&key.plugin, field, project.as_ref()))
+}
+
+/// The address the person saved in a `server` setting and that is granted: never a default.
+pub(super) fn saved_server(
+    s: &State,
+    key: &HostKey,
+    named: Option<&ProjectId>,
+    setting: &str,
+) -> Result<Option<crate::plugins::server::Address>, WireError> {
+    let m = manager(s)?;
+    let manifest = manifest(s, &key.plugin)?;
+    let project = project_for(key, named)?;
+    let at = project_str(project.as_ref());
+    let saved = m.settings.saved(&key.plugin.0, field(&manifest, setting)?, at).map_err(wire)?;
+    let Some(address) = saved.as_ref().and_then(|v| v.as_str()).and_then(|v| crate::plugins::server::address(v).ok())
+    else {
+        return Ok(None);
+    };
+    let granted = m.settings.granted(&key.plugin.0, at).map_err(wire)?;
+    let ok = granted.iter().any(|(k, g)| k == setting && g.kind == GrantKind::Server && g.value == address.origin());
+    Ok(ok.then_some(address))
 }
 
 /// A secret field's place in the secret store: per project only on a `perProject` field.

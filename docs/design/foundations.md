@@ -395,7 +395,8 @@ as its net allow list, always with loopback and the private ranges denied, and f
 its own data folder. Project files and folders from settings go through the daemon (`ctx.files`), which opens
 beneath the granted folder and refuses a link that leaves it, because Deno's own path grants follow a link out of a
 folder.
-"Any public host" is a fetch the daemon makes (`ctx.net.fetchPublic`). Deno never gets `--allow-run`:
+"Any public host" is a fetch the daemon makes (`ctx.net.fetchPublic`), and so is a request to a server at home whose address
+the person saved in a setting (`ctx.net.server`, ADR 0076). Deno never gets `--allow-run`:
 `ctx.processes.spawn(argv)` asks the daemon, which checks the program against `run`, spawns argv-only, counts it (16
 live children per host) and ends the child's whole tree on stop or when the daemon dies (each child runs under a
 reaper of the daemon's own). Accepted: an allowed program runs unsandboxed; npm

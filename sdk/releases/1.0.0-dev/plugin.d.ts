@@ -488,12 +488,13 @@ export interface Secrets {
 }
 /**
  * The type of a field in the manifest's `settings`: what its value is and how the settings page asks for it.
- * `folder`, `program` and `host` are grants: the person picks them, and the plugin gets that much reach.
+ * `folder`, `program`, `host` and `server` are grants: the person picks them, and the plugin gets that much reach.
+ * A `server` is one address, also on the person's own network, asked through `net.server`.
  * `argv` is a list of strings; a `list` is a list of records, one key for each of its `of` fields; `secret` is read
  * with `settings.secret`, never in `get`.
  * @open
  */
-export type SettingType = 'string' | 'integer' | 'number' | 'boolean' | 'choice' | 'secret' | 'folder' | 'program' | 'host' | 'argv' | 'list';
+export type SettingType = 'string' | 'integer' | 'number' | 'boolean' | 'choice' | 'secret' | 'folder' | 'program' | 'host' | 'server' | 'argv' | 'list';
 /** The values the person set on the plugin's settings page, a project's own over the all-projects ones. */
 export type SettingsValues = Readonly<Record<string, Json>>;
 export interface Settings {
@@ -1127,10 +1128,31 @@ export interface Fetched {
     readonly type?: string;
     readonly bytes: Uint8Array;
 }
+/**
+ * A request to the server in a `server` setting.
+ * @input
+ */
+export interface ServerRequest {
+    /** Under the saved address, without a leading slash: `chat/completions`. */
+    readonly path: string;
+    /** Sent as JSON with `POST`; without it the request is a `GET`. */
+    readonly json?: Json;
+    /** The key of a `secret` setting, sent as `Authorization: Bearer`; nothing is sent while it is not set. */
+    readonly bearer?: string;
+}
+export interface ServerOptions extends FetchOptions {
+    readonly project?: ProjectId;
+}
 /** The plugin reaches the hosts in its `net` list with `fetch` itself; any public host only through this. */
 export interface Net {
     /** A GET by the daemon: public addresses only, no cookies, redirects checked again. Needs `net: ["public"]`. 30 s. */
     fetchPublic(url: string, options?: FetchOptions): Promise<Fetched>;
+    /**
+     * Asks the server whose address the person saved in the `server` setting `setting`, on their own network too; no
+     * redirect is followed. Needs `net: ["$setting:<key>"]`. 2 minutes, 4 at once, 900 KiB sent. Refused with `notSet`
+     * while no address is saved.
+     */
+    server(setting: string, request: ServerRequest, options?: ServerOptions): Promise<Fetched>;
 }
 export interface Links {
     /** Opens an `http` or `https` page in the person's browser, in answer to their click. 3 per 10 s. Needs `links.open`. */

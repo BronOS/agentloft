@@ -262,7 +262,7 @@ export type SetupStep = { id: string, title: string, text: string, button: strin
 export type Capabilities = { 
 /**
  * Host names with an optional port, `"public"` (any public host, through the daemon's fetch), and
- * `"$setting:<key>"` for a `host` setting (a grant when the owner saves it).
+ * `"$setting:<key>"` for a `host` or a `server` setting (a grant when the owner saves it).
  */
 net: Array<string>, 
 /**
@@ -663,7 +663,7 @@ path: string, text: string, };
 
 export type SettingsDecl = { fields: Array<Field>, };
 
-export type FieldType = "string" | "integer" | "number" | "boolean" | "choice" | "secret" | "folder" | "program" | "argv" | "host" | "list";
+export type FieldType = "string" | "integer" | "number" | "boolean" | "choice" | "secret" | "folder" | "program" | "argv" | "host" | "server" | "list";
 
 export type ChoiceOption = { id: string, label: string, };
 
@@ -1361,6 +1361,26 @@ path: string, maxBytes?: number, };
 
 export type HostNetFetchPublicParams = { url: string, maxBytes?: number, };
 
+export type ServerMethod = "GET" | "POST";
+
+export type HostNetServerParams = { 
+/**
+ * The `server` setting that holds the address.
+ */
+setting: string, method: ServerMethod, 
+/**
+ * Under the saved address, without a leading slash (`chat/completions`).
+ */
+path: string, 
+/**
+ * JSON, as text; with `POST` only.
+ */
+body?: string, 
+/**
+ * A `secret` setting whose value goes as `Authorization: Bearer`.
+ */
+bearer?: string, maxBytes?: number, project?: ProjectId, };
+
 export type HostNetFetchPublicResult = { status: number, type?: string, 
 /**
  * Base64.
@@ -1560,6 +1580,8 @@ export type HostMethods = {
   "host.files.readOutside": { params: HostFilesReadOutsideParams; result: HostFilesReadResult };
   /** GET a public address through the daemon (16 MiB, 30 s). */
   "host.net.fetchPublic": { params: HostNetFetchPublicParams; result: HostNetFetchPublicResult };
+  /** Ask the server whose address the person saved in a setting, through the daemon (16 MiB, 2 min). */
+  "host.net.server": { params: HostNetServerParams; result: HostNetFetchPublicResult };
   /** Sign the person in at a provider (in their browser, 5 min); the daemon keeps the refresh token. */
   "host.oauth.authorize": { params: HostOAuthAuthorizeParams; result: OAuthToken };
   /** A fresh access token for a grant. */

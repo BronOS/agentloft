@@ -200,6 +200,7 @@ pub(crate) fn rights() -> Rights {
         files_read: true,
         files_write: true,
         net_public: true,
+        net_server: true,
         oauth: true,
         ..Rights::default()
     }

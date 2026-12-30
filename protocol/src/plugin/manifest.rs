@@ -99,7 +99,7 @@ pub struct SetupStep {
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     /// Host names with an optional port, `"public"` (any public host, through the daemon's fetch), and
-    /// `"$setting:<key>"` for a `host` setting (a grant when the owner saves it).
+    /// `"$setting:<key>"` for a `host` or a `server` setting (a grant when the owner saves it).
     #[serde(default)]
     pub net: Vec<String>,
     /// Folders: `$project`, `$data`, `$setting:<key>` for a `folder` setting.
@@ -486,6 +486,9 @@ pub enum FieldType {
     Argv,
     /// A host name with an optional port: a net grant when the owner saves it.
     Host,
+    /// The address of one server, also at home (`http://studio.local:8080/v1`): a grant when the owner saves it. The daemon
+    /// makes the requests (`ctx.net.server`). Top level only.
+    Server,
     /// A list of records of the fields in `of`.
     List,
 }
@@ -493,7 +496,7 @@ pub enum FieldType {
 impl FieldType {
     /// A field whose saved value grants something: set only with `plugin.settings.grant`.
     pub fn grants(self) -> bool {
-        matches!(self, FieldType::Folder | FieldType::Program | FieldType::Argv | FieldType::Host)
+        matches!(self, FieldType::Folder | FieldType::Program | FieldType::Argv | FieldType::Host | FieldType::Server)
     }
 }
 

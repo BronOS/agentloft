@@ -43,6 +43,7 @@ pub mod ignored;
 pub mod oauth;
 pub mod outside;
 pub mod search;
+pub mod server;
 pub mod trash;
 pub mod watch;
 

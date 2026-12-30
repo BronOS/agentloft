@@ -30,6 +30,7 @@ fn reach_calls(project: &str) -> Vec<(&'static str, Value)> {
         ("host.files.readOutside", json!({"path": "/etc/hostname"})),
         ("host.files.watch", json!({"root": root, "path": ""})),
         ("host.net.fetchPublic", json!({"url": "https://example.com/"})),
+        ("host.net.server", json!({"setting": "model", "method": "GET", "path": "models"})),
         (
             "host.oauth.authorize",
             json!({"provider": {"authUrl": "https://a.example/auth",
@@ -214,4 +215,88 @@ async fn a_plain_http_sign_in_is_the_daemons_to_refuse() {
         (&json!("refused"), &json!("notAllowed")),
         "{refused}"
     );
+}
+
+/// `ctx.net.server` (ADR 0076) asks the one server whose address the person saved, on this computer too, and nothing
+/// else opens with it: not before it is saved, not another setting, not agentloft itself, not a socket of the backend's.
+#[tokio::test]
+async fn a_saved_server_is_the_only_one_a_backend_asks() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let app = axum::Router::new().route(
+        "/v1/echo",
+        axum::routing::any(|headers: axum::http::HeaderMap, body: String| async move {
+            let key = headers.get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+            format!("{key}|{body}")
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let folder = Folder::new("reach-server");
+    let d = plugins::start(&folder.0, json!({}));
+    let mut owner = plugins::owner(&d).await;
+    let project = owner.call("project.add", json!({"folder": folder.0})).await;
+    let project = project["result"]["id"].as_str().unwrap_or_else(|| panic!("{project}")).to_string();
+    let dir = plugins::reach_plugin(&d.data.join("../reach-plugin"), json!({"net": ["$setting:model"]}));
+    let file = dir.join("plugin.json");
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    manifest["contributes"]["settings"] = json!({"fields": [
+        {"key": "model", "type": "server", "label": "Model server"},
+        {"key": "other", "type": "server", "label": "Not in net"},
+        {"key": "apiKey", "type": "secret", "label": "Key"},
+    ]});
+    std::fs::write(&file, manifest.to_string()).unwrap();
+    let staged = owner.call("plugin.link", json!({"path": dir})).await.to_string();
+    assert!(staged.contains("Talk to a server at an address you type in its settings"), "{staged}");
+    assert!(plugins::link_and_approve(&d, &dir, Some(&project)).await.get("result").is_some());
+
+    let ask = |setting: &str, request: Value| plugins::reach(&d, &project, "net.server", json!([setting, request]));
+    let post = json!({"path": "echo", "json": {"a": 1}, "bearer": "apiKey"});
+    let answer = ask("model", post.clone()).await;
+    assert_eq!(answer["error"]["reason"], "notSet", "{answer}");
+
+    let id = "dev.test.reach";
+    let plain = json!({"plugin": id, "key": "model", "value": format!("http://{at}/v1")});
+    let answer = owner.call("plugin.settings.set", plain).await;
+    assert!(answer.get("error").is_some(), "only a grant saves an address: {answer}");
+    for (key, value) in [("model", format!("http://{at}/v1/")), ("other", format!("http://{at}/v1"))] {
+        let params = json!({"plugin": id, "key": key, "value": value});
+        let mut preview = params.clone();
+        preview["preview"] = json!(true);
+        let words = owner.call("plugin.settings.grant", preview).await.to_string();
+        assert!(words.contains(&format!("http://{at}")) && words.contains("Send what it works with to"), "{words}");
+        let saved = owner.call("plugin.settings.grant", params).await;
+        assert!(saved.get("result").is_some(), "{saved}");
+    }
+    let answer = ask("model", post.clone()).await;
+    assert_eq!(answer["result"]["bytes"]["utf8"], "|{\"a\":1}", "no key is saved yet, and none is sent: {answer}");
+    let secret = "a-key-of-the-tests-4711";
+    let saved = owner.call("plugin.settings.set", json!({"plugin": id, "key": "apiKey", "value": secret})).await;
+    assert!(saved.get("result").is_some(), "{saved}");
+    let answer = ask("model", post).await;
+    assert_eq!(answer["result"]["status"], 200, "{answer}");
+    assert_eq!(answer["result"]["bytes"]["utf8"], format!("Bearer {secret}|{{\"a\":1}}"), "{answer}");
+
+    for (setting, request, reason) in [
+        ("other", json!({"path": "echo"}), json!("notAllowed")),
+        ("apiKey", json!({"path": "echo"}), json!("notAllowed")),
+        ("model", json!({"path": "../echo"}), json!("badPath")),
+    ] {
+        let answer = ask(setting, request.clone()).await;
+        assert_eq!(answer["error"]["reason"], reason, "{setting} {request}: {answer}");
+    }
+    let answer = plugins::reach(&d, &project, "net.fetchPublic", json!([format!("http://{at}/v1/echo")])).await;
+    assert_eq!(answer["error"]["code"], "refused", "{answer}");
+
+    let own = json!({"plugin": id, "key": "model", "value": format!("http://localhost:{}", d.port)});
+    assert!(owner.call("plugin.settings.grant", own).await.get("result").is_some());
+    let answer = ask("model", json!({"path": "auth/redeem"})).await;
+    assert_eq!(answer["error"]["reason"], "ownPort", "{answer}");
+
+    let clear = json!({"plugin": id, "key": "model", "value": null});
+    assert!(owner.call("plugin.settings.grant", clear).await.get("result").is_some());
+    let answer = ask("model", json!({"path": "echo"})).await;
+    assert_eq!(answer["error"]["reason"], "notSet", "{answer}");
+    assert!(!d.stderr.lock().unwrap().contains(secret));
+    assert!(!plugins::plugin_log(&d, id).await.join("\n").contains(secret));
 }

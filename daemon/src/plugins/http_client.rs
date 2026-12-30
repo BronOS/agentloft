@@ -183,19 +183,7 @@ impl HttpClient {
                 let headers = std::mem::take(response.headers_mut());
                 return Ok(Response { status: status.as_u16(), kind: None, body: Vec::new(), headers });
             }
-            let max = request.limits.max_bytes;
-            if response.content_length().is_some_and(|n| n > max) {
-                return Err(HttpRefusal::TooBig);
-            }
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(failure)? {
-                if body.len() as u64 + chunk.len() as u64 > max {
-                    return Err(HttpRefusal::TooBig);
-                }
-                body.extend_from_slice(&chunk);
-            }
-            let kind = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
-            return Ok(Response { status: status.as_u16(), kind, body, headers: Default::default() });
+            return read_all(Ok(response), request.limits.max_bytes).await;
         }
     }
 
@@ -261,12 +249,29 @@ impl HttpClient {
 }
 
 /// The resolver behind every request's one known name: it knows no other.
-struct NoLookup;
+pub(super) struct NoLookup;
 
 impl reqwest::dns::Resolve for NoLookup {
     fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
         Box::pin(async { Err("no lookup outside the pinned address".into()) })
     }
+}
+
+/// An answer's status, type and body, refused when the body is above `max`.
+pub(super) async fn read_all(answer: reqwest::Result<reqwest::Response>, max: u64) -> Result<Response, HttpRefusal> {
+    let mut response = answer.map_err(failure)?;
+    if response.content_length().is_some_and(|n| n > max) {
+        return Err(HttpRefusal::TooBig);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(failure)? {
+        if body.len() as u64 + chunk.len() as u64 > max {
+            return Err(HttpRefusal::TooBig);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let kind = response.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    Ok(Response { status: response.status().as_u16(), kind, body, headers: Default::default() })
 }
 
 fn failure(e: reqwest::Error) -> HttpRefusal {

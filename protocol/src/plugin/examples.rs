@@ -110,6 +110,7 @@ pub fn example_params(method: &str) -> Option<Value> {
         "host.files.rename" => json!({"root": root, "from": "x", "to": "y"}),
         "host.files.readOutside" => json!({"path": "/x"}),
         "host.net.fetchPublic" => json!({"url": "https://example.dev"}),
+        "host.net.server" => json!({"setting": "model", "method": "GET", "path": "models"}),
         "host.oauth.authorize" => {
             json!({"provider": {"authUrl": "https://a.example.dev", "tokenUrl": "https://a.example.dev", "clientId": "c", "scopes": []}})
         }

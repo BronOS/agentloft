@@ -54,6 +54,7 @@ pub fn rights(m: &Manifest) -> Rights {
         files_read: !c.files.is_empty(),
         files_write: c.files.iter().any(|f| f.access == Access::Write),
         net_public: c.net.iter().any(|n| n == "public"),
+        net_server: super::server::settings_of(m).next().is_some(),
         oauth: !c.oauth.is_empty(),
     }
 }

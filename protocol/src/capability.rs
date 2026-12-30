@@ -94,6 +94,8 @@ pub enum Capability {
     HostFilesOpen,
     /// A plugin's backend fetching any public address through the daemon.
     NetPublic,
+    /// A plugin's backend asking the server whose address the person saved in its settings; never for a guest's cause.
+    NetServer,
     /// A plugin's backend signing the person in at a provider; never for a guest's cause.
     OAuthSignIn,
     /// A plugin's backend showing a notice.
@@ -125,7 +127,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 54] = [
+    pub const ALL: [Capability; 55] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -167,6 +169,7 @@ impl Capability {
         Capability::FilesOutside,
         Capability::HostFilesOpen,
         Capability::NetPublic,
+        Capability::NetServer,
         Capability::OAuthSignIn,
         Capability::Notify,
         Capability::TransfersOffer,
@@ -226,6 +229,7 @@ impl Capability {
             Capability::FilesOutside => "files.outside",
             Capability::HostFilesOpen => "host.files.open",
             Capability::NetPublic => "net.public",
+            Capability::NetServer => "net.server",
             Capability::OAuthSignIn => "oauth.signIn",
             Capability::Notify => "notify",
             Capability::TransfersOffer => "transfers.offer",

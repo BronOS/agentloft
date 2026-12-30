@@ -80,6 +80,7 @@ fn all_rights() -> Rights {
         files_read: true,
         files_write: true,
         net_public: true,
+        net_server: true,
         oauth: true,
     }
 }
@@ -189,7 +190,7 @@ fn every_target() -> Vec<Resolved> {
 }
 
 /// The capabilities only a plugin's backend holds.
-const PLUGIN_ONLY: [Capability; 18] = [
+const PLUGIN_ONLY: [Capability; 19] = [
     Capability::PluginSelf,
     Capability::ProcessSpawn,
     Capability::FilesRead,
@@ -197,6 +198,7 @@ const PLUGIN_ONLY: [Capability; 18] = [
     Capability::FilesOutside,
     Capability::HostFilesOpen,
     Capability::NetPublic,
+    Capability::NetServer,
     Capability::OAuthSignIn,
     Capability::Notify,
     Capability::TransfersOffer,
@@ -214,7 +216,8 @@ const PLUGIN_ONLY: [Capability; 18] = [
 const AGENT_ONLY: [Capability; 2] = [Capability::AgentHook, Capability::RoomUse];
 
 /// The capabilities a plugin acting for a guest loses.
-const NOT_FOR_A_GUEST: [Capability; 11] = [
+const NOT_FOR_A_GUEST: [Capability; 12] = [
+    Capability::NetServer,
     Capability::ProcessSpawn,
     Capability::FilesWrite,
     Capability::HostFilesOpen,
@@ -310,6 +313,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::FilesOutside
         | Capability::HostFilesOpen
         | Capability::NetPublic
+        | Capability::NetServer
         | Capability::OAuthSignIn
         | Capability::Notify
         | Capability::TransfersOffer
@@ -416,6 +420,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
                 Capability::FilesRead => g.rights.files_read && reach,
                 Capability::FilesWrite => g.rights.files_write && reach,
                 Capability::NetPublic => g.rights.net_public && reach,
+                Capability::NetServer => g.rights.net_server && reach,
                 Capability::OAuthSignIn => g.rights.oauth && reach,
                 Capability::HostAgentsRead => right(ProtocolRight::AgentsRead) && reach,
                 Capability::HostAgentsOpen => right(ProtocolRight::AgentsOpen) && reach,
@@ -476,14 +481,17 @@ fn any_rights() -> impl Strategy<Value = Rights> {
         ],
         0..=11,
     );
-    (rights, any::<[bool; 6]>()).prop_map(|(protocol, [run, files_read, files_write, net_public, oauth, _])| Rights {
-        protocol: protocol.into_iter().collect(),
-        run,
-        files_read,
-        files_write,
-        net_public,
-        oauth,
-    })
+    (rights, any::<[bool; 6]>()).prop_map(
+        |(protocol, [run, files_read, files_write, net_public, oauth, net_server])| Rights {
+            protocol: protocol.into_iter().collect(),
+            run,
+            files_read,
+            files_write,
+            net_public,
+            net_server,
+            oauth,
+        },
+    )
 }
 
 fn any_plugin() -> impl Strategy<Value = Grant> {

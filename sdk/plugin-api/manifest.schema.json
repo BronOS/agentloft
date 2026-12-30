@@ -285,7 +285,7 @@
           }
         },
         "net": {
-          "description": "Host names with an optional port, `\"public\"` (any public host, through the daemon's fetch), and\n`\"$setting:<key>\"` for a `host` setting (a grant when the owner saves it).",
+          "description": "Host names with an optional port, `\"public\"` (any public host, through the daemon's fetch), and\n`\"$setting:<key>\"` for a `host` or a `server` setting (a grant when the owner saves it).",
           "type": "array",
           "default": [],
           "items": {
@@ -635,6 +635,11 @@
           "description": "A host name with an optional port: a net grant when the owner saves it.",
           "type": "string",
           "const": "host"
+        },
+        {
+          "description": "The address of one server, also at home (`http://studio.local:8080/v1`): a grant when the owner saves it. The daemon\nmakes the requests (`ctx.net.server`). Top level only.",
+          "type": "string",
+          "const": "server"
         },
         {
           "description": "A list of records of the fields in `of`.",

@@ -128,6 +128,7 @@ mod tests {
             files_read: true,
             files_write: true,
             net_public: true,
+            net_server: true,
             oauth: true,
         };
         let record = crate::plugins::record::test_record("a", PluginScope::App, &["p1"], rights);

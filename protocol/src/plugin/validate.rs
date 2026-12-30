@@ -222,7 +222,7 @@ impl Manifest {
             if n == "public" {
                 used.note("capabilities.net[]=public");
             } else if n.starts_with("$setting:") {
-                setting(&at, n, &[FieldType::Host])?;
+                setting(&at, n, &[FieldType::Host, FieldType::Server])?;
             } else if !host_port(n) {
                 return err(at, "a host name with an optional port, \"public\" or \"$setting:<key>\"");
             }
@@ -639,8 +639,8 @@ fn field(at: &str, f: &Field, top: bool, used: &mut Used) -> Result<(), Manifest
             }
             let Some(of) = &f.of else { return err(at, "a list needs of") };
             for (i, inner) in of.iter().enumerate() {
-                if matches!(inner.kind, FieldType::Secret | FieldType::List) {
-                    return err(format!("{at}.of[{i}]"), "no secret or list inside a list");
+                if matches!(inner.kind, FieldType::Secret | FieldType::List | FieldType::Server) {
+                    return err(format!("{at}.of[{i}]"), "no secret, server or list inside a list");
                 }
                 field(&format!("{at}.of[{i}]"), inner, false, used)?;
             }
@@ -659,7 +659,10 @@ fn field(at: &str, f: &Field, top: bool, used: &mut Used) -> Result<(), Manifest
 fn default_fits(f: &Field, d: &serde_json::Value) -> bool {
     use serde_json::Value as V;
     match (f.kind, d) {
-        (FieldType::String | FieldType::Host | FieldType::Folder | FieldType::Program, V::String(_)) => true,
+        (
+            FieldType::String | FieldType::Host | FieldType::Server | FieldType::Folder | FieldType::Program,
+            V::String(_),
+        ) => true,
         (FieldType::Integer, V::Number(n)) => n.as_i64().is_some(),
         (FieldType::Number, V::Number(_)) => true,
         (FieldType::Boolean, V::Bool(_)) => true,
@@ -861,6 +864,7 @@ fn type_name(t: FieldType) -> &'static str {
         FieldType::Program => "program",
         FieldType::Argv => "argv",
         FieldType::Host => "host",
+        FieldType::Server => "server",
         FieldType::List => "list",
     }
 }

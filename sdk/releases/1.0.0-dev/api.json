@@ -3104,6 +3104,36 @@
               "returns": "Promise<Fetched>"
             }
           ]
+        },
+        "server": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "setting: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "request: ServerRequest",
+                  "type": "ServerRequest",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: ServerOptions",
+                  "type": "ServerOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Fetched>"
+            }
+          ]
         }
       }
     },
@@ -5079,6 +5109,48 @@
       "type": "({ readonly terminal: TerminalId } | { readonly newTab: { readonly agent: string; readonly model?: string } }) & { readonly typed?: string }",
       "open": false
     },
+    "ServerOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [
+        "FetchOptions"
+      ],
+      "input": true,
+      "members": {
+        "project": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "ProjectId"
+        }
+      }
+    },
+    "ServerRequest": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "bearer": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "string"
+        },
+        "json": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "Json"
+        },
+        "path": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "string"
+        }
+      }
+    },
     "ServiceAvailability": {
       "kind": "interface",
       "typeParams": "",
@@ -5374,7 +5446,7 @@
     "SettingType": {
       "kind": "type",
       "typeParams": "",
-      "type": "\"string\" | \"integer\" | \"number\" | \"boolean\" | \"choice\" | \"secret\" | \"folder\" | \"program\" | \"host\" | \"argv\" | \"list\"",
+      "type": "\"string\" | \"integer\" | \"number\" | \"boolean\" | \"choice\" | \"secret\" | \"folder\" | \"program\" | \"host\" | \"server\" | \"argv\" | \"list\"",
       "union": [
         "\"string\"",
         "\"integer\"",
@@ -5385,6 +5457,7 @@
         "\"folder\"",
         "\"program\"",
         "\"host\"",
+        "\"server\"",
         "\"argv\"",
         "\"list\""
       ],
