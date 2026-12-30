@@ -30,6 +30,7 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   daemons, network settings, clients, links; it replaces `access.html`'s pairing by code),
   `files.html` (the tree, the default editor and what opens which file; approved 2026-12-25, `docs/design/020-files/`),
   `file-notes.html` (notes on a file open in an overlay, a comment on the whole file, and Send; approved 2026-12-28),
+  `markdown.html` (the Markdown plugin, `docs/design/023-markdown/`; approved 2026-12-30),
   `inbox.html` (Step 4: Inbox with its feed plugins and Secretary, and their settings pages; approved 2026-12-28),
   `plugin-previews.html` (a plugin's card and screenshot in Settings › Plugins, ADR 0074; B, cards and screenshots both, approved
   2026-12-29; it replaces the small icon in `settings.html`'s lists and at the head of a plugin's page).
