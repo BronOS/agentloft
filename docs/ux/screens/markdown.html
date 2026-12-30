@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* A Markdown file as a document one reads and types in at once (docs/design/023-markdown). The bar over it is core's; what is
+   under the bar is the plugin's page. The text is always the file: a mark (`##`, `**`) is there and hidden, and shows where the
+   caret is. Marks at the start of a line hang in the left margin, so the words never move when they come. */
+body { overflow: hidden; }
+.win { height: calc(100vh - var(--review-h)); display: grid; grid-template-rows: 42px minmax(0, 1fr); background: var(--al-bg-bar); }
+.bar { display: flex; align-items: center; gap: 4px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; }
+.bar > b { margin-right: 8px; }
+.bar .tb { flex: none; gap: 7px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.bar .tb[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.main { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+.term { margin: 0; padding: 14px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; display: none; }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--al-bg); container: pane / inline-size; }
+[data-place='split'] .main { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+[data-place='split'] .term, [data-place='overlay'] .term { display: block; }
+[data-place='split'] .pane { border-left: 1px solid var(--al-border); }
+.scrim { display: none; position: fixed; inset: var(--review-h) 0 0; background: rgb(0 0 0 / .42); z-index: 9; }
+[data-place='overlay'] .scrim { display: block; }
+[data-place='overlay'] .pane { position: fixed; z-index: 10; inset: var(--review-h) 0 0; margin: auto; width: min(1080px, 92vw); height: calc((100vh - var(--review-h)) * .9); border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); box-shadow: 0 24px 64px var(--al-shadow); overflow: hidden; }
+
+/* Core's bar. */
+.vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); white-space: nowrap; }
+.vh .where { min-width: 5ch; overflow: hidden; text-overflow: ellipsis; color: var(--al-fg-muted); }
+.vh .where b { color: var(--al-fg); font-weight: 600; }
+.vh .saved { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.grow { flex: 1; }
+
+/* The plugin's page. */
+.pg { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tools { position: absolute; z-index: 4; top: 8px; right: 18px; display: flex; gap: 4px; align-items: center; }
+.seg { display: flex; padding: 2px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg-menu); }
+.seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
+.tools .out { width: 30px; height: 30px; background: var(--al-bg-menu); border: 1px solid var(--al-border); }
+.why { flex: none; padding: 48px 18px 0; }
+.scroll { flex: 1; min-height: 0; overflow: auto; }
+.doc { box-sizing: content-box; max-width: 690px; margin: 0 auto; padding: 56px 40px 40vh 68px; font: 15px/1.65 var(--al-font-ui); overflow-wrap: anywhere; }
+
+/* A line, and its hidden marks. */
+.bl { position: relative; }
+.bl[hidden] { display: none; }
+.el { position: relative; min-height: 1.65em; white-space: pre-wrap; outline: none; cursor: text; }
+[data-mode='read'] .el { cursor: auto; }
+.t-blank .el { min-height: 0; height: 17px; line-height: 17px; }
+.t-blank .el:focus::before { content: 'Type / to add a table, a list, a picture…'; position: absolute; color: var(--al-fg-subtle); font-size: 13px; pointer-events: none; }
+.mk { display: none; color: var(--al-fg-subtle); font: 400 12.5px/1 var(--al-font-mono); font-style: normal; text-decoration: none; }
+.pc.on > .mk, .el:focus .mk.bk { display: inline; }
+.el:focus .mk.ln { display: inline; position: absolute; right: 100%; white-space: pre; font: inherit; letter-spacing: inherit; }
+.t-h .el { font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
+.h1 .el { font-size: 27px; padding: 4px 0 6px; } .h2 .el { font-size: 20px; padding: 16px 0 2px; } .h3 .el { font-size: 16.5px; padding: 10px 0 0; } .h4 .el { font-size: 15px; }
+.fold { position: absolute; left: -26px; width: 22px; height: 22px; padding: 0; opacity: 0; }
+.h1 .fold { top: 10px; } .h2 .fold { top: 19px; } .h3 .fold { top: 11px; } .h4 .fold { top: 1px; }
+.bl:hover > .fold, .fold:focus-visible, .fold[aria-expanded='false'] { opacity: 1; }
+.bl:focus-within > .fold:not(:focus):not([aria-expanded='false']) { opacity: 0; pointer-events: none; }
+.fold[aria-expanded='false'] svg { rotate: -90deg; }
+.fold[aria-expanded='false'] ~ .el::after { content: ' …'; color: var(--al-fg-subtle); }
+.t-li { display: flex; }
+.t-li .w { flex: none; width: 24px; padding-right: 8px; text-align: right; color: var(--al-fg-subtle); user-select: none; -webkit-user-select: none; }
+.t-li .el { flex: 1; min-width: 0; }
+.t-li:has(.el:focus) .dot, .t-li:has(.el:focus) input { visibility: hidden; }
+.t-li .el:focus .mk.ln { padding-right: 4px; } .t-li:has(input) .mk.ln { cursor: pointer; }
+.t-li input { width: 15px; height: 15px; margin: 5px 0 0; vertical-align: top; cursor: pointer; }
+.t-li.done .el { color: var(--al-fg-muted); text-decoration: line-through; text-decoration-color: var(--al-fg-subtle); }
+.t-hr .el { height: 25px; display: grid; align-items: center; } .t-hr .el:not(:focus)::after { content: ''; border-top: 1px solid var(--al-border-strong); }
+.pc.code { font: .87em/1.4 var(--al-font-mono); padding: 1px 4px; border-radius: 4px; background: var(--al-surface-3); }
+.lk { color: var(--al-accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.lk.gone { color: var(--al-fg-muted); text-decoration-style: dashed; }
+.lk.on { text-decoration: none; }
+
+/* Quotes, callouts, code, properties. */
+.t-quote .el { padding: 2px 0 2px 16px; border-left: 3px solid var(--al-border-strong); color: var(--al-fg-muted); }
+.t-quote[data-kind] .el { padding: 10px 14px 11px; border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); border-radius: var(--al-radius-m); background: color-mix(in srgb, var(--c) 9%, transparent); color: var(--al-fg); }
+.t-quote[data-kind] .ttl { font-weight: 650; color: var(--c); }
+.t-code { margin: 2px 0; }
+.t-code .el { padding: 11px 14px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); font: 12.5px/1.6 var(--al-font-mono); }
+.t-code .top { position: absolute; z-index: 1; top: 5px; right: 6px; display: flex; align-items: center; gap: 4px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.t-code .top button { height: 24px; opacity: 0; } .t-code:is(:hover, :focus-within) .top button { opacity: 1; }
+.k { color: var(--al-term-red); } .s { color: var(--al-term-green); } .c { color: var(--al-term-dim); } .n { color: var(--al-term-yellow); } .f { color: var(--al-term-blue); }
+.t-props .el { padding: 0 0 10px; font-size: 13px; line-height: 1.75; }
+.t-props .key { display: inline-block; min-width: 88px; color: var(--al-fg-subtle); }
+
+/* Pictures. */
+.pic .el { font: 12.5px/1.6 var(--al-font-mono); color: var(--al-fg-muted); } .pic .el:not(:focus) { position: absolute; opacity: 0; pointer-events: none; }
+.pic figure { margin: 4px 0; } .pic figure > svg { display: block; width: 100%; height: auto; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
+.pic figcaption { margin-top: 6px; font-size: 12.5px; color: var(--al-fg-muted); }
+.pic .box { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px dashed var(--al-border-strong); border-radius: var(--al-radius-m); font-size: 13px; }
+.pic .box div { flex: 1; min-width: 0; } .pic .box small { display: block; color: var(--al-fg-muted); font: 12px/1.5 var(--al-font-mono); }
+
+/* A table: cells are typed in where they are. */
+.tw { position: relative; margin: 4px 0; width: fit-content; max-width: 100%; }
+.tw { margin-bottom: 12px; }
+.ts { overflow-x: auto; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); }
+.ts table { border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.ts :is(th, td) { padding: 0; border: 0 solid var(--al-border); border-width: 0 1px 1px 0; vertical-align: top; min-width: 88px; } .ts :is(th, td):last-child { border-right: 0; } .ts tr:last-child td { border-bottom: 0; }
+.ts th { text-align: left; font-weight: 650; background: var(--al-surface-3); }
+.ts .el { min-height: 1.5em; padding: 6px 11px; box-sizing: content-box; }
+.ts .el:focus { box-shadow: inset 0 0 0 2px var(--al-focus); border-radius: 3px; }
+.tw button { position: absolute; z-index: 2; padding: 0; opacity: 0; color: var(--al-fg-subtle); }
+.tw:is(:hover, :focus-within) button, .tw button:focus-visible { opacity: 1; }
+.tw svg { width: 13px; height: 13px; }
+.tw :is(.ch, .rh) svg { stroke-width: 3.2; }
+.tw .ch { top: -9px; width: 26px; height: 16px; } .tw .ch svg { rotate: 90deg; } .tw .rh { left: -9px; width: 16px; height: 24px; }
+.tw :is(.ch, .rh) { border: 1px solid var(--al-border-strong); background: var(--al-bg-menu); }
+.tw .ac { top: 0; bottom: 0; left: calc(100% + 5px); width: 18px; height: auto; } .tw .ar { left: 0; right: 0; top: calc(100% + 5px); height: 18px; width: 100%; }
+.tw :is(.ac, .ar) { background: var(--al-surface-3); border: 0; }
+[data-mode='read'] .tw button { display: none; }
+
+/* What comes over the text. */
+.fl { position: fixed; z-index: 30; padding: 3px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 8px 24px var(--al-shadow); }
+.fl[hidden] { display: none; }
+.sel { display: flex; gap: 1px; } .sel button { min-width: 28px; height: 26px; padding: 0 7px; font-size: 13px; }
+.sel button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); }
+.corenote button { height: 26px; gap: 6px; font-size: var(--al-text-s); }
+.slash { width: 268px; max-height: 318px; overflow: auto; }
+.slash [role='option'] { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--al-radius-s); cursor: pointer; }
+.slash [aria-selected='true'] { background: var(--al-accent-soft); }
+.slash .g { flex: none; width: 26px; color: var(--al-fg-muted); font: 12px var(--al-font-mono); text-align: center; } .slash .t { flex: 1; } .slash .m { color: var(--al-fg-subtle); font: 11.5px var(--al-font-mono); }
+.slash p { margin: 0; padding: 8px; color: var(--al-fg-muted); }
+
+/* Source: the file itself. */
+.src { position: relative; min-height: 100%; font: 12.5px/19px var(--al-font-mono); background: var(--al-term-bg); }
+.src .ln { display: grid; grid-template-columns: 54px minmax(0, 1fr); } .src .ln i { font-style: normal; text-align: right; padding-right: 14px; color: var(--al-term-dim); user-select: none; -webkit-user-select: none; }
+.src .ln span.x { min-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--al-term-fg); }
+.src textarea { position: absolute; inset: 0 0 0 54px; width: calc(100% - 54px); height: 100%; padding: inherit; padding-inline: 0; border: 0; border-radius: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--al-term-fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.src { padding: 48px 20px 60px 0; } .src textarea { padding-top: 48px; padding-right: 20px; } .src textarea:focus-visible { outline: none; } .src textarea::selection { color: transparent; }
+@container pane (max-width: 620px) { .vh .wide { display: none; } .doc { padding-inline: 58px 26px; } }
+@media (hover: none) { .tw button, .t-code .top button { opacity: 1; } }
+@media (forced-colors: active) { .seg button[aria-pressed='true'], .slash [aria-selected='true'] { outline: 2px solid Highlight; outline-offset: -2px; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win" id="win">
+  <div class="bar" id="bar" role="tablist" aria-label="Tabs"></div>
+  <div class="main">
+    <pre class="term al-term" id="term" tabindex="0"></pre>
+    <div class="scrim" id="scrim"></div>
+    <section class="pane" id="pane" aria-label="Open file">
+      <div class="vh" id="vh"></div>
+      <div class="pg" id="pg">
+        <div class="tools" id="tools"></div>
+        <div class="why" id="why" hidden></div>
+        <div class="scroll" id="scroll"></div>
+      </div>
+    </section>
+  </div>
+</div>
+<div class="fl sel" id="sel" role="toolbar" aria-label="Format the selected text" hidden></div>
+<div class="fl corenote" id="corenote" hidden></div>
+<div class="fl slash" id="slash" role="listbox" aria-label="Add" hidden></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, toast, notice, reviewStrip, makeMenu, mi, params } = UI
+const $ = (id) => document.getElementById(id)
+const base = (p) => p.split('/').pop()
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+// ── Made-up data ──
+const FILES = {
+  'docs/plans/webhook-retry.md': `---
+status: in progress
+owner: Mara
+updated: 2026-12-29
+---
+# Webhooks that never arrive twice
+
+A delivery is sent again when nobody answers. Today the second one can start **before the first is answered**, so some shops get an order twice. The code is in [retry.ts](../../src/webhooks/retry.ts), and how it goes out is in [Deploying](../deploy.md).
+
+## What happens now
+
+![A delivery waits, is sent, and is sent again after a failure](images/flow.png)
+
+The steps are \`1, 5, 15, 60\` seconds. A shop that answers after *six* seconds has two deliveries by then.
+
+> [!WARNING] Not on a Friday
+> The queue is read by the night job as well. See [what to do if it goes wrong](#if-it-goes-wrong).
+
+## Choices
+
+| Choice | Work | Twice? | Notes |
+|---|---|---|---|
+| Wait for the answer | 1 day | never | One slow shop holds only itself |
+| A key per delivery | 3 days | the shop decides | Needs \`Idempotency-Key\` |
+| A library | 2 days | ~~often~~ rarely | [p-retry](https://github.com/sindresorhus/p-retry) |
+
+We take the first one:
+
+\`\`\`ts
+// The next try starts only after this one is over.
+for (const seconds of STEPS) {
+  if (await send(d)) return { ok: true }
+  await delay(seconds * 1000)
+}
+\`\`\`
+
+## Steps
+
+- [x] Write down what happens now
+- [x] A test with a slow shop
+- [ ] Wait for the answer before the next try
+- [ ] Watch the logs for a day
+
+### If it goes wrong
+
+1. Stop the night job.
+2. Go back one version: [Rolling back](../rollback.md).
+3. Tell the shops, with the list from the board.
+
+![The board on the day](images/board.png)
+![Build status](https://ci.example.com/badge.svg)
+`,
+  'docs/deploy.md': `# Deploying
+
+Every push to \`main\` goes to **staging** by itself.
+
+## To production
+
+- Check the board: no red tests.
+- Run \`scripts/release.sh\`.
+- Watch the logs for ten minutes.
+
+If something is wrong, run it again with \`--back\`. The plan this belongs to: [Webhooks](plans/webhook-retry.md).
+`,
+}
+const FLOW = `<svg viewBox="0 0 690 170" role="img" aria-label="Diagram: waiting, sending, delivered; a failure goes back to waiting"><g fill="none" stroke="var(--al-fg-muted)" stroke-width="1.6"><path d="M190 70h100M440 70h90M365 100v36H115v-32"/><path d="M283 65l8 5-8 5M523 65l8 5-8 5M110 111l5-8 5 8"/></g><g fill="var(--al-surface-3)" stroke="var(--al-border-strong)"><rect x="40" y="42" width="150" height="58" rx="8"/><rect x="290" y="42" width="150" height="58" rx="8"/><rect x="530" y="42" width="120" height="58" rx="8"/></g><g fill="var(--al-fg)" font-family="Inter, sans-serif" font-size="14" text-anchor="middle"><text x="115" y="76">Waiting</text><text x="365" y="76">Sending</text><text x="590" y="76">Delivered</text></g><text x="240" y="154" fill="var(--al-fg-muted)" font-family="Inter, sans-serif" font-size="12" text-anchor="middle">no answer in 5 s</text></svg>`
+
+// ── State ──
+const S = { path: 'docs/plans/webhook-retry.md', mode: params.get('mode') ?? 'live', place: params.get('place') ?? 'tab', blocks: [], undo: [], redo: [], folded: new Set(), at: 0, big: params.get('big') === '1' }
+const live = () => S.mode === 'live'
+const text = () => S.blocks.map((b) => b.src).join('\n')
+
+// ── The text as lines and blocks ──
+function kindOf(s) {
+  let m
+  if (s === '') return { t: 'blank' }
+  if ((m = /^(#{1,6}) /.exec(s))) return { t: 'h', n: m[1].length, pre: m[0] }
+  if (/^(-{3,}|\*{3,})$/.test(s)) return { t: 'hr' }
+  if ((m = /^(\s*)[-*] \[([ x])\] /.exec(s))) return { t: 'li', task: true, done: m[2] === 'x', pre: m[0], ind: m[1].length }
+  if ((m = /^(\s*)[-*] /.exec(s))) return { t: 'li', pre: m[0], ind: m[1].length }
+  if ((m = /^(\s*)(\d+)\. /.exec(s))) return { t: 'li', num: m[2], pre: m[0], ind: m[1].length }
+  if ((m = /^!\[([^\]]*)\]\(([^)]*)\)$/.exec(s))) return { t: 'img', alt: m[1], to: m[2] }
+  return { t: 'p' }
+}
+function parse(txt) {
+  const l = txt.split('\n'), out = []
+  for (let i = 0; i < l.length; i++) {
+    let j = i
+    const take = (t, more) => { out.push({ t, src: l.slice(i, j + 1).join('\n'), ...more }); i = j }
+    if (i === 0 && l[0] === '---' && l.indexOf('---', 1) > 0) { j = l.indexOf('---', 1); take('props') }
+    else if (/^```/.test(l[i]) && l.findIndex((x, k) => k > i && /^```\s*$/.test(x)) > 0) { j = l.findIndex((x, k) => k > i && /^```\s*$/.test(x)); take('code') }
+    else if (/^\|.*\|\s*$/.test(l[i]) && /^\|(\s*:?-+:?\s*\|)+\s*$/.test(l[i + 1] ?? '')) { while (/^\|.*\|\s*$/.test(l[j + 1] ?? '')) j++; take('table') }
+    else if (/^>/.test(l[i])) { while (/^>/.test(l[j + 1] ?? '')) j++; take('quote') }
+    else out.push({ src: l[i], ...kindOf(l[i]) })
+  }
+  return out
+}
+
+// ── How a text is drawn: every character of it is there, its marks hidden ──
+const mk = (s, c = '') => `<span class="mk ${c}">${esc(s)}</span>`
+const slug = (s) => s.toLowerCase().replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-')
+function linkTo(to) {
+  if (to.startsWith('#')) return { hash: to.slice(1) }
+  if (/^https?:/.test(to)) return { web: to }
+  const parts = S.path.split('/').slice(0, -1)
+  for (const p of to.split('/')) p === '..' ? parts.pop() : p !== '.' && parts.push(p)
+  return { file: parts.join('/') }
+}
+const THERE = ['src/webhooks/retry.ts', ...Object.keys(FILES)]
+const gone = (to) => { const l = linkTo(to); return l.file !== undefined && !THERE.includes(l.file) }
+const RE = /(`[^`\n]+`)|\*\*(?=\S)(.+?)\*\*|~~(.+?)~~|(?<![\w*_])([*_])(?=\S)([^*_\n]+?)\4(?![\w*_])|(?<!!)\[([^\]\n]+)\]\(([^)\n]*)\)/g
+function inline(s, at = 0) {
+  let out = '', from = 0
+  for (const m of s.matchAll(RE)) {
+    const a = at + m.index, piece = (c, open, inner, close, more = '') => `<span class="pc ${c}" data-s="${a}" data-e="${a + m[0].length}"${more}>${mk(open)}${inner}${mk(close)}</span>`
+    out += esc(s.slice(from, m.index))
+    if (m[1]) out += piece('code', '`', esc(m[1].slice(1, -1)), '`')
+    else if (m[2]) out += piece('', '**', `<b>${inline(m[2], a + 2)}</b>`, '**')
+    else if (m[3]) out += piece('', '~~', `<s>${inline(m[3], a + 2)}</s>`, '~~')
+    else if (m[4]) out += piece('', m[4], `<em>${esc(m[5])}</em>`, m[4])
+    else out += piece(`lk${gone(m[7]) ? ' gone' : ''}`, '[', inline(m[6], a + 1), `](${m[7]})`, ` data-to="${esc(m[7])}" title="${esc(gone(m[7]) ? `${linkTo(m[7]).file} is not there. Click to make it` : m[7])}"`)
+    from = m.index + m[0].length
+  }
+  return out + esc(s.slice(from))
+}
+const TS = /(\/\/.*)|('[^'\n]*'|"[^"\n]*")|\b(const|let|for|of|if|return|await|async|function|import|from|true|false)\b|\b(\d+)\b|\b([a-zA-Z]+)(?=\()/g
+function coloured(s) {
+  let out = '', from = 0
+  for (const m of s.matchAll(TS)) { const c = 'csknf'[[1, 2, 3, 4, 5].findIndex((i) => m[i] !== undefined)]; out += esc(s.slice(from, m.index)) + `<span class="${c}">${esc(m[0])}</span>`; from = m.index + m[0].length }
+  return out + esc(s.slice(from))
+}
+function html(b) {
+  const s = b.src
+  if (b.t === 'h') return mk(b.pre, 'ln') + inline(s.slice(b.pre.length), b.pre.length)
+  if (b.t === 'li') return mk(b.pre, 'ln') + inline(s.slice(b.pre.length), b.pre.length)
+  if (b.t === 'hr') return mk(s, 'bk')
+  if (b.t === 'code') { const l = s.split('\n'); return mk(`${l[0]}\n`, 'bk') + coloured(l.slice(1, -1).join('\n')) + mk(`\n${l.at(-1)}`, 'bk') }
+  if (b.t === 'props') return mk('---\n', 'bk') + s.split('\n').slice(1, -1).map((l) => { const c = l.indexOf(':'); return c < 0 ? esc(l) : `<span class="key">${esc(l.slice(0, c))}${mk(':', 'bk')}</span>${esc(l.slice(c + 1))}` }).join('\n') + mk('\n---', 'bk')
+  if (b.t === 'quote') {
+    let at = 0
+    return s.split('\n').map((l, i) => {
+      const m = /^>\s?(\[!\w+\]\s?)?/.exec(l), rest = inline(l.slice(m[0].length), at + m[0].length); at += l.length + 1
+      return (m[1] ? mk(m[0], 'bk') + `<span class="ttl">${rest || m[1].slice(2, -1)}</span>` : mk(m[0], calloutOf(b) ? 'bk' : 'ln') + rest)
+    }).join('\n')
+  }
+  return inline(s)
+}
+const CALL = { NOTE: 'status-busy', TIP: 'status-waiting', IMPORTANT: 'project-purple', WARNING: 'status-needs-you', CAUTION: 'status-exited' }
+const calloutOf = (b) => /^>\s?\[!(\w+)\]/.exec(b.src)?.[1].toUpperCase()
+
+// ── Drawing ──
+const editable = (attrs) => h('div', { class: 'el', spellcheck: 'false', role: live() ? 'textbox' : null, 'aria-multiline': live() ? 'true' : null, contenteditable: live() ? 'plaintext-only' : null, tabindex: live() ? '0' : null, ...attrs })
+function row(b) {
+  const el = editable({ 'aria-label': live() ? { h: 'Heading', li: 'List item', code: 'Code', props: 'Properties', quote: 'Quote' }[b.t] ?? 'Text' : null })
+  const r = h('div', { class: `bl t-${b.t}${b.t === 'h' ? ` h${Math.min(b.n, 4)}` : ''}${b.done ? ' done' : ''}` })
+  r._b = b; b.row = r; b.el = el; el._b = b
+  if (b.t === 'table') { b.el = null; r.append(table(b)); return r }
+  el.innerHTML = html(b)
+  if (b.t === 'h') { el.setAttribute('role', live() ? 'textbox' : 'heading'); if (!live()) el.setAttribute('aria-level', b.n); r.append(h('button', { type: 'button', class: 'fold al-ghost al-icon', tabindex: '-1', 'aria-expanded': String(!S.folded.has(b.src)), 'aria-label': 'Fold this part', title: 'Fold', onclick: () => { S.folded.has(b.src) ? S.folded.delete(b.src) : S.folded.add(b.src); draw() } }, icon('chev'))) }
+  if (b.t === 'li') {
+    r.style.marginLeft = `${b.ind * 12}px`
+    r.append(h('span', { class: 'w' }, b.task ? h('input', { type: 'checkbox', checked: b.done, 'aria-label': b.src.slice(b.pre.length), onchange: () => tick(b) }) : h('span', { class: 'dot', 'aria-hidden': 'true' }, b.num ? `${b.num}.` : '•')))
+  }
+  if (b.t === 'quote' && calloutOf(b)) { r.dataset.kind = calloutOf(b); r.style.setProperty('--c', `var(--al-${CALL[calloutOf(b)] ?? 'status-busy'})`) }
+  if (b.t === 'code') r.append(h('div', { class: 'top' }, b.src.split('\n')[0].slice(3), h('button', { type: 'button', class: 'al-ghost al-small', onmousedown: (e) => e.preventDefault(), onclick: () => toast('Copied') }, 'Copy')))
+  if (b.t === 'img') { r.className = 'bl pic'; r.append(el, picture(b)); return r }
+  r.append(el)
+  return r
+}
+function picture(b) {
+  const f = h('figure', { onclick: () => live() && put(b.el, b.src.length) }), web = /^https?:/.test(b.to)
+  if (b.to.endsWith('flow.png')) f.innerHTML = FLOW + `<figcaption>${esc(b.alt)}</figcaption>`
+  else f.append(h('div', { class: 'box' }, icon(web ? 'globe' : 'file'), h('div', {}, b.alt || 'Picture', h('small', {}, web ? b.to : `${b.to} is not there`)), web ? h('button', { type: 'button', class: 'al-small', onclick: (e) => { e.stopPropagation(); toast('Opened in the Browser') } }, 'Open in the Browser') : null))
+  return f
+}
+function draw() {
+  const at = $('scroll').scrollTop
+  let under = 0
+  const doc = h('div', { class: 'doc', id: 'doc' }, S.blocks.map((b) => {
+    if (b.t === 'h' && under && b.n <= under) under = 0
+    const r = row(b); r.hidden = under > 0
+    if (b.t === 'h' && !under && S.folded.has(b.src)) under = b.n
+    return r
+  }))
+  $('scroll').replaceChildren(doc)
+  doc.addEventListener('mousedown', (e) => { if (e.target === doc && live()) { e.preventDefault(); const b = S.blocks.at(-1); if (b.src !== '') { S.blocks.push({ src: '', t: 'blank' }); draw() } put(S.blocks.at(-1).el, 0) } })
+  $('scroll').scrollTop = at
+}
+function tick(b) { keep(); set(b, b.src.replace(/\[[ x]\]/, b.done ? '[ ]' : '[x]')); redraw(b); changed() }
+function redraw(b) { const old = b.row; old.replaceWith(row(b)) }
+function set(b, src) { for (const k of ['t', 'n', 'pre', 'ind', 'num', 'task', 'done', 'alt', 'to']) delete b[k]; const p = parse(src); Object.assign(b, p.length === 1 ? p[0] : { t: 'p' }, { src }) }
+
+// ── The caret, counted in the block's own text ──
+function caret(el) {
+  const s = getSelection()
+  if (!s.rangeCount || !el.contains(s.anchorNode)) return null
+  const r = s.getRangeAt(0), n = (node, o) => { const x = document.createRange(); x.selectNodeContents(el); x.setEnd(node, o); return x.toString().length }
+  return { a: n(r.startContainer, r.startOffset), b: n(r.endContainer, r.endOffset) }
+}
+function show(el, a, b = a) { for (const p of el.querySelectorAll('.pc')) p.classList.toggle('on', live() && a >= +p.dataset.s && a <= +p.dataset.e && b >= +p.dataset.s && b <= +p.dataset.e) }
+function put(el, a, b = a) {
+  if (!el) return
+  el.focus({ preventScroll: true }); show(el, a, b)
+  const find = (o) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n, left = o, last = null; while ((n = w.nextNode())) { if (left <= n.length) return [n, left]; left -= n.length; last = n } return last ? [last, last.length] : [el, 0] }
+  const [x, i] = find(a), [y, j] = find(b)
+  getSelection().setBaseAndExtent(x, i, y, j)
+  el.scrollIntoView({ block: 'nearest' })
+}
+
+// ── Changing ──
+let kept = 0
+function keep(now = true) { const t = Date.now(); if (now || t - kept > 700) { S.undo.push(text()); S.redo = [] } kept = t }
+function back(from, to) { if (!from.length) return; to.push(text()); S.blocks = parse(from.pop()); draw(); changed() }
+let timer
+function changed() { FILES[S.path] = text(); const s = $('saved'); s.textContent = 'Editing…'; clearTimeout(timer); timer = setTimeout(() => (s.textContent = 'Saved'), 900) }
+/** The block has another text: drawn again, the caret where it was. */
+function typed(el, src, a, b = a) {
+  const bl = el._b
+  if (el.dataset.r !== undefined) { setCell(bl, +el.dataset.r, +el.dataset.c, src); el.innerHTML = inline(src); put(el, a, b); return changed() }
+  const was = bl.t + (bl.n ?? '') + bl.task + bl.done
+  set(bl, src)
+  if (was === bl.t + (bl.n ?? '') + bl.task + bl.done && bl.t !== 'img') { el.innerHTML = html(bl); if (bl.t === 'li' && bl.num) bl.row.querySelector('.dot').textContent = `${bl.num}.` } else { redraw(bl); el = bl.el }
+  put(el, a, b); changed()
+}
+function insert(el, s) { const t = el.textContent, c = caret(el); keep(); typed(el, t.slice(0, c.a) + s + t.slice(c.b), c.a + s.length) }
+/** In place of a block, the blocks of `src`; the caret into the one at `at`. */
+function replace(b, src, at = 0, o) {
+  const i = S.blocks.indexOf(b), n = parse(src); S.blocks.splice(i, 1, ...n); draw(); changed()
+  const to = n[at] ?? n.at(-1)
+  if (to.t === 'table') put(to.row.querySelector('.el'), 0); else put(to.el, o ?? to.src.length)
+}
+function wrap(el, mark, end = mark) {
+  const c = caret(el); if (!c) return
+  const t = el.textContent, s = t.slice(c.a, c.b)
+  keep()
+  if (t.slice(c.a - mark.length, c.a) === mark && t.slice(c.b, c.b + end.length) === end) return typed(el, t.slice(0, c.a - mark.length) + s + t.slice(c.b + end.length), c.a - mark.length, c.b - mark.length)
+  typed(el, t.slice(0, c.a) + mark + s + end + t.slice(c.b), c.a + mark.length, c.b + mark.length)
+}
+function link(el) { const c = caret(el); if (!c) return; const t = el.textContent, s = t.slice(c.a, c.b) || 'words'; keep(); const a = c.a + s.length + 3; typed(el, `${t.slice(0, c.a)}[${s}](address)${t.slice(c.b)}`, a, a + 7) }
+
+const scroll = $('scroll')
+scroll.addEventListener('input', (e) => {
+  const el = e.target.closest('.el'); if (!el || e.isComposing) return
+  const c = caret(el); keep(false); typed(el, el.textContent, c?.a ?? 0); slash(el._b.el ?? el)
+})
+scroll.addEventListener('compositionend', (e) => { const el = e.target.closest('.el'); if (el) { const c = caret(el); typed(el, el.textContent, c?.a ?? 0) } })
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey
+  if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyE') { e.preventDefault(); return mode(S.mode === 'source' ? 'live' : 'source') }
+  if (S.mode === 'source') return
+  if (mod && e.code === 'KeyZ' && live()) { e.preventDefault(); return e.shiftKey ? back(S.redo, S.undo) : back(S.undo, S.redo) }
+  const el = document.activeElement?.closest?.('.el')
+  if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyB' && !(el && live())) { e.preventDefault(); return toast('⌘B outside the text: the left panel, as everywhere') }
+  if (!el || !live()) return
+  if (mod && !e.altKey && !e.shiftKey) { const f = { KeyB: () => wrap(el, '**'), KeyI: () => wrap(el, '*'), KeyK: () => link(el) }[e.code]; if (f) { e.preventDefault(); return f() } }
+  if (menuKeys(e, el)) return
+  const c = caret(el), b = el._b, t = el.textContent, cell = el.dataset.r !== undefined
+  if (!c || mod || e.isComposing) return
+  if (c.a !== c.b && ['*', '_', '`'].includes(e.key)) { e.preventDefault(); return wrap(el, e.key) }
+  if (cell && cellKeys(e, el, b)) return
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    if (cell) return
+    if (b.t === 'code' || b.t === 'props') { if (b.t === 'code' && c.a >= t.length) { keep(); S.blocks.splice(S.blocks.indexOf(b) + 1, 0, { src: '', t: 'blank' }); draw(); return put(S.blocks[S.blocks.indexOf(b) + 1].el, 0) } return insert(el, '\n') }
+    if (b.t === 'quote') { const last = t.split('\n').at(-1); if (/^>\s*$/.test(last) && c.a === t.length) { keep(); return replace(b, `${t.slice(0, -last.length - 1)}\n\n`, 2, 0) } return insert(el, '\n> ') }
+    keep()
+    if (/^\|.+\|\s*$/.test(t)) { const n = t.split('|').length - 2; return replace(b, `${t}\n|${'---|'.repeat(n)}\n|${'  |'.repeat(n)}`) && 0 }
+    if (b.t === 'li' && t === b.pre) return typed(el, '', 0)
+    const i = S.blocks.indexOf(b), pre = b.t !== 'li' || c.a < b.pre.length ? '' : b.num ? b.pre.replace(/\d+/, +b.num + 1) : b.pre.replace('[x]', '[ ]')
+    set(b, t.slice(0, c.a)); const n = {}; set(n, pre + t.slice(c.b)); S.blocks.splice(i + 1, 0, n)
+    if (b.num) for (let k = i + 2, x = +b.num + 2; S.blocks[k]?.num; k++, x++) set(S.blocks[k], S.blocks[k].src.replace(/\d+/, x))
+    draw(); put(n.el, pre.length); return changed()
+  }
+  if (e.key === 'Tab' && b.t === 'li') { e.preventDefault(); keep(); return e.shiftKey ? b.ind >= 2 && typed(el, t.slice(2), Math.max(0, c.a - 2)) : typed(el, `  ${t}`, c.a + 2) || (b.row.style.marginLeft = `${b.ind * 12}px`) }
+  if (e.key === 'Backspace' && c.a === c.b && !cell) {
+    if (b.pre && c.a === b.pre.length) { e.preventDefault(); keep(); return typed(el, t.slice(c.a), 0) }
+    if (c.a === 0) { e.preventDefault(); const p = S.blocks[S.blocks.indexOf(b) - 1]; if (!p?.el || ['code', 'props', 'quote', 'img'].includes(p.t)) return; keep(); const n = p.src.length; set(p, p.src + t); S.blocks.splice(S.blocks.indexOf(b), 1); draw(); put(p.el, n); return changed() }
+  }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const up = e.key === 'ArrowUp', r = getSelection().getRangeAt(0).getBoundingClientRect(), box = el.getBoundingClientRect()
+    if (!e.shiftKey && (!r.height || (up ? r.top - box.top < 26 : box.bottom - r.bottom < 22))) {
+      const all = [...document.querySelectorAll('.doc .el')].filter((x) => x.offsetParent || x._b.t === 'img'), n = all[all.indexOf(el) + (up ? -1 : 1)]
+      if (n) { e.preventDefault(); put(n, Math.min(n.textContent.length, (n._b.pre?.length ?? 0) + Math.max(0, c.a - (b.pre?.length ?? 0)))) }
+    }
+  }
+})
+document.addEventListener('selectionchange', () => {
+  const el = document.activeElement?.closest?.('.el'); if (!el || !live()) return hideSel()
+  const c = caret(el); if (!c) return
+  S.at = S.blocks.indexOf(el._b)
+  if (!down) { show(el, c.a, c.b); bar(el, c) }
+})
+let down = false
+scroll.addEventListener('pointerdown', () => { down = true; hideSel(); closeSlash() })
+addEventListener('pointerup', () => { down = false; setTimeout(() => document.dispatchEvent(new Event('selectionchange'))) })
+scroll.addEventListener('focusout', (e) => { const el = e.target.closest('.el'); if (el) { show(el, -1); setTimeout(() => sl?.el && document.activeElement !== sl.el && closeSlash()) } })
+scroll.addEventListener('scroll', () => { hideSel(); closeSlash() })
+scroll.addEventListener('mousedown', (e) => { if (e.target.closest('.lk:not(.on)')) e.preventDefault() })
+// The box is its mark while the caret is on the line: a click on the mark ticks it as well.
+scroll.addEventListener('click', (e) => { const b = e.target.closest('.mk.ln')?.closest('.el')._b; if (b?.task) { tick(b); put(b.el, b.src.length) } })
+scroll.addEventListener('click', (e) => { const a = e.target.closest('.lk:not(.on)'); if (a) follow(a.dataset.to, a, e.metaKey || e.ctrlKey) })
+scroll.addEventListener('paste', (e) => {
+  const el = e.target.closest('.el'); if (!el) return
+  e.preventDefault()
+  const c = caret(el), t = el.textContent, s = e.clipboardData.getData('text/plain').replace(/\r/g, '')
+  if ([...e.clipboardData.items].some((i) => i.type.startsWith('image/'))) { toast('Saved as images/pasted-1.png'); return replace(el._b, `${t ? `${t}\n` : ''}![Pasted picture](images/pasted-1.png)`, 9) }
+  if (/^https?:\S+$/.test(s) && c.a !== c.b) { keep(); return typed(el, `${t.slice(0, c.a)}[${t.slice(c.a, c.b)}](${s})${t.slice(c.b)}`, c.a) }
+  if (el.dataset.r !== undefined) return insert(el, s.replace(/\n/g, ' '))
+  if (/\t/.test(s) && t === '') { keep(); const l = s.trimEnd().split('\n').map((x) => `| ${x.split('\t').map((y) => y.replace(/\|/g, '\\|')).join(' | ')} |`); l.splice(1, 0, `|${'---|'.repeat(s.split('\n')[0].split('\t').length)}`); return replace(el._b, l.join('\n')) }
+  if (s.includes('\n') && !['code', 'props'].includes(el._b.t)) { keep(); return replace(el._b, t.slice(0, c.a) + s + t.slice(c.b), 99) }
+  insert(el, s)
+})
+
+// ── Links ──
+function follow(to, a, split) {
+  const l = linkTo(to)
+  if (l.hash) { const b = S.blocks.find((x) => x.t === 'h' && slug(x.src.slice(x.pre.length)) === l.hash); return b ? b.row.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) : toast('There is no such heading here') }
+  if (l.web) return toast(`${l.web} opened in the Browser`)
+  if (FILES[l.file]) return split ? toast(`${base(l.file)} opened in a split`) : open(l.file)
+  if (THERE.includes(l.file)) return toast(`${base(l.file)} opened in the Editor${split ? ', in a split' : ''}`)
+  pop(a.getBoundingClientRect(), 'This file is not there', [mi({ onclick: () => { FILES[l.file] = `# ${a.textContent.replace(/^\[|\]\(.*$/g, '')}\n\n`; THERE.push(l.file); open(l.file); put(S.blocks[1].el, 0) } }, icon('fileplus'), `Make ${l.file}`), mi({ onclick: () => { const el = a.closest('.el'); put(el, +a.dataset.e - 1) } }, icon('pen'), 'Change the link')])
+}
+function pop(r, label, kids) {
+  $('popm')?.remove()
+  const m = makeMenu('popm', label, kids); document.body.append(m); m.showPopover()
+  Object.assign(m.style, { position: 'fixed', positionArea: 'none', inset: 'auto', margin: '0', left: `${Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8))}px`, top: `${Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 8)}px` })
+  m.querySelector('.al-mi')?.focus()
+}
+
+// ── Tables ──
+const split = (l) => l.trim().slice(1, -1).split(/(?<!\\)\|/)
+const join = (c) => `|${c.join('|')}|`
+const shown = (s) => s.trim().replace(/\\\|/g, '|').replace(/<br>/g, '\n')
+const rows = (b) => b.src.split('\n').map(split)
+/** One cell gets another text; the rest of its line, and every other line, stay as they are. */
+function setCell(b, r, c, v) { const l = b.src.split('\n'), s = split(l[r]), was = s[c] ?? '  ', pad = was.trim() ? [/^\s*/.exec(was)[0], /\s*$/.exec(was)[0]] : [' ', ' ']; while (s.length <= c) s.push('  '); s[c] = pad[0] + v.trim().replace(/\|/g, '\\|').replace(/\n/g, '<br>') + pad[1]; l[r] = join(s); b.src = l.join('\n') }
+function table(b) {
+  const all = rows(b), n = all[0].length, align = all[1].map((x) => (/^\s*:-+:/.test(x) ? 'center' : /-:\s*$/.test(x) ? 'right' : null))
+  const cell = (tag, r, c) => { const el = editable({ 'data-r': r, 'data-c': c, 'aria-label': live() ? `${shown(all[0][c]) || `Column ${c + 1}`}${r ? `, row ${r - 1}` : ''}` : null }); el._b = b; el.innerHTML = inline(shown(all[r][c] ?? '')); el.style.textAlign = align[c] ?? ''; return h(tag, { scope: tag === 'th' ? 'col' : null }, el) }
+  const cols = [...Array(n).keys()]
+  const sc = h('div', { class: 'ts', tabindex: live() ? null : '0', role: 'region', 'aria-label': 'Table' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => cell('th', 0, c)))), h('tbody', {}, all.slice(2).map((_, i) => h('tr', {}, cols.map((c) => cell('td', i + 2, c)))))))
+  const at = { r: 0, c: 0 }, hd = { type: 'button', tabindex: '-1' }
+  const ch = h('button', { ...hd, class: 'ch', 'aria-label': 'This column', title: 'Column', onclick: () => colMenu(b, at.c, ch) }, icon('grip')), rh = h('button', { ...hd, class: 'rh', 'aria-label': 'This row', title: 'Row', onclick: () => rowMenu(b, at.r, rh) }, icon('grip'))
+  const w = h('div', { class: 'tw' }, sc, live() ? [ch, rh, h('button', { ...hd, class: 'ac', 'aria-label': 'Add a column', title: 'Add a column', onclick: () => edit(b, (l) => l.forEach((x, i) => x.push(i === 1 ? '---' : '  ')), 0, n) }, icon('plus')), h('button', { ...hd, class: 'ar', 'aria-label': 'Add a row', title: 'Add a row', onclick: () => addRow(b) }, icon('plus'))] : null)
+  const near = (e) => { const el = e.target.closest?.('.el'); if (!el) return; at.r = +el.dataset.r; at.c = +el.dataset.c; const a = el.getBoundingClientRect(), o = w.getBoundingClientRect(); ch.style.left = `${Math.max(0, Math.min(a.left - o.left + a.width / 2 - 13, o.width - 26))}px`; rh.style.top = `${a.top - o.top + a.height / 2 - 12}px` }
+  w.addEventListener('pointerover', near); w.addEventListener('focusin', near)
+  return w
+}
+const goCell = (b, r, c) => { const el = b.row.querySelector(`[data-r="${r}"][data-c="${c}"]`); el && put(el, 0, el.textContent.length) }
+/** Rows or columns change: `f` gets the lines as cells. */
+function edit(b, f, r, c) { keep(); const l = rows(b); f(l); b.src = l.map(join).join('\n'); redraw(b); changed(); goCell(b, r, c) }
+const addRow = (b, at = rows(b).length, c = 0) => { keep(); const l = b.src.split('\n'); l.splice(at, 0, join(rows(b)[0].map(() => '  '))); b.src = l.join('\n'); redraw(b); changed(); goCell(b, at, c) }
+const swap = (a, i, j) => ([a[i], a[j]] = [a[j], a[i]])
+function lineUp(b) { edit(b, (l) => { const w = l[0].map((_, c) => Math.max(3, ...l.map((r, i) => (i === 1 ? 0 : (r[c] ?? '').trim().length)))); l.forEach((r, i) => w.forEach((n, c) => { const s = (r[c] ?? '').trim(); r[c] = i === 1 ? ` ${s.startsWith(':') ? ':' : '-'}${'-'.repeat(n - 2)}${s.endsWith(':') ? ':' : '-'} ` : ` ${s.padEnd(n)} ` })) }, 0, 0); toast('Lined up. Look at Source to see it') }
+function colMenu(b, c, btn) {
+  const n = rows(b)[0].length, al = (v) => () => edit(b, (l) => (l[1][c] = v), 0, c)
+  pop(btn.getBoundingClientRect(), 'Column', [mi({ onclick: () => edit(b, (l) => l.forEach((r, i) => r.splice(c, 0, i === 1 ? '---' : '  ')), 0, c) }, icon('plus'), 'Insert to the left'), mi({ onclick: () => edit(b, (l) => l.forEach((r, i) => r.splice(c + 1, 0, i === 1 ? '---' : '  ')), 0, c + 1) }, icon('plus'), 'Insert to the right'),
+    mi({ disabled: c === 0, onclick: () => edit(b, (l) => l.forEach((r) => swap(r, c, c - 1)), 0, c - 1) }, icon('back'), 'Move left'), mi({ disabled: c === n - 1, onclick: () => edit(b, (l) => l.forEach((r) => swap(r, c, c + 1)), 0, c + 1) }, icon('chevr'), 'Move right'),
+    mi({ onclick: al('---') }, icon('list'), 'Align left'), mi({ onclick: al(':---:') }, icon('list'), 'Align in the middle'), mi({ onclick: al('---:') }, icon('list'), 'Align right'),
+    mi({ onclick: () => lineUp(b) }, icon('fit'), 'Line up the table'), mi({ disabled: n === 1, onclick: () => edit(b, (l) => l.forEach((r) => r.splice(c, 1)), 0, Math.max(0, c - 1)) }, icon('trash'), 'Delete the column')])
+}
+function rowMenu(b, r, btn) {
+  const n = rows(b).length, head = r === 0
+  pop(btn.getBoundingClientRect(), 'Row', [mi({ disabled: head, onclick: () => addRow(b, r) }, icon('plus'), 'Insert above'), mi({ onclick: () => addRow(b, head ? 2 : r + 1) }, icon('plus'), 'Insert below'),
+    mi({ disabled: head || r === 2, onclick: () => edit(b, (l) => swap(l, r, r - 1), r - 1, 0) }, icon('chev'), 'Move up'), mi({ disabled: head || r === n - 1, onclick: () => edit(b, (l) => swap(l, r, r + 1), r + 1, 0) }, icon('chev'), 'Move down'),
+    mi({ disabled: head, onclick: () => edit(b, (l) => l.splice(r, 1), Math.max(0, r === 2 ? 0 : r - 1), 0) }, icon('trash'), 'Delete the row'), mi({ onclick: () => { keep(); replace(b, '') } }, icon('trash'), 'Delete the table')])
+}
+function cellKeys(e, el, b) {
+  const r = +el.dataset.r, c = +el.dataset.c, l = rows(b), n = l[0].length, next = (x) => (x === 0 ? 2 : x + 1), prev = (x) => (x === 2 ? 0 : x - 1)
+  if (e.key === 'Tab') { e.preventDefault(); if (e.shiftKey) { if (c) goCell(b, r, c - 1); else if (r) goCell(b, prev(r), n - 1) } else if (c < n - 1) goCell(b, r, c + 1); else if (next(r) < l.length) goCell(b, next(r), 0); else addRow(b); return true }
+  if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); insert(el, '\n'); return true }
+  if (e.key === 'Enter') { e.preventDefault(); next(r) < l.length ? goCell(b, next(r), c) : addRow(b, l.length, c); return true }
+  if (e.key === 'ArrowDown' && next(r) < l.length) { e.preventDefault(); goCell(b, next(r), c); return true }
+  if (e.key === 'ArrowUp' && r) { e.preventDefault(); goCell(b, prev(r), c); return true }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp')) { const i = S.blocks.indexOf(b) + (e.key === 'ArrowDown' ? 1 : -1), x = S.blocks[i]; e.preventDefault(); if (x?.el) put(x.el, x.pre?.length ?? 0); return true }
+  if (e.key === 'Escape') { e.preventDefault(); el.blur(); return true }
+  return false
+}
+
+// ── The bar over a selection ──
+const FORMAT = [['Bold (⌘B)', h('b', {}, 'B'), '**'], ['Italic (⌘I)', h('em', {}, 'I'), '*'], ['Strikethrough', h('s', {}, 'S'), '~~'], ['Code', '‹›', '`'], ['Link (⌘K)', icon('link'), null]]
+$('sel').append(...FORMAT.map(([l, k, m], i) => h('button', { type: 'button', class: 'al-ghost', 'aria-label': l, title: l, tabindex: i ? '-1' : '0', onmousedown: (e) => e.preventDefault(), onclick: () => { const el = document.activeElement.closest('.el'); el && (m ? wrap(el, m) : link(el)) } }, k)))
+$('corenote').append(h('button', { type: 'button', class: 'al-ghost', onmousedown: (e) => e.preventDefault(), onclick: () => toast('A note, as in “Notes on a file”') }, icon('pen'), 'Add note', h('span', { class: 'al-subtle' }, '⌥⌘M')))
+function hideSel() { $('sel').hidden = true; $('corenote').hidden = true }
+function bar(el, c) {
+  if (c.a === c.b || ['code', 'props', 'img'].includes(el._b.t)) return hideSel()
+  const r = getSelection().getRangeAt(0).getBoundingClientRect(), t = el.textContent, s = $('sel'), over = S.place === 'overlay'
+  FORMAT.forEach(([, , m], i) => m && s.children[i].setAttribute('aria-pressed', String(t.slice(c.a - m.length, c.a) === m && t.slice(c.b, c.b + m.length) === m && !(m === '*' && t[c.a - 2] === '*'))))
+  s.hidden = false; $('corenote').hidden = !over
+  const spot = (x, below) => { x.style.left = `${Math.max(8, Math.min(r.left, innerWidth - x.offsetWidth - 8))}px`; x.style.top = `${below || r.top < 130 ? r.bottom + 8 : r.top - x.offsetHeight - 8}px` }
+  spot(s, over); if (over) spot($('corenote'), false)
+}
+
+// ── The / menu ──
+const ADD = [['Table', '▦', '| … |', '|  |  |\n|---|---|\n|  |  |'], ['Checklist', '☑', '- [ ]', '- [ ] '], ['List', '•', '-', '- '], ['Numbered list', '1.', '1.', '1. '], ['Heading 1', 'H1', '#', '# '], ['Heading 2', 'H2', '##', '## '], ['Heading 3', 'H3', '###', '### '], ['Code block', '‹›', '```', '```ts\n\n```'], ['Quote', '❝', '>', '> '], ['Callout', 'i', '> [!NOTE]', '> [!NOTE] Note\n> '], ['Picture', '▣', '![ ]', '![What it shows](images/picture.png)'], ['Rule', '—', '---', '---\n']]
+let sl = null
+function slash(el) {
+  const t = el?.textContent ?? ''
+  if (!t.startsWith('/') || el._b.t !== 'p' || el.dataset.r !== undefined) return closeSlash()
+  if (sl?.off) return
+  const q = t.slice(1).toLowerCase(), hits = ADD.filter((a) => a[0].toLowerCase().includes(q)).sort((a, b) => b[0].toLowerCase().startsWith(q) - a[0].toLowerCase().startsWith(q))
+  sl = { el, hits, i: 0 }
+  const r = el.getBoundingClientRect(), box = $('slash')
+  box.replaceChildren(...(hits.length ? hits.map((a, i) => h('div', { role: 'option', id: `sl${i}`, 'aria-selected': String(!i), onmousedown: (e) => { e.preventDefault(); pick(i) }, onpointermove: () => mark(i) }, h('span', { class: 'g', 'aria-hidden': 'true' }, a[1]), h('span', { class: 't' }, a[0]), h('span', { class: 'm' }, a[2]))) : [h('p', {}, 'Nothing by that name')]))
+  box.hidden = false
+  box.style.left = `${Math.min(r.left, innerWidth - 276)}px`; box.style.top = `${r.bottom + 326 > innerHeight ? r.top - box.offsetHeight - 4 : r.bottom + 4}px`
+}
+const mark = (i) => { sl.i = i; [...$('slash').children].forEach((x, k) => x.setAttribute('aria-selected', String(k === i))); $('slash').children[i]?.scrollIntoView({ block: 'nearest' }) }
+function closeSlash(off) { $('slash').hidden = true; sl = off ? { off: true } : null }
+function pick(i) { const a = sl.hits[i], b = sl.el._b; closeSlash(); if (!a) return; keep(); replace(b, a[3], a[0] === 'Rule' ? 1 : 0, a[0] === 'Code block' ? 6 : undefined) }
+function menuKeys(e) {
+  if (!sl || sl.off) return false
+  const n = sl.hits.length
+  if (e.key === 'ArrowDown') mark((sl.i + 1) % n); else if (e.key === 'ArrowUp') mark((sl.i - 1 + n) % n); else if (e.key === 'Enter' || e.key === 'Tab') pick(sl.i); else if (e.key === 'Escape') closeSlash(true); else return false
+  e.preventDefault(); return true
+}
+
+// ── Source ──
+function source() {
+  const lines = h('div', { 'aria-hidden': 'true' }), ta = h('textarea', { 'aria-label': `${base(S.path)}: source`, spellcheck: 'false' })
+  const col = (l) => (/^#/.test(l) ? `<span class="k">${esc(l)}</span>` : esc(l).replace(/`[^`]+`/g, '<span class="s">$&</span>').replace(/\*\*.+?\*\*/g, '<span class="f">$&</span>').replace(/^(\s*(?:[-*]|\d+\.) (?:\[[ x]\])?|&gt;|\||```.*|---$)/, '<span class="n">$1</span>'))
+  const paint = () => lines.replaceChildren(...ta.value.split('\n').map((l, i) => h('div', { class: 'ln' }, h('i', {}, String(i + 1)), h('span', { class: 'x', html: col(l) }))))
+  ta.value = text(); paint()
+  ta.addEventListener('input', () => { S.blocks = parse(ta.value); paint(); changed() })
+  $('scroll').replaceChildren(h('div', { class: 'src' }, lines, ta))
+  const at = S.blocks.slice(0, S.at).reduce((n, b) => n + b.src.length + 1, 0), line = text().slice(0, at).split('\n').length - 1
+  ta.focus({ preventScroll: true }); ta.setSelectionRange(at, at); $('scroll').scrollTop = Math.max(0, lines.children[line].offsetTop - 160)
+}
+function mode(m) {
+  if (S.mode === 'source') { const ta = document.querySelector('.src textarea'); if (ta) { let n = ta.selectionStart; S.at = Math.max(0, S.blocks.findIndex((b) => (n -= b.src.length + 1) < 0)) } }
+  S.mode = m; $('pg').dataset.mode = m; hideSel(); closeSlash(); drawTools()
+  if (m === 'source') return source()
+  draw(); const b = S.blocks[S.at]
+  if (S.at && b?.row) { b.row.scrollIntoView({ block: 'center' }); if (m === 'live' && b.el) put(b.el, b.pre?.length ?? 0) }
+}
+
+// ── Around it ──
+function drawTools() {
+  $('tools').replaceChildren(h('div', { class: 'seg', role: 'group', 'aria-label': 'Show as' }, [['live', 'Live', 'Read and type'], ['source', 'Source', 'The Markdown itself (⌘E)'], ['read', 'Reading', 'Only to read']].map(([m, l, t]) => h('button', { type: 'button', 'aria-pressed': String(S.mode === m), title: t, onclick: () => mode(m) }, l))),
+    h('button', { type: 'button', class: 'out al-icon', 'aria-label': 'Outline', title: 'Outline', 'aria-haspopup': 'menu', disabled: S.mode === 'source', onclick: (e) => pop(e.currentTarget.getBoundingClientRect(), 'Outline', S.blocks.filter((b) => b.t === 'h').map((b) => { const m = mi({ onclick: () => { S.folded.clear(); draw(); b.row.scrollIntoView({ block: 'start' }) } }, b.src.slice(b.pre.length)); m.style.paddingLeft = `${10 + (b.n - 1) * 14}px`; return m })) }, icon('list')))
+  $('why').hidden = !(S.big && S.mode === 'source')
+  $('why').replaceChildren(notice({ title: 'Shown as source: this file is 6 MB', text: 'Live can be slow with a text this long.', actions: [{ label: 'Show it live', onclick: () => { S.big = false; mode('live') } }] }))
+}
+function drawAround() {
+  document.body.dataset.place = S.place
+  const over = S.place === 'overlay', dir = S.path.split('/').slice(0, -1).join('/')
+  $('bar').replaceChildren(h('b', {}, 'harbor-api'), h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': String(S.place !== 'tab') }, status('waiting'), agentMark('claude'), 'webhooks'), over ? '' : S.place === 'tab' ? h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': 'true' }, icon('file'), base(S.path)) : '')
+  $('term').textContent = '❯ write the plan for the webhook retry\n\n● I wrote the plan. The three choices are in a table,\n  with the one I would take first.\n\n  docs/plans/webhook-retry.md\n\n❯ '
+  $('vh').replaceChildren(h('span', { class: 'where', title: S.path }, `${dir}/`, h('b', {}, base(S.path))), h('span', { class: 'saved', id: 'saved', role: 'status' }, 'Saved'), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'al-ghost al-small wide', onclick: () => toast('Open with… is as today') }, 'Open with…'),
+    ...(over ? [h('button', { type: 'button', class: 'al-ghost al-small', onclick: () => toast('Notes are as in “Notes on a file”') }, icon('note'), 'Notes'), h('button', { type: 'button', class: 'al-primary al-small', 'aria-disabled': 'true', onclick: () => toast('Write a note first') }, icon('send'), 'Send to webhooks')] : []),
+    h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', title: 'Close', onclick: () => toast('It closes here') }, icon('close')))
+}
+function open(path) { S.path = path; S.blocks = parse(FILES[path]); S.undo = []; S.redo = []; S.folded.clear(); S.at = 0; if (S.mode === 'source' && !S.big) S.mode = 'live'; drawAround(); mode(S.mode); $('scroll').scrollTop = 0 }
+
+$('review').replaceWith(reviewStrip({
+  page: 'Markdown', note: 'Click any line, a table cell or a checkbox. On an empty line type /. Select words. ⌘E is Source.',
+  extra: [h('label', {}, 'Open ', h('select', { onchange: (e) => { S.place = e.target.value; hideSel(); drawAround() } }, [['tab', 'in a tab'], ['split', 'beside the agent'], ['overlay', 'in an overlay']].map(([v, l]) => h('option', { value: v, selected: v === S.place }, l)))), h('label', {}, h('input', { type: 'checkbox', checked: S.big, onchange: (e) => { S.big = e.target.checked; mode(S.big ? 'source' : 'live') } }), ' Very large file')],
+}))
+if (S.big) S.mode = 'source'
+const m0 = S.mode; open(S.path); if (m0 !== S.mode) mode(m0)
+</script>
+</body>
+</html>

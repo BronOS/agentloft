@@ -33,9 +33,10 @@ Each takes one object. Refuse a call that a guest is behind (`from.guest`, or a 
 | `describe` | nothing | `{ name, scope, gives, can }` |
 | `snapshot` | `{ after? }` | a page of the list, from what the source has. Never a call to the network |
 | `open` | `{ id, where, agent }` | nothing |
-| `setRead` | `{ ids, read }` | `{ done, refused }` |
+| `setRead` | `{ ids, read, until? }` | `{ done, refused }` |
 | `content` | `{ id, rev }` | `{ rev, parts, cut? }` or `null` |
 | `signIn` | nothing | `{ started, state }`, at once |
+| `openFor` | `{ key, mail, where, agent }` | nothing. [Mails about an item](#mails-about-an-item) |
 
 **How long to wait.** A call ends after 10 s, or after the caller's `timeoutMs`, 60 s at most. For `setRead` and `content` a reader gives
 60 s: the source may have to wait for a place in the service's quota. For the others 10 s are enough.
@@ -71,7 +72,7 @@ offered in the project is no reason to refuse: the source opens the view without
 ```
 
 - An item that is refused goes back to what the service said last, with an event.
-- `reason` is `notFound`, `signedOut`, `busy` (try later), `offline`, or `refused`. Treat one you do not know as `refused`. `text`
+- `reason` is `notFound`, `signedOut`, `busy` (try later), `offline`, `news` (only with `until`), or `refused`. Treat one you do not know as `refused`. `text`
   is one line for the person.
 - Two marks on one item go to the service in the order they were made; the last one stands.
 - A call that ran out of time is not undone: the mark may still arrive. The events say what became of it.
@@ -133,6 +134,7 @@ then at once, from the storage too.
 | `mentionsMe` | | | `true` when the person is named in it |
 | `place` | | 120 | where it is: a label, a space, a project |
 | `labels` | | 8 of 40 | what the service says about it |
+| `key` | | 64 | the short name people know it by, `HARB-212`: [Mails about an item](#mails-about-an-item) |
 
 Limits are in UTF-16 units, JavaScript's `length`. **A source sends clean text**: no control characters (line ends and tabs among them)
 and no halves of characters, in items, events of the day and the state. In JSON one of those takes 6 bytes in place of 3. Of clean text a
@@ -197,6 +199,43 @@ A reader keeps the number of the list it has, and:
 3. reads the list again when `was` is above its own number: something in between is missing;
 4. else applies it, and takes over `list`;
 5. while it reads pages, keeps the events that come and applies them afterwards by the same rules.
+
+## Mails about an item
+
+A tracker sends a mail about an issue that its own source has too. Such a mail opens as the issue, with a switch to the mail. All of
+this is optional: a source or a reader without it works as before, and the mail opens as a mail.
+
+**Which mail it is, the reader knows before the click**, for a click is handed on once and there is no second try. The tracker's `describe` has
+`mailsFrom`: the addresses its service sends from (`["jira@acme.atlassian.net"]`, at most 10, in small letters), only while it is set up and
+can show an issue, and `can` has `openFor`. An item of another source is about one of its items when its `from.address` is one of these
+**and** its `title` names one: the first word of the form `ABC-12` (`[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]{0,9}`, with no letter, digit, `_` or `-` beside
+it). A key in the text or the preview counts for nothing: anybody may write one there. Neither is proof of who sent a mail, so nothing
+more follows from it than which view opens.
+
+**`openFor`** is `open` for such a mail: `key` is what the title names, whether or not it is in the tracker's list, `where` and `agent` are as in `open`,
+and
+
+```js
+mail: { source: 'bronos.gmail', id: '18f0a1', time: '2026-12-30T09:48:00.000Z', read: false }
+```
+
+is the mail. The tracker opens its view at once and reads the issue after that. When it cannot, its view says so. On `noProvider`, or any refusal
+before a view is there, the reader opens the mail.
+
+**The switch.** Both views have a strip above their page: the issue's name and `Mail`. A press is the person's click in that view, so its plugin
+hands it to the other one (`{ hand: true }`), and closes its own view once the other is there:
+
+- to the mail: `open({ id, where, agent, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } })`. `about` is what the mail is about, and `id` the
+  item's in the tracker's list, left out when it is not in there. A source that does not know `about` shows the mail without the strip. The mail may have
+  left the source's list since (archived, or read long ago): it opens still, when it is there. `about` counts only from the plugin it names.
+- to the issue: `openFor` as above.
+
+`where` is the kind of view the press was in, and `agent` the one that this view was opened with, so Send stays the same on both sides. Each
+needs `"collects": ["inbox-feed"]` for it: with `uses` it would reach only the one provider that the project picked.
+
+**Read marks.** `setRead` takes `until`, a time: what happened after it is news still, so an item with something newer is refused with the reason
+`news`, and nothing is said to the person about that. Marking the mail marks the item it is about with `until` the mail's `time`, and marking the item in a
+view that was opened for a mail marks that mail too. Marking the item in the list marks no mail.
 
 ## Versions
 

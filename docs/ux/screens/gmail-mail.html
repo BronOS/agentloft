@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An opened mail — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* How bronos.gmail draws a conversation, in the look of jira-issue.html: one column, from old to new (the owner's choice over side by side, 2026-12-30), beside today's. The header is core's and stays as it is; all below it is the plugin's page.
+   The left 40 px belong to the numbers of the notes. The accent means one thing here: new since you last read it. */
+body { margin: 0; overflow: hidden; background: var(--al-bg-bar);
+  --blue: light-dark(#dfeafd, #1f3557); --blue-ink: light-dark(#0b4aa2, #a9caff); --yellow: light-dark(#fdf0cf, #463813); --yellow-ink: light-dark(#6b4b00, #f2d587);
+  --grey: light-dark(#ebe7e3, #35312e); --grey-ink: light-dark(#4c4540, #d9d2cb); --red-ink: light-dark(#b3311f, #ff9d8e); }
+.stage { height: calc(100vh - var(--review-h)); display: grid; place-items: center; padding: 20px; box-sizing: border-box; }
+.win { width: min(100%, var(--w, 1080px)); height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); box-shadow: 0 16px 48px var(--al-shadow); }
+.vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); }
+.vh h1 { flex: 1; min-width: 0; margin: 0; font-size: var(--al-text-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vh h1 b { font-weight: 650; margin-right: 6px; }
+.vh button { flex: none; }
+.vh .al-primary { gap: 6px; }
+.vh .al-primary .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.with { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.notes { width: 350px; border-left: 1px solid var(--al-border); background: var(--al-surface-1); padding: 12px; box-sizing: border-box; }
+.notes p { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.page { container: page / inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 1.55; }
+.both { flex: none; padding: 8px 28px 8px 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-bottom: 1px solid var(--al-border); font-size: var(--al-text-m); line-height: 1.4; color: var(--al-fg-muted); }
+.pg { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 48px 40px; outline-offset: -2px; }
+.pg > * { max-width: 760px; }
+.news .c { padding: 14px 16px; } .list .c { padding: 12px 0; }
+h2, h3, h4 { margin: 0; line-height: 1.35; }
+h2 { font-size: 20px; line-height: 1.3; text-wrap: balance; }
+h3 { font-size: 15px; }
+p { margin: 0 0 10px; }
+time, .sub { color: var(--al-fg-subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lz { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.lz.go { background: var(--blue); color: var(--blue-ink); }
+.new { padding: 0 6px; border-radius: 99px; background: var(--al-accent); color: var(--al-accent-fg); font-size: 11px; font-weight: 600; line-height: 17px; }
+.av { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--grey); color: var(--grey-ink); font-size: 10.5px; font-weight: 650; line-height: 1; }
+
+/* The facts. Now: a table. A and B: one line that reads as a sentence, the rest behind a word. */
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 18px; }
+.facts dt { color: var(--al-fg-subtle); } .facts dd { margin: 0; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 10px 0 0; color: var(--al-fg-muted); font-size: 13px; }
+.line b { font-weight: 600; color: var(--al-fg); }
+.line .hi { color: var(--red-ink); font-weight: 600; }
+.more > summary { width: fit-content; margin-top: 6px; color: var(--al-fg-subtle); font-size: 13px; cursor: pointer; }
+.more .facts { margin: 8px 0 0; font-size: 13px; }
+
+/* What is new. */
+.news { margin-top: 20px; border: 1px solid color-mix(in srgb, var(--al-accent) 45%, var(--al-border)); border-radius: var(--al-radius-l); background: var(--al-surface-1); overflow: clip; }
+.news > header { display: flex; align-items: baseline; gap: 10px; padding: 9px 16px; background: var(--al-accent-soft); }
+.news > header h3 { flex: 1; font-size: 13px; }
+.news > :not(header) { padding: 12px 16px; }
+.news > * + .c { border-top: 1px solid var(--al-border); }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+/* A comment. */
+.c { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 11px; }
+.c > div > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 3px; }
+.c > div > header b { font-weight: 650; }
+.c :last-child { margin-bottom: 0; }
+.list .c { padding: 14px 0; }
+.list .c + .c { border-top: 1px solid var(--al-border); }
+.now .c { display: block; padding: 12px 0; border-top: 1px solid var(--al-border); }
+.now .c .av { display: none; }
+.now .c.isnew { border-top-color: var(--al-accent); }
+.old > summary { width: fit-content; padding: 6px 0; color: var(--al-fg-muted); font-weight: 600; font-size: 13px; cursor: pointer; }
+section { margin-top: 28px; }
+section > h3 { margin-bottom: 8px; }
+
+/* What people wrote. */
+.body h4 { margin: 16px 0 5px; font-size: 14px; font-weight: 650; }
+.body ol, .body ul { margin: 0 0 10px; padding-left: 22px; }
+.body li + li { margin-top: 3px; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--grey); font: 12.5px/1.4 var(--al-font-mono); }
+pre { margin: 0 0 12px; padding: 11px 13px; overflow: auto; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font: 12.5px/1.55 var(--al-font-mono); }
+.panel { margin: 0 0 12px; padding: 9px 13px; border-radius: var(--al-radius-m); background: var(--yellow); color: var(--yellow-ink); }
+.tw { overflow: auto; margin: 0 0 12px; }
+table { border-collapse: collapse; font-size: 13px; } th, td { padding: 6px 12px; border: 1px solid var(--al-border-strong); text-align: left; } th { font-weight: 650; background: var(--al-surface-3); }
+.at { color: var(--al-accent); font-weight: 600; }
+.pic { display: block; width: min(100%, 420px); height: auto; margin: 4px 0 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.files li { padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
+.files span { margin-left: 7px; color: var(--al-fg-subtle); }
+
+.to { color: var(--al-fg-subtle); font-size: 12px; }
+.fresh .c { padding: 18px 0 0; } .fresh .c + .c { margin-top: 18px; border-top: 1px solid var(--al-border); }
+.q { margin-top: 8px; } .q > summary { width: fit-content; padding: 1px 8px; border-radius: 99px; background: var(--grey); color: var(--grey-ink); font-size: 12px; cursor: pointer; list-style: none; }
+.q > summary::-webkit-details-marker { display: none; }
+.q blockquote { margin: 8px 0 0; padding-left: 12px; border-left: 3px solid var(--al-border-strong); color: var(--al-fg-muted); }
+.c .files { margin-top: 10px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 14px 0; padding: 8px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); color: var(--al-fg-muted); font-size: 12.5px; }
+.bar span { flex: 1 1 24ch; }
+/* A mail with colours of its own was made for white paper, so that is what it gets, in the dark theme too. */
+.paper { color-scheme: only light; padding: 24px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: #fff; color: #202124; }
+.paper h4 { margin: 0 0 8px; font-size: 22px; } .paper .ph { display: grid; place-items: center; height: 150px; margin: 0 0 16px; border: 1px dashed #b9b9b9; border-radius: 4px; color: #6b6b6b; font-size: 12px; }
+.paper .go { display: inline-block; padding: 8px 18px; border-radius: 4px; background: #1f5f54; color: #fff; font-weight: 600; }
+.paper small { color: #6b6b6b; }
+.row { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--al-border); }
+.review select { font: inherit; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="stage"><div class="win" id="win"></div></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, toast, reviewStrip, params, agentMark } = UI
+const $ = (id) => document.getElementById(id)
+const html = (s) => { const t = document.createElement('template'); t.innerHTML = s; return t.content }
+
+// ── Made-up mail ──
+const TABLE = '<div class="tw"><table><tr><th>Item</th><th>Before</th><th>Now</th><th>In stock</th></tr><tr><td>Wool blanket, grey</td><td>€79</td><td>€89</td><td>112</td></tr><tr><td>Wool blanket, green</td><td>€79</td><td>€89</td><td>88</td></tr><tr><td>Pier lamp</td><td>€120</td><td>€120</td><td>14</td></tr></table></div>'
+const m = (who, address, to, at, body, more = {}) => ({ who, address, to, at, body, ...more })
+const LONG = {
+  subject: 'Prices for the spring list', count: '6 messages with Mira Lang and Tom Hale',
+  old: [
+    m('Mira Lang', 'mira@harbor.example', 'to you and Tom Hale', '22 Dec, 10:00', '<p>Hi Sam, here is the first price list for spring. Could you both look at it before the holidays?</p>', { files: [['spring-prices.xlsx', '22 KB']] }),
+    m('Tom Hale', 'tom@harbor.example', 'to Mira Lang and you', '22 Dec, 12:15', '<p>Looks good to me. The lamp should stay at €120, we promised that to Lantern Books.</p>'),
+    m('You', '', 'to Mira Lang and Tom Hale', '23 Dec, 15:00', '<p>The grey blanket costs us more since November. Can we go up to €89 for both colours?</p>'),
+    m('Mira Lang', 'mira@harbor.example', 'to you', '23 Dec, 16:40', '<p>I think so. I will ask the wool mill first and change the table after that.</p>'),
+  ],
+  fresh: [
+    m('Mira Lang', 'mira@harbor.example', 'to you and Tom Hale', 'Today, 09:20', `<p>Hi Sam,</p><p>the mill agreed. The new table:</p>${TABLE}<p>Two things are open:</p><ul><li>who writes to the customers about the blankets</li><li>whether the lamp goes out before March</li></ul><p>Could you tell me by Friday? The printer needs the list on Monday.</p><p>Mira</p>`, { quote: '<p>The grey blanket costs us more since November. Can we go up to €89 for both colours?</p>', files: [['spring-prices-2.xlsx', '24 KB'], ['label-lamp.pdf', '310 KB']] }),
+    m('Tom Hale', 'tom@harbor.example', 'to Mira Lang and you', 'Today, 10:05', '<p>I can write to the customers. Sam, only the lamp is yours then.</p>', { quote: '<p>Two things are open: who writes to the customers about the blankets…</p>' }),
+  ],
+}
+const ONE = { subject: 'Agenda for Thursday', count: '', old: [], fresh: [m('Priya Nair', 'priya@harbor.example', 'to you and 6 others', 'Today, 09:15', '<p>Hello all,</p><p>on Thursday at 14:00 we talk about the plan for January. So far I have:</p><ol><li>What we learned from the December release</li><li>Who is on call over the holidays</li><li>The move to the new office</li></ol><p>Please send me your topics by Wednesday evening.</p><p>Best,<br>Priya</p>', { files: [['january-plan.pdf', '180 KB']] })] }
+const LETTER = { subject: 'New in December: warm light for long evenings', count: '', old: [], fresh: [m('Pier & Lantern', 'news@pier-lantern.example', 'to you', 'Today, 07:00', '<div class="paper"><div class="ph">Picture: a lamp on a window sill</div><h4>Warm light for long evenings</h4><p>Four new lamps came in this week, all made two streets from our shop. The small one fits on a book shelf.</p><p><span class="go">See the lamps</span></p><p><small>You get this because you bought something from us. Unsubscribe</small></p></div>', { pics: true })] }
+const MAIL = { long: LONG, one: ONE, letter: LETTER }
+
+const ini = (n) => (n === 'You' ? 'SR' : n.replace('& ', '').split(' ').map((w) => w[0]).join(''))
+const msg = (x) => h('article', { class: 'c' }, h('span', { class: 'av', 'aria-hidden': 'true' }, ini(x.who)), h('div', {},
+  h('header', {}, h('b', {}, x.who), x.address ? h('span', { class: 'to' }, x.address) : null, h('time', {}, x.at), h('span', { class: 'to', style: { flexBasis: '100%' } }, x.to)),
+  x.pics ? h('div', { class: 'bar' }, h('span', {}, 'A picture on the web is not shown. It would tell the sender that you read this.'), h('button', { type: 'button', class: 'al-small', onclick: () => toast('Shows the picture') }, 'Show picture')) : null,
+  h('div', { class: 'body' }, html(x.body)),
+  x.quote ? h('details', { class: 'q' }, h('summary', { 'aria-label': 'Earlier text in this mail', title: 'Earlier text in this mail' }, '•••'), h('blockquote', {}, html(x.quote))) : null,
+  x.files ? h('ul', { class: 'files' }, x.files.map(([n, s]) => h('li', {}, n, h('span', {}, s)))) : null))
+const head = (d) => h('div', {}, h('h2', {}, d.subject), d.count ? h('div', { class: 'line', style: { marginTop: '4px' } }, d.count) : null)
+const before = (d) => [d.old.length > 2 ? h('details', { class: 'old list' }, h('summary', {}, `${d.old.length - 2} older messages`), d.old.slice(0, -2).map(msg)) : null, h('div', { class: 'list' }, d.old.slice(-2).map(msg))]
+
+const LAY = {
+  now: (d) => h('div', { class: 'pg', tabindex: '0', role: 'document' }, head(d), h('div', { style: { marginTop: '14px' } }, [...d.old, ...d.fresh.slice(0, -1)].map((x) => h('div', { class: 'row' }, '›', h('b', {}, x.who), h('span', { class: 'to' }, x.address), h('time', {}, x.at)))),
+    d.fresh.slice(-1).map((x) => h('div', {}, h('div', { class: 'row' }, h('b', {}, x.who), h('span', { class: 'to' }, x.address), h('time', {}, x.at)), h('div', { class: 'body' }, html(x.body))))),
+  one: (d) => h('div', { class: 'pg', tabindex: '0', role: 'document' }, head(d), d.old.length ? [h('div', { style: { marginTop: '12px' } }, before(d)), h('section', { class: 'news', 'aria-label': 'New', style: { marginTop: '6px' } }, h('header', {}, h('h3', {}, `${d.fresh.length} new messages`)), d.fresh.map(msg))] : h('div', { class: 'fresh' }, d.fresh.map(msg))),
+}
+const S = { l: LAY[params.get('l')] ? params.get('l') : 'one', w: params.get('w') ?? '1080', m: MAIL[params.get('m')] ? params.get('m') : 'long', notes: params.get('notes') === '1' }
+function draw() {
+  const d = MAIL[S.m]
+  const ib = (ic, label) => h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, onclick: () => toast(label) }, icon(ic))
+  $('win').style.setProperty('--w', `${S.w}px`)
+  $('win').replaceChildren(
+    h('div', { class: 'vh' }, icon('mail'), h('h1', {}, h('b', {}, 'Gmail'), d.subject),
+      h('button', { type: 'button', class: 'al-ghost al-small', 'aria-pressed': String(S.notes), onclick: () => { S.notes = !S.notes; draw() } }, icon('note'), 'Notes'),
+      h('button', { type: 'button', class: 'al-primary al-small', onclick: () => toast('Sends the mail and your notes') }, icon('send'), agentMark('claude'), S.w === '1080' ? 'Send to a new Claude tab' : 'Send'),
+      h('button', { type: 'button', class: 'al-small', onclick: () => toast('Marked read, in Gmail too') }, icon('check'), 'Mark read'), ib('external', 'Open in Gmail'), ib('close', 'Close')),
+    h('div', { class: 'with' }, h('div', { class: 'page' }, LAY[S.l](d)), S.notes ? h('aside', { class: 'notes' }, h('b', {}, 'Notes'), h('p', {}, 'Select text in the mail to add a note about it.')) : null))
+}
+const sel = (label, key, opts) => h('label', {}, `${label} `, h('select', { onchange: (e) => { S[key] = e.target.value; draw() } }, opts.map(([v, l]) => h('option', { value: v, selected: S[key] === v }, l))))
+$('review').append(reviewStrip({ page: 'Mail', note: '', extra: h('span', { style: { display: 'inline-flex', gap: '12px' } }, sel('Layout:', 'l', [['one', 'One column'], ['now', 'As it is now']]), sel('Mail:', 'm', [['long', 'A conversation'], ['one', 'A single mail'], ['letter', 'A newsletter']]), sel('Size:', 'w', [['1080', 'Overlay'], ['620', 'Narrow tab']])) }))
+draw()
+</script>
+</body>
+</html>

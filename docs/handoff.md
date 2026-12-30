@@ -4,12 +4,13 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## Next
 
-1. The Inbox family is public since 2026-12-29, all in the index: `BronOS/agentloft-gmail` v1.0.0, `-inbox` v1.1.0, `-secretary` v1.0.0. The
-   owner's own stay linked to `../agentloft-gmail`, `../agentloft-inbox` and `../agentloft-secretary`, so their `main` is live (Inbox's next work
-   is in `../agentloft-inbox-next`). He uses Secretary on his real mail, with a model on his own server; it only says what it would mark read.
-   Google Chat and Jira (`BronOS/agentloft-chat`, `-jira`) are public since 2026-12-30, v1.0.0, in the index; tested against made-up
-   services only. He tries them on his work Mac, installed from Discover, where his accounts are. Then Calendar, then the commands and the marking for real
-   (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
+1. The Inbox family is public and in the index: Inbox v1.2.0, Gmail, Jira and Google Chat v1.1.0, Secretary v1.0.0 (`BronOS/agentloft-<name>`).
+   Since 2026-12-30 a mail that Jira sent opens as its issue, with a switch to the mail (`docs/plugins/inbox-feed.md`, "Mails about an item"),
+   and Jira, Gmail and Google Chat have their new looks (`docs/ux/screens/{mail-issue,jira-issue,gmail-mail,chat-talk}.html`). All of it is tested
+   against made-up services only. The owner tries Jira and Google Chat on his work Mac, where those accounts are; to find out there: whether
+   his company's Jira mails come from `jira@<site>`. On his own Mac Inbox and Secretary are installed from the index, Gmail and Jira are linked
+   to `../agentloft-gmail` and `../agentloft-jira`, so their `main` is live there: work in a worktree. Then Calendar, then the commands and the
+   marking for real (`docs/design/022-inbox/design.md`).
 2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault is public since 2026-12-29:
    `BronOS/agentloft-vault`, v1.0.0, in the index; the owner's own stays linked to `../agentloft-vault`, so its `main` is live. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
