@@ -1,6 +1,6 @@
 # 0076. The secrets' key in the Mac's keychain
 
-Status: accepted (2026-12-29); not released: it waits for an Apple certificate. Carries out ADRs 0010 and 0017.
+Status: accepted (2026-12-29); not released yet. Carries out ADRs 0010 and 0017.
 
 ## Context
 Every plugin's secrets are sealed in one file, and its key was a file beside it: a copy of the data folder opened them all. A
@@ -32,5 +32,6 @@ on a throwaway keychain: a second build was refused what the first had put there
 
 ## Consequences
 A backup of the data folder alone no longer restores the secrets: they need the same keychain. It is no wall against an agent, which
-can act as the person inside agentloft. Before a release: sign the daemon with a Developer ID, and check on a Mac that a second
-signed build reads the key without a question.
+can act as the person inside agentloft. Tried on
+2026-12-29 with the owner's Developer ID, in a throwaway home: a second, different signed build read the key without a question; an ad
+hoc build, and a program with the same certificate and another identifier, were refused.
