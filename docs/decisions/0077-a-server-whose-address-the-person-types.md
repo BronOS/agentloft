@@ -1,4 +1,4 @@
-# 0076. A server whose address the person types
+# 0077. A server whose address the person types
 
 Status: accepted (2026-12-29; the owner approved the design in `docs/design/022-inbox/design.md`). Adds to ADRs 0026 and 0027.
 

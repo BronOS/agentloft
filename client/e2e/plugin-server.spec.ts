@@ -1,4 +1,4 @@
-// A server's address in a plugin's settings (ADR 0076): the person types it, reads where things go, and allows it. The
+// A server's address in a plugin's settings (ADR 0077): the person types it, reads where things go, and allows it. The
 // plugin gets that address and no other, and a changed address asks again.
 
 import { mkdirSync, writeFileSync } from 'node:fs'

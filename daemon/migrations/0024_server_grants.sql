@@ -1,4 +1,4 @@
--- Schema 24: a setting may hold a server's address (ADR 0076), so what a save grants may be a server. SQLite changes no CHECK
+-- Schema 24: a setting may hold a server's address (ADR 0077), so what a save grants may be a server. SQLite changes no CHECK
 -- in place: the table is made anew with every row it had. Nothing refers to it.
 CREATE TABLE plugin_setting_grants_new (
     plugin TEXT NOT NULL REFERENCES plugins (id) ON DELETE CASCADE,

@@ -1,6 +1,6 @@
 //! `host.net.fetchPublic` (ADR 0026): a GET the daemon makes for a plugin with `net: "public"`, to public addresses
 //! only (`plugins/http_client.rs`). 16 MiB, 30 seconds, 60 a minute per plugin, 4 at once per backend. And
-//! `host.net.server` (ADR 0076): the server whose address the person saved, 16 MiB, 2 minutes, 4 at once.
+//! `host.net.server` (ADR 0077): the server whose address the person saved, 16 MiB, 2 minutes, 4 at once.
 
 use std::sync::{Arc, LazyLock, OnceLock};
 

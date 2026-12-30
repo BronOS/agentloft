@@ -217,7 +217,7 @@ async fn a_plain_http_sign_in_is_the_daemons_to_refuse() {
     );
 }
 
-/// `ctx.net.server` (ADR 0076) asks the one server whose address the person saved, on this computer too, and nothing
+/// `ctx.net.server` (ADR 0077) asks the one server whose address the person saved, on this computer too, and nothing
 /// else opens with it: not before it is saved, not another setting, not agentloft itself, not a socket of the backend's.
 #[tokio::test]
 async fn a_saved_server_is_the_only_one_a_backend_asks() {

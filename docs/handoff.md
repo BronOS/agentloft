@@ -1,18 +1,28 @@
-# Handoff: what is next (2026-12-29, 0.8.0: the keychain, and a signed Mac app)
+# Handoff: what is next (2026-12-29, 0.9.0: a server of the person's own)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
 ## Next
 
 1. Inbox and Gmail are public since 2026-12-29: `BronOS/agentloft-inbox` and `BronOS/agentloft-gmail`, v1.0.0, both in the index. The
-   owner's own stay linked to `../agentloft-inbox` and `../agentloft-gmail`, so their `main` is live. Next is Secretary (it needs the
-   model server's address, a part of agentloft), then Google Chat and Jira, Calendar
+   owner's own stay linked to `../agentloft-inbox` and `../agentloft-gmail`, so their `main` is live. Next is Secretary: built in
+   `../agentloft-secretary` (needs 0.9.0), with Inbox's half on the branch `sorting` of `../agentloft-inbox-next`; the owner tries both, then
+   they are published. After it Google Chat and Jira, Calendar
    (`docs/design/022-inbox/design.md`; the first part's plan is `docs/plans/20261228-inbox-gmail.md`).
 2. Team's own half is the branch `let-go` of `../agentloft-team`, Vault is public since 2026-12-29:
    `BronOS/agentloft-vault`, v1.0.0, in the index; the owner's own stays linked to `../agentloft-vault`, so its `main` is live. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.9.0: a server of the person's own
+
+- A setting of the type `server`: the person types an address, agentloft asks before the plugin may use it, and `ctx.net.server` reaches that
+  one server and no other (ADR 0077). For Secretary's model.
+- A plugin's `settings.watch` hears that a secret was saved or cleared, and not what it is.
+- The contract `inbox-sorting` (`docs/plugins/inbox-sorting.md`) between Inbox and a plugin that sorts it.
+
+All suites passed on the branch before 0.8.0 was merged into it; on the merged code only the tests of what the two share.
 
 ## 0.8.0: the keychain, and a signed Mac app
 

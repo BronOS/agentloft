@@ -129,7 +129,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 55] = [
+    pub const ALL: [Capability; 56] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,

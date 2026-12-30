@@ -1,4 +1,4 @@
-//! `ctx.net.server` (ADR 0076): a request the daemon makes for a plugin to the one server whose address the person saved
+//! `ctx.net.server` (ADR 0077): a request the daemon makes for a plugin to the one server whose address the person saved
 //! in a `server` setting, also on their own network. The saved origin (scheme, host and port) is the whole reach: the
 //! path stays under the saved one, a redirect is not followed, nothing but JSON and one bearer key is sent, and
 //! agentloft's own ports on this computer are refused. The name is looked up once a request and that address is the one

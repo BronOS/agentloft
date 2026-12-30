@@ -256,7 +256,7 @@ const r = await ctx.net.server('model', { path: 'chat/completions', json: { mode
 const answer = JSON.parse(new TextDecoder().decode(r.bytes))
 ```
 
-- The daemon makes the request (ADR 0076): a `GET`, or a `POST` with `json`, under the saved address and nowhere else. A redirect comes
+- The daemon makes the request (ADR 0077): a `GET`, or a `POST` with `json`, under the saved address and nowhere else. A redirect comes
   back as the answer. Your backend's own `fetch` does not reach the server.
 - `bearer` names a `secret` setting, sent as `Authorization: Bearer`. While it is empty, nothing is sent.
 - 2 minutes at most (`timeoutMs`), 4 requests at once, 900 KiB sent, 16 MiB received.

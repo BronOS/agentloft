@@ -4,7 +4,7 @@ Read `docs/design/foundations.md` first (source of truth). Decisions: `docs/deci
 a new ADR, the design doc is edited in place, never "§N overrides"). v1 lessons: `docs/v1-invariants.md` (every
 cc-cockpit rule mapped to keep, plugin, structural or drop, each with its ADR).
 
-Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.7.0 since 2026-12-29, 0.8.0 released the same day; what he finds
+Next: read `docs/handoff.md`. The owner works in the installed Mac app every day, on 0.8.0 since 2026-12-29; what he finds
 there comes first.
 
 State: Steps 1 and 2 passed (protocol skeleton; walking skeleton with real ptys, viewers and the bench; reports in
@@ -57,7 +57,8 @@ agent (ADR 0061, `docs/design/021-file-notes/`), and + menu commands run by the 
 other and keep running, notes on a plugin's page, the tabs in the centre's card, members a plugin lets go of. In 0.6.0 (ADRs 0070 to 0074): files a plugin keeps itself, a plugin's panels
 shown when it comes on, the mark on the room member whose tab is shown, pictures of plugins, and a tab taking a size nobody owns. In 0.7.0 (ADR 0075): a plugin's command
 that goes on as the caller's own, Check now in Discover. In 0.8.0 (ADR 0076): the key to the plugins' secrets can live in the Mac's keychain (`aloft secrets`), and the
-Mac's app is signed and notarised. Open
+Mac's app is signed and notarised. In 0.9.0 (ADR 0077): a setting for the address of a server of the person's own, asked for before a plugin
+may use it (`ctx.net.server`). Open
 items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
@@ -264,7 +265,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - The guest closure never widens by a hidden plugin (`the_closure_never_widens_by_a_hidden_plugin`,
   `the_closure_is_closed`, `daemon/src/plugins/closure_tests.rs`).
 - `ctx.net.server` reaches only the origin the person saved in a `server` setting, never agentloft's own ports here, a redirect's target or
-  for a guest's cause (ADR 0076; `daemon/src/plugins/server_tests.rs`, `a_saved_server_is_the_only_one_a_backend_asks`,
+  for a guest's cause (ADR 0077; `daemon/src/plugins/server_tests.rs`, `a_saved_server_is_the_only_one_a_backend_asks`,
   `daemon/tests/plugins_reach.rs`; `client/e2e/plugin-server.spec.ts`).
 - A plugin's secret, a secret setting and a sign-in's refresh token are kept only sealed
   (`daemon/tests/no_secret_anywhere.rs`).
