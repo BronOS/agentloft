@@ -2,10 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_FILES, type Act } from './channel.ts'
 import { runAct, type EffectDeps } from './effects.ts'
-import { LOAD_MS, MAX_READS, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
+import { LOAD_MS, MAX_READS, MAX_SAVES, MAX_UPLOADS, ViewFrame, type Attached, type FrameHandle, type ViewFrameProps } from './ViewFrame.tsx'
 import { guardFrameFocus } from './frameFocus.ts'
 import { ACTIVE_MS } from './gesture.ts'
-import type { FileAnswer, NotesPage, PageFile, PageSide, TextPassage } from './pageFile.ts'
+import type { FileAnswer, NotesPage, PageFile, PageNear, PageSide, TextPassage } from './pageFile.ts'
 
 afterEach(cleanup)
 
@@ -74,6 +74,23 @@ async function mount(over: Partial<ViewFrameProps> = {}, a = attached()) {
 
 const cover = () => document.querySelector('.dropcover.on')
 const settled = () => act(() => new Promise((r) => setTimeout(r, 50)))
+
+/** What lies near a file, as the page's asks came to it. */
+function nearby() {
+  const asked: { what: string; with: unknown[]; signal: AbortSignal; answer: (how: never) => void }[] = []
+  const later = (what: string) => (...all: unknown[]) => new Promise<never>((answer) => void asked.push({ what, with: all.slice(0, -1), signal: all.at(-1) as AbortSignal, answer }))
+  const kept: unknown[] = []
+  const near: PageNear = {
+    picture: later('picture'),
+    hasFiles: later('hasFiles'),
+    follow: later('follow'),
+    addPicture: later('addPicture'),
+    kept: () => kept.at(-1) as never,
+    keep: (value) => void kept.push(value),
+  }
+  const file: PageFile = { generation: 1, name: 'a.md', readOnly: false, read: async () => ({ text: 'hi' }), near, drawn: () => {} }
+  return { asked, kept, file }
+}
 
 describe('a view frame', () => {
   it('a_view_frame_has_exactly_allow_scripts', async () => {
@@ -744,6 +761,129 @@ describe('a view frame', () => {
     port.close()
   })
 
+  it('a page gets what lies near its file, and hears of a refusal; a cancel and its end take the asks back', async () => {
+    const n = nearby()
+    const v = await mount({ file: n.file })
+    const port = await handshake(v.iframe()!)
+    const say = async (m: object) => {
+      const before = n.asked.length
+      port.postMessage(m)
+      await vi.waitFor(() => expect(n.asked).toHaveLength(before + 1))
+      return n.asked.at(-1)!
+    }
+    const picture = await say({ t: 'picture', id: 1, path: 'a.png' })
+    expect([picture.what, picture.with]).toEqual(['picture', ['a.png']])
+    let got = nextOn(port, 'read')
+    picture.answer({ bytes: new Uint8Array([7]).buffer, type: 'image/png' } as never)
+    const { bytes, ...rest } = await got
+    expect([rest, new Uint8Array(bytes as ArrayBuffer)]).toEqual([{ t: 'read', id: 1, type: 'image/png' }, new Uint8Array([7])])
+
+    const none = await say({ t: 'picture', id: 2, path: 'b.png' })
+    got = nextOn(port, 'read')
+    none.answer({ error: { code: 'failed', reason: 'notFound' } } as never)
+    expect(await got).toEqual({ t: 'read', id: 2, error: { code: 'failed', reason: 'notFound' } })
+
+    const which = await say({ t: 'hasFiles', id: 3, paths: ['a'] })
+    got = nextOn(port, 'read')
+    which.answer({ there: [true] } as never)
+    expect(await got).toEqual({ t: 'read', id: 3, there: [true] })
+
+    const given = await say({ t: 'picture', id: 4, path: 'c.png' })
+    const waits = await say({ t: 'picture', id: 5, path: 'd.png' })
+    port.postMessage({ t: 'cancel', id: 4 })
+    await vi.waitFor(() => expect(given.signal.aborted).toBe(true))
+    expect(waits.signal.aborted).toBe(false)
+    v.unmount()
+    expect(waits.signal.aborted).toBe(true)
+    port.close()
+  })
+
+  it('a link without the person’s click goes nowhere; a picture without one is asked about; none for a file that is only shown', async () => {
+    const n = nearby()
+    const word = { isActive: false, hasBeenActive: false }
+    const v = await mount({ file: n.file, activation: { userActivation: word as UserActivation } })
+    let port = await handshake(v.iframe()!)
+    const end = nextOn(port, 'done')
+    port.postMessage({ t: 'follow', id: 1, path: 'x.md' })
+    expect(await end).toMatchObject({ id: 1, error: { code: 'refused', reason: 'noGesture' } })
+    expect(n.asked).toEqual([])
+    const bytes = new Uint8Array([1]).buffer
+    port.postMessage({ t: 'addPicture', id: 2, name: 'a.png', bytes })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(1), 2000)
+    expect(n.asked[0]!.with.slice(0, 1)).toEqual(['a.png'])
+    expect(n.asked[0]!.with.at(-1), 'with no act').toBe(false)
+    const saved = nextOn(port, 'done')
+    n.asked[0]!.answer({ path: 'images/a.png' } as never)
+    expect(await saved).toEqual({ t: 'done', id: 2, path: 'images/a.png' })
+
+    word.isActive = true
+    v.iframe()!.focus()
+    port.postMessage({ t: 'follow', id: 3, path: 'x.md', line: 4, split: true })
+    await vi.waitFor(() => expect(n.asked).toHaveLength(2))
+    expect(n.asked[1]!.with).toEqual([{ path: 'x.md', line: 4, split: true }])
+    const open = nextOn(port, 'done')
+    n.asked[1]!.answer(null as never)
+    expect(await open).toEqual({ t: 'done', id: 3 })
+    port.close()
+
+    v.rerender(<ViewFrame {...v.props} file={{ ...n.file, readOnly: true }} />)
+    await act(async () => {})
+    port = await handshake(v.iframe()!)
+    const refused = nextOn(port, 'done')
+    port.postMessage({ t: 'addPicture', id: 1, name: 'a.png', bytes })
+    expect(await refused).toMatchObject({ error: { code: 'refused', reason: 'readOnly' } })
+    expect(n.asked).toHaveLength(2)
+    port.close()
+  })
+
+  it('a page has no more than a few pictures wait for the person, for the window holds each', async () => {
+    const n = nearby()
+    const v = await mount({ file: n.file, activation: { userActivation: { isActive: false, hasBeenActive: false } as UserActivation } })
+    const port = await handshake(v.iframe()!)
+    const said: { id: number; error?: { code: string } }[] = []
+    port.addEventListener('message', (e) => void (e.data.t === 'done' && said.push(e.data)))
+    port.start()
+    const save = (id: number) => port.postMessage({ t: 'addPicture', id, name: 'a.png', bytes: new Uint8Array([1]).buffer })
+    for (let id = 1; id <= MAX_SAVES + 1; id++) save(id)
+    await vi.waitFor(() => expect(said).toMatchObject([{ id: MAX_SAVES + 1, error: { code: 'limited', reason: 'busy' } }]), 5000)
+    expect(n.asked).toHaveLength(MAX_SAVES)
+    n.asked[0]!.answer({ error: { code: 'cancelled' } } as never)
+    await vi.waitFor(() => expect(said).toHaveLength(2))
+    save(9)
+    await vi.waitFor(() => expect(n.asked).toHaveLength(MAX_SAVES + 1), 2000)
+    port.close()
+  })
+
+  it('what a page keeps comes to the next one of its file', async () => {
+    const n = nearby()
+    const v = await mount({ file: n.file })
+    let port = await handshake(v.iframe()!)
+    expect((await nextOn(port, 'init')).file).toEqual({ name: 'a.md', readOnly: false })
+    port.postMessage({ t: 'keep', value: { mode: 'raw' } })
+    port.postMessage({ t: 'keep', value: 'x'.repeat(2000) })
+    await vi.waitFor(() => expect(n.kept).toEqual([{ mode: 'raw' }]))
+    port.close()
+    v.unmount()
+    port = await handshake((await mount({ file: n.file })).iframe()!)
+    expect((await nextOn(port, 'init')).file).toEqual({ name: 'a.md', readOnly: false, kept: { mode: 'raw' } })
+    port.close()
+  })
+
+  it('also when the page goes right after it kept something: a connection drops at any moment', async () => {
+    const n = nearby()
+    // Also of a file that is only shown.
+    const v = await mount({ file: { ...n.file, readOnly: true } })
+    const port = await handshake(v.iframe()!)
+    // The window waits for the press that brought the keys, and what the page says after waits with it.
+    port.postMessage({ t: 'here', here: true })
+    port.postMessage({ t: 'keep', value: 'last' })
+    port.postMessage({ t: 'picture', id: 1, path: 'a.png' })
+    v.unmount()
+    await vi.waitFor(() => expect(n.kept).toEqual(['last']))
+    expect(n.asked).toEqual([])
+    port.close()
+  })
+
   it('a view that is no file’s has none to read', async () => {
     const v = await mount()
     const port = await handshake(v.iframe()!)
@@ -751,6 +891,9 @@ describe('a view frame', () => {
     const answer = nextOn(port, 'read')
     port.postMessage({ t: 'read', id: 1, form: 'text' })
     expect(await answer).toMatchObject({ error: { code: 'unavailable' } })
+    const near = nextOn(port, 'read')
+    port.postMessage({ t: 'picture', id: 2, path: 'a.png' })
+    expect(await near).toMatchObject({ id: 2, error: { code: 'unavailable' } })
     port.close()
   })
 

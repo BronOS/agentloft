@@ -8,7 +8,7 @@ import type { From } from '../../src/plugin.gen.ts'
 import type { BlobRef, Json, TerminalId, ViewHost } from '../../src/plugin/base.ts'
 import { blobUrl, putBlob, type Fetch } from './blobs.ts'
 import { toError, type WireError } from './errors.ts'
-import { fileSide, type FileOut } from './file.ts'
+import { fileSide, type ActedOut, type FileOut, type NearOut } from './file.ts'
 import { find, type KeyLike } from './keys.ts'
 import { Listeners } from './listeners.ts'
 import { Queue } from './queue.ts'
@@ -119,7 +119,7 @@ interface Init {
   readonly backend: BackendState
   readonly blob: string
   /** The file of a view with the host `file`. */
-  readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean }
+  readonly file?: { readonly name: string; readonly line?: number; readonly readOnly: boolean; readonly kept?: Json }
   /** What showing a file in the system's file manager is called; absent where the window cannot. */
   readonly reveal?: string
   readonly upload?: true
@@ -143,6 +143,8 @@ type Outgoing =
   | { t: 'act'; id: number; act: Act }
   /** Asks the window for the view's file; answered by a `read` with the same id. */
   | { t: 'read'; id: number; form: 'text' | 'bytes' }
+  | (NearOut & { id: number })
+  | (ActedOut & { id: number })
   | FileOut
   | NotesOut<TextPassage>
   /** The person acted, and their choosing of files begins: the browser's own word of it does not last that long. */
@@ -214,9 +216,9 @@ export function createView(env: Env): View {
   const early: Json[] = []
   const requests = new Map<number, { resolve: (v: Json) => void; reject: (e: AgentloftError) => void }>()
   // Effects and posts, both answered by `done` with their id (one counter for every id the page gives).
-  const acts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
+  const acts = new Map<number, { resolve: (path?: string) => void; reject: (e: AgentloftError) => void }>()
   const posts = new Map<number, { resolve: () => void; reject: (e: AgentloftError) => void }>()
-  const reads = new Map<number, { resolve: (v: string | Uint8Array) => void; reject: (e: AgentloftError) => void }>()
+  const reads = new Map<number, { resolve: (v: string | Uint8Array | Blob | boolean[]) => void; reject: (e: AgentloftError) => void }>()
   const uploads = new Map<number, { resolve: (v: UploadResult) => void; reject: (e: AgentloftError) => void; heard: UploadOptions['onProgress'] }>()
   const messages = new Listeners<[Json]>()
   const resizes = new Listeners<[ViewSize]>()
@@ -278,7 +280,7 @@ export function createView(env: Env): View {
         theme = i.theme
         keys = i.keys
         backend = i.backend
-        side.begin(i.file?.line)
+        side.begin(i.file?.line, i.file?.kept)
         if (env.root !== null) apply(env.root, i.theme)
         // They may have come while the page loaded.
         if (env.hasKeys()) send({ t: 'here', here: true })
@@ -382,7 +384,8 @@ export function createView(env: Env): View {
         if (typeof m['text'] === 'string') {
           if (typeof m['at'] === 'number') side.read(m['text'], m['at'])
           pending.resolve(m['text'])
-        } else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m['bytes']))
+        } else if (m['bytes'] instanceof ArrayBuffer) pending.resolve(typeof m['type'] === 'string' ? new Blob([m['bytes']], { type: m['type'] }) : new Uint8Array(m['bytes']))
+        else if (Array.isArray(m['there'])) pending.resolve(m['there'] as boolean[])
         else pending.reject(toError((m['error'] ?? { code: 'failed', message: 'the file could not be read' }) as WireError))
         return
       }
@@ -421,11 +424,11 @@ export function createView(env: Env): View {
           return
         }
         const table = acts.has(id) ? acts : posts
-        const pending = table.get(id)
+        const pending: { resolve: (path?: string) => void; reject: (e: AgentloftError) => void } | undefined = table.get(id)
         if (pending === undefined) return
         table.delete(id)
         if (m['error'] !== undefined) pending.reject(toError(m['error'] as WireError))
-        else pending.resolve()
+        else pending.resolve(typeof m['path'] === 'string' ? m['path'] : undefined)
         return
       }
     }
@@ -498,15 +501,16 @@ export function createView(env: Env): View {
   })
 
   /** An act the window carries out, answered `done` within `ms`; past it, `timeout`, and a late answer is ignored. */
-  const act = (a: Act): Promise<void> => {
+  const act = async (a: Act): Promise<void> => void (await acted(a.kind, (id) => ({ t: 'act', id, act: a })))
+  const acted = (what: string, message: (id: number) => Outgoing): Promise<string | undefined> => {
     const ms = ACT_TIMEOUT
     const id = nextId++
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<string | undefined>((resolve, reject) => {
       const timer = setTimeout(() => {
         acts.delete(id)
         // The page has said it failed: the window must not still do it.
         out({ t: 'cancel', id }, 0).catch(() => {})
-        reject(new AgentloftError('timeout', `${a.kind} had no answer in ${ms} ms`))
+        reject(new AgentloftError('timeout', `${what} had no answer in ${ms} ms`))
       }, ms)
       // A deadline alone keeps nothing running (Node's timers can say so; a browser's need not).
       ;(timer as { unref?: () => void }).unref?.()
@@ -515,16 +519,16 @@ export function createView(env: Env): View {
         clearTimeout(timer)
       }
       acts.set(id, {
-        resolve: () => {
+        resolve: (path) => {
           end()
-          resolve()
+          resolve(path)
         },
         reject: (e) => {
           end()
           reject(e)
         },
       })
-      out({ t: 'act', id, act: a }, 0).catch((e: unknown) => {
+      out(message(id), 0).catch((e: unknown) => {
         end()
         reject(e)
       })
@@ -602,17 +606,23 @@ export function createView(env: Env): View {
   }
 
   /** The window reads the file: the backend's state has no say in it. */
-  const read = <T extends string | Uint8Array>(form: 'text' | 'bytes', options: RequestOptions | undefined): Promise<T> => {
+  const ask = (what: string, options: RequestOptions | undefined, message: (id: number) => Outgoing, usual?: number): Promise<unknown> => {
     let ms: number
     try {
-      ms = deadline(options)
+      ms = deadline(options?.timeoutMs === undefined && usual !== undefined ? { timeoutMs: usual } : options)
     } catch (e) {
       return Promise.reject(e)
     }
     const drop = (id: number) => void out({ t: 'cancel', id }, 0).catch(() => {})
-    return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: 'read', id, form }), 0, drop) as Promise<T>
+    return pend(reads, what, ms, options?.signal, message, 0, drop)
   }
-  const side = fileSide({ info: () => init!.file!, read, send: (m) => init !== null && send(m) })
+  const side = fileSide({
+    info: () => init!.file!,
+    read: <T>(form: 'text' | 'bytes', options: RequestOptions | undefined) => ask(`view.file.${form}`, options, (id) => ({ t: 'read', id, form })) as Promise<T>,
+    near: <T>(what: string, m: NearOut, options: RequestOptions | undefined, ms?: number) => ask(what, options, (id) => ({ ...m, id }), ms) as Promise<T>,
+    acted: (what, m) => acted(what, (id) => ({ ...m, id })),
+    send: (m) => init !== null && send(m),
+  })
   /** The notes on the item it shows; before the window is there, what the page tells of them waits. */
   const item = notesSide<TextPassage, TextNote>(
     (m) => void out(m, 0).catch(() => {}),

@@ -21,7 +21,7 @@
   },
   "files": {
     "al.css": "73b7bbe1a97ed1db861b8613dc969c14df1824835c1cb7929e0c914da94a3660",
-    "api.json": "4f5fa3ef82f6d7dc11c6d4f35b0c7d2c13e8531e460b1e4c09f51b3f59845c96",
+    "api.json": "7ba1213cead5e64f86f8d0de48f87d0648e0550f59759613e40e5a6ead269ab9",
     "editor.d.ts": "a60241d95b7cf9f88607a6fe32c0fb74ab90d834ab6d2525e1db564a7e0d1c45",
     "editor.js": "f1ff55fe7dd1596cbd68a4f753917145b186ba17c6ecb640c8fd0c9a7e58d158",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
@@ -61,7 +61,7 @@
     "manifest.schema.json": "f5488760aabee525d9e4dd75a78467c22f298a5c939c7ad616ed1e15260c18f2",
     "plugin.d.ts": "9bd436e9da4b2f2570f00a4e23e75ad360c123e9fb4f77fa72c91f7107dca51d",
     "since.json": "3dd45ff114765e2987731dbeb048e8e228a495c8b156747dd357d00e8df158eb",
-    "view.d.ts": "56b93f13e86905186b99ec1a56736af623582b32de74f309816dac5583c80f18",
-    "view.js": "7f03efe9ea300ee89c9567c9539e0ba827ce6c839da36ba641be589aabb87e08"
+    "view.d.ts": "b1a58c314795011cbb64bac7b26e199b425629b4e732f0e7d7ae6faf151a5ccf",
+    "view.js": "03f0bbb28d3d9bf18f99c65f72b82dfc945fc654ac1adc7092faaf99038e633b"
   }
 }

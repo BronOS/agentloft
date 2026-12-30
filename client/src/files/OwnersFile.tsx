@@ -19,6 +19,7 @@ import { Notice } from '../ui/kit.tsx'
 import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { toast } from '../ui/toast.tsx'
 import { readFile, type FileAsk, type FileRead } from './bytes.ts'
+import { nearFile } from './beside.ts'
 import { Compare } from './Compare.tsx'
 import { documentsOf, type Documents, type DocView, type Version } from './documents.ts'
 import { FileBar } from './FileBar.tsx'
@@ -138,8 +139,10 @@ function pageAnswer(read: FileRead): FileAnswer {
  * yet. */
 function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult | null, kept: boolean, docs: Documents, onText: (is: FilesReadResult) => void, desk: Desk<Passage> | null): boolean {
   const { session } = useApp()
+  const { actions } = useWin()
   const hosts = useContext(HostsContext)
   const { id, generation, line, path, project } = f
+  const near = useMemo(() => nearFile({ id, generation }, { session, actions }), [id, generation, session, actions])
   const known = (facts !== null || kept) && write !== null
   const now = !write || facts?.readOnly !== undefined
   // A page hears this once, as it is opened, so another answer opens it anew (ViewFrame.tsx). Not over text that is not
@@ -167,11 +170,12 @@ function usePageFile(f: FileInfo, write: boolean | null, facts: FilesReadResult 
             },
             // This very generation: what a page types never lands in the pane's next file.
             open: (page) => docs.open({ id, generation, project, path }, !readOnly, page),
+            near,
             ...(desk ? { notes: desk.open } : {}),
             drawn: () => contentDrawn(id),
           }
         : null,
-    [known, session, docs, id, generation, project, path, line, readOnly, revision, onText, desk],
+    [known, session, docs, id, generation, project, path, line, readOnly, revision, onText, desk, near],
   )
   useEffect(() => {
     if (!file) return

@@ -136,6 +136,32 @@ describe('actions', () => {
     expect(shown).toEqual(['file 5', 'terminal 9'])
   })
 
+  it('a web address opens as a page of the Browser, beside a file where a split can be, else as a tab', async () => {
+    const m = model([])
+    const did: unknown[] = []
+    let full = false
+    const call = ((method: string, p: { address?: string }) => {
+      did.push([method, p])
+      if (method === 'layout.move' && full) return Promise.reject(new ProtocolError('failed', 'full', undefined, { kind: 'full', cap: 8 }))
+      return p.address === 'https://no/' ? Promise.reject(new Error('no')) : Promise.resolve(method === 'browser.open' ? { page: { id: 7 } } : { rev: 2 })
+    }) as unknown as Call
+    const notices: string[] = []
+    const actions = createActions({ ...deps(m), call, notice: (t) => notices.push(t), openedPage: (page) => did.push(page) })
+    await actions.openAddress('https://a.b/')
+    expect(did.splice(0)).toEqual([['browser.open', { project: 'p1', address: 'https://a.b/', new: true }], 7])
+    const beside = [
+      ['browser.open', { project: 'p1', address: 'https://a.b/', new: true, place: 'tab' }],
+      ['layout.move', { project: 'p1', item: { kind: 'page', page: 7 }, to: { kind: 'beside', pane: { file: 3 }, side: 'right' } }],
+      7,
+    ]
+    await actions.openAddress('https://a.b/', 3)
+    expect(did.splice(0)).toEqual(beside)
+    full = true
+    await actions.openAddress('https://a.b/', 3)
+    expect([did.splice(0), notices]).toEqual([beside, []])
+    await expect(actions.openAddress('https://no/')).rejects.toThrow('no')
+  })
+
   it('a double click starts the system’s app once; a click later on, again', async () => {
     const at = vi.spyOn(performance, 'now').mockReturnValue(1000)
     system.opened.length = 0

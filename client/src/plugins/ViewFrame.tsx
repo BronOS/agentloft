@@ -9,9 +9,9 @@ import { REVEAL, reveal } from '../files/system.ts'
 import { Icon, Notice } from '../ui/kit.tsx'
 import { DropCover, Places } from './DropCover.tsx'
 import { grabberGone, hasKeys, onFrameGrab, saysHere } from './frameFocus.ts'
-import { openChannel, type EffectAct, type Channel, type HostSize, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
+import { openChannel, type EffectAct, type Channel, type HostSize, type Init, type PageError, type PageTheme, type ToPage, type UploadAsk } from './channel.ts'
 import { ACTIVE_MS } from './gesture.ts'
-import { inFile, type NotesPage, type PageEdits, type PageFile, type PageNotes, type Passage, type TakesNotes, type TextPassage } from './pageFile.ts'
+import { inFile, type NotesPage, type PageEdits, type PageFile, type PageNear, type PageNotes, type Passage, type TakesNotes, type TextPassage } from './pageFile.ts'
 
 /** A view's instance on the daemon, from `view.attach`: its page's address and nonce, and the calls it makes. */
 export interface Attached {
@@ -51,9 +51,13 @@ export const ESC_WAIT_MS = 200
 
 /** The most reads of its file one page may have under way: each may hold the whole file. */
 export const MAX_READS = 4
+/** The most a page may ask of what lies near its file, waiting ones included: they wait for each other in the window. */
+export const MAX_NEAR = 1000
+/** The most pictures of one page that are being saved at once, or wait for the person's yes: the window holds each whole. */
+export const MAX_SAVES = 4
 /** The most uploads of one page at once. */
 export const MAX_UPLOADS = 4
-/** How long what a page typed may be on its way after the page is gone. */
+/** How long what a page typed or keeps may be on its way after the page is gone. */
 const LINGER_MS = 500
 
 export interface ViewFrameProps {
@@ -112,6 +116,12 @@ export const LOAD_MS = 10_000
 export function pageSrc(url: string, nonce: string, theme: { name: string; scheme: string }): string {
   const at = url.indexOf('#')
   return `${at < 0 ? url : url.slice(0, at)}#al=${nonce}.${theme.name}.${theme.scheme}`
+}
+
+/** What an earlier page of the file's pane left for this one. */
+function kept(file: PageFile): Pick<NonNullable<Init['file']>, 'kept'> {
+  const value = file.near?.kept()
+  return value === undefined ? {} : { kept: value }
 }
 
 export function ViewFrame(p: ViewFrameProps): ReactNode {
@@ -209,6 +219,25 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     const uploads = new Map<number, AbortController>()
     /** The page's reads of its file under way, by their ids. */
     const reads = new Map<number, AbortController>()
+    /** The file it was opened with: its place may have another by the time the last of it comes. */
+    const own = props.current.file
+    /** What the page asks of what lies near its file, by the asks' ids. */
+    const near = new Map<number, AbortController>()
+    let saves = 0
+    /** Has it done, and answers with what came of it, unless the page gave up on it or is gone. */
+    const beside = <T,>(id: number, job: (n: PageNear, signal: AbortSignal) => Promise<T>, answer: (how: T | { error: PageError }) => void) => {
+      const n = props.current.file?.near
+      if (!n) return answer({ error: { code: 'unavailable', message: 'this view has no file' } })
+      if (near.size >= MAX_NEAR || near.has(id)) return answer({ error: { code: 'limited', reason: 'busy', message: `at most ${MAX_NEAR} at once` } })
+      const ac = new AbortController()
+      near.set(id, ac)
+      void job(n, ac.signal)
+        .catch((): { error: PageError } => ({ error: { code: 'failed', message: 'it did not work' } }))
+        .then((how) => {
+          near.delete(id)
+          if (!ac.signal.aborted) answer(how)
+        })
+    }
     /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
     let edits: PageEdits | null = null
     let notes: PageNotes<Passage | TextPassage> | null = null
@@ -238,13 +267,13 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           ...(reveal ? { reveal: REVEAL } : {}),
           ...(q.onUpload && !q.guest ? { upload: true as const } : {}),
           ...(q.onDrop && !q.guest ? { drop: true as const } : {}),
-          ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly } } : {}),
+          ...(q.file ? { file: { name: q.file.name, ...(q.file.line === undefined ? {} : { line: q.file.line }), readOnly: q.file.readOnly, ...kept(q.file) } } : {}),
         }
       },
       onMessage: (m, gesture, act) => {
         const q = props.current
-        // From a page that is gone only what the person typed in it.
-        if (gone && m.t !== 'edited' && m.t !== 'save') return
+        // From a page that is gone only what the person typed in it, and what it leaves for the next one.
+        if (gone && m.t !== 'edited' && m.t !== 'save' && m.t !== 'keep') return
         switch (m.t) {
           case 'msg':
             attached.post(m.data, gesture, m.req !== undefined ? { req: m.req } : m.post !== undefined ? { post: m.post } : undefined, act)
@@ -293,6 +322,30 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             uploads.get(m.id)?.abort()
             // A read given up keeps its place until it has ended: the daemon still reads the file for it.
             reads.get(m.id)?.abort()
+            near.get(m.id)?.abort()
+            return
+          case 'picture':
+            beside(m.id, (n, signal) => n.picture(m.path, signal), (how) => {
+              if ('error' in how) ch.send({ t: 'read', id: m.id, error: how.error })
+              else ch.send({ t: 'read', id: m.id, ...how }, [how.bytes])
+            })
+            return
+          case 'hasFiles':
+            beside(m.id, (n, signal) => n.hasFiles(m.paths, signal), (how) => ch.send({ t: 'read', id: m.id, ...how }))
+            return
+          case 'follow': {
+            const { t: _, id, ...link } = m
+            if (!gesture) return ch.send({ t: 'done', id, error: { code: 'refused', reason: 'noGesture', message: 'a link is followed right after the person’s click, one for each' } })
+            beside(id, async (n, signal) => ({ error: await n.follow(link, signal) }), ({ error }) => ch.send({ t: 'done', id, ...(error ? { error } : {}) }))
+            return
+          }
+          case 'addPicture':
+            if (q.file?.readOnly) return ch.send({ t: 'done', id: m.id, error: { code: 'refused', reason: 'readOnly', message: 'this file cannot be changed here' } })
+            if (saves >= MAX_SAVES) return ch.send({ t: 'done', id: m.id, error: { code: 'limited', reason: 'busy', message: `at most ${MAX_SAVES} pictures at once` } })
+            beside(m.id, (n, signal) => (saves++, n.addPicture(m.name, m.bytes, gesture, signal).finally(() => saves--)), (how) => ch.send({ t: 'done', id: m.id, ...how }))
+            return
+          case 'keep':
+            ;(gone ? own : q.file)?.near?.keep(m.value)
             return
           case 'edited':
             edits?.edited(m.text, m.at)
@@ -388,6 +441,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
         edits = null
         notes?.end()
         notes = null
+        for (const ac of near.values()) ac.abort()
         attached.left()
         setLeft(true)
       },
@@ -426,9 +480,9 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     channel.current = ch
     return () => {
       document.removeEventListener('focusin', onFocusIn, true)
-      for (const ac of reads.values()) ac.abort()
+      for (const ac of [...reads.values(), ...near.values()]) ac.abort()
       gone = true
-      ch.close(edits ? LINGER_MS : 0)
+      ch.close(own ? LINGER_MS : 0)
       edits?.end()
       notes?.end()
       for (const done of flushes.values()) done()

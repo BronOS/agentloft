@@ -61,14 +61,22 @@ export function onFramePress(fn: (frame: HTMLElement) => void): () => void {
 /** The one frame this window itself is moving the focus into, for that one move. */
 let given: HTMLElement | null = null
 
-/** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
+/** Move the keys into a page's frame: the window's own move, so the guard lets it stay. The act that brought them there is none in
+ * that page. */
 export function giveFrameFocus(frame: HTMLElement): void {
+  move(frame, true)
+}
+
+function move(frame: HTMLElement, mine: boolean): void {
+  const had = hasKeys(frame)
   const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
   // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
   // the page that had the keys before is still the one they were taken from.
   const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
   if (from || !again) taken = from ? { from, at: performance.now() } : null
   given = frame
+  // Before the page has them, which may ask at once. A press in the page they are taken from may be on its way (`crossed`).
+  if (mine && !had && frame.matches(PLUGIN_FRAME)) acts.gave(from === undefined, () => hasKeys(frame))
   // By its window where the engine lets it: once the element was focused by a script, `activeElement` stays on it when the
   // person then clicks in another frame, and that click would count for this page and not for the one it was made in.
   if (frame instanceof HTMLIFrameElement) frame.contentWindow?.focus()
@@ -94,7 +102,8 @@ const CROSSED_MS = 500
  */
 export function crossed(frame: unknown, at: number): boolean {
   if (taken === null || taken.from !== frame || (over !== frame && !blind()) || at - taken.at > CROSSED_MS) return false
-  giveFrameFocus(taken.from)
+  acts.gaveBack()
+  move(taken.from, false)
   taken = null
   return true
 }
@@ -177,6 +186,8 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   // A Tab that moved the focus, for that one move. Only one nobody kept (a terminal keeps it for its shell's completion,
   // and the focus stays), read once its keydown is done, and only until the move it makes has been checked.
   let tab = false
+  /** A Tab was pressed this very moment, whoever keeps it. */
+  let tabbed = false
   // The frame the person (or this window) moved the focus into, for as long as it stays there.
   let entered: HTMLElement | null = null
   let was: HTMLElement | null = null
@@ -242,8 +253,10 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
       if (doubtful()) typesHere(0)
       return
     }
+    tabbed = true
     // The move a Tab makes comes after its keydown, and the check of it a task later: this task runs between.
     win.setTimeout(() => {
+      tabbed = false
       if (e.defaultPrevented) return
       tab = true
       win.setTimeout(() => void (tab = false), 0)
@@ -251,7 +264,13 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   }
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target
-    if (!(t instanceof win.HTMLElement) || t.matches(FRAME)) return
+    if (!(t instanceof win.HTMLElement)) return
+    if (t.matches(FRAME)) {
+      // No press in a page does this, only a script of the window's or the browser itself: a dialog that closes gives the keys back
+      // to the page they came from, and what the person pressed in it may have something to open yet.
+      if (t !== given && t.matches(PLUGIN_FRAME)) acts.gave(false, () => hasKeys(t))
+      return
+    }
     was = t
     // The focus is back in this window: any move into a frame is over, and a Tab has made its move.
     entered = null
@@ -315,6 +334,12 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   // The focus leaving this document for a frame: the window blurs the first time, and the element that had it always
   // loses it (the window may not blur again while it is already the frame's).
   const onBlur = () => {
+    // The Tab is no key pressed in the page it leads to, which may ask at once.
+    const a = doc.activeElement
+    if (tabbed && a instanceof win.HTMLElement && a.matches(PLUGIN_FRAME)) {
+      tabbed = false
+      acts.gave(true, () => hasKeys(a))
+    }
     // After the move: a focus changed while it is under way is overwritten by it.
     win.setTimeout(check, 0)
   }

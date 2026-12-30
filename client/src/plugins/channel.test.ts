@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { acts as windowActs } from './gesture.ts'
-import { MAX_FILES, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
+import { MAX_FILES, MAX_PATHS, MAX_PICTURE, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
 
 const INIT: Init = {
   host: 'tab',
@@ -204,6 +204,42 @@ describe('what a page sends', () => {
     for (const bad of [{ t: 'read', id: 4 }, { t: 'read', id: 4, form: 'facts' }, { t: 'read', id: -1, form: 'text' }, { t: 'read', form: 'text' }]) expect(readPage(bad)).toBeNull()
   })
 
+  it('reads what a page asks of what lies near its file, and drops or refuses what is not so', () => {
+    expect(readPage({ t: 'picture', id: 1, path: '../a.png', file: 9 })).toEqual({ t: 'picture', id: 1, path: '../a.png' })
+    expect(readPage({ t: 'hasFiles', id: 1, paths: ['a', '/b'], project: 'p2' })).toEqual({ t: 'hasFiles', id: 1, paths: ['a', '/b'] })
+    expect(readPage({ t: 'hasFiles', id: 1, paths: many(MAX_PATHS) })).not.toBeNull()
+    const long = 'x'.repeat(4097)
+    for (const paths of [undefined, 'a', [1], ['a', null], many(MAX_PATHS + 1)]) expect(readPage({ t: 'hasFiles', id: 1, paths })).toBeNull()
+    for (const x of [{ id: 1 }, { id: 1, path: 3 }, { path: 'a' }, { id: -1, path: 'a' }]) expect(readPage({ t: 'picture', ...x })).toBeNull()
+    // One too long is nowhere, and the page is answered so, about the others too.
+    expect(readPage({ t: 'picture', id: 1, path: long })).toEqual({ t: 'picture', id: 1, path: '' })
+    expect(readPage({ t: 'hasFiles', id: 1, paths: ['a', long] })).toEqual({ t: 'hasFiles', id: 1, paths: ['a', ''] })
+
+    // An ask for an act is answered whenever it can be.
+    const bad = { t: 'refused', id: 2, error: { code: 'badParams' } }
+    expect(readPage({ t: 'follow', id: 2, path: 'x.md', by: 'other' })).toEqual({ t: 'follow', id: 2, path: 'x.md' })
+    expect(readPage({ t: 'follow', id: 2, path: 'x.md', line: 7, split: true })).toEqual({ t: 'follow', id: 2, path: 'x.md', line: 7, split: true })
+    for (const wrong of [{ path: null }, { path: long }, { line: 0 }, { line: 1.5 }, { line: '7' }, { split: 1 }]) expect(readPage({ t: 'follow', id: 2, path: 'x.md', ...wrong })).toEqual(bad)
+    expect(readPage({ t: 'follow', path: 'x.md' })).toBeNull()
+
+    const bytes = new Uint8Array([1]).buffer
+    expect(readPage({ t: 'addPicture', id: 2, name: 'a.png', bytes, folder: '/' })).toEqual({ t: 'addPicture', id: 2, name: 'a.png', bytes })
+    for (const wrong of [{ name: 1 }, { name: long }, { bytes: 'x' }, { bytes: new Uint8Array([1]) }, { bytes: new ArrayBuffer(0) }]) expect(readPage({ t: 'addPicture', id: 2, name: 'a.png', bytes, ...wrong })).toEqual(bad)
+    expect(readPage({ t: 'addPicture', id: 2, name: 'a.png', bytes: new ArrayBuffer(MAX_PICTURE + 1) })).toEqual({ t: 'refused', id: 2, error: { code: 'limited', reason: 'tooBig' } })
+
+    // Half a letter would spoil the whole message to the daemon.
+    expect(readPage({ t: 'hasFiles', id: 1, paths: ['a\ud83d.md', '\u{1f600}.md'] })).toEqual({ t: 'hasFiles', id: 1, paths: ['a\ufffd.md', '\u{1f600}.md'] })
+  })
+
+  it('reads a small value to keep, as plain JSON, and no bigger one', () => {
+    expect(readPage({ t: 'keep', value: { a: [1, null], gone: undefined } })).toEqual({ t: 'keep', value: { a: [1, null] } })
+    expect(readPage({ t: 'keep', value: null })).toEqual({ t: 'keep', value: null })
+    expect(readPage({ t: 'keep', value: 'x'.repeat(1022) })).not.toBeNull()
+    const round: unknown[] = []
+    round.push(round)
+    for (const value of [undefined, 1n, round, 'x'.repeat(1023), 'é'.repeat(512)]) expect(readPage({ t: 'keep', value })).toBeNull()
+  })
+
   it('reads where notes are and what is selected, each a whole passage, and drops the rest', () => {
     const p = { line: 2, column: 0, endLine: 3, endColumn: 4, quote: 'ab\ncd' }
     const at = { left: 10, top: -5, bottom: 20.5 }
@@ -291,8 +327,70 @@ async function page() {
     await here
     return r.got.at(-1)!.gesture
   }
-  return { word: r.word, keys: r.keys, acts: r.acts, say, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
+  /** Whether a link, or a picture, goes with an act of the person's. */
+  const does = async (m: object) => {
+    const here = r.arrives()
+    say({ ...m, id: id++ })
+    await here
+    return r.got.at(-1)!.gesture
+  }
+  return { word: r.word, keys: r.keys, acts: r.acts, say, does, upload, got: r.got, end: () => (port.close(), r.ch.close()) }
 }
+
+const many = (n: number) => Array.from({ length: n }, () => 'a')
+const LINK = { t: 'follow', path: 'x.md' }
+const PICTURE = { t: 'addPicture', name: 'a.png', bytes: new Uint8Array([1]).buffer }
+
+describe('one act of the person’s, one link or picture', () => {
+  it('a link without a click, and a second one for the same click, go with none', async () => {
+    const p = await page()
+    // As a browser: what an act is used for uses it up.
+    HTMLInputElement.prototype.showPicker = () => void (p.word.isActive = false)
+    expect(await p.does(LINK)).toBe(false)
+    p.word.isActive = true
+    expect(await p.does(LINK)).toBe(true)
+    expect(await p.does(LINK)).toBe(false)
+    expect(await p.does(PICTURE)).toBe(false)
+    p.word.isActive = true
+    expect(await p.does(PICTURE), 'the next act').toBe(true)
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
+    p.end()
+  })
+
+  it('nor with one that a link in the browser was asked for with, and that one with none a link has had', async () => {
+    const p = await page()
+    p.word.isActive = true
+    expect(await p.does({ t: 'act', act: { kind: 'open', url: 'https://a.b' } })).toBe(true)
+    expect(await p.does(LINK)).toBe(false)
+    expect(await p.does(PICTURE)).toBe(false)
+    p.end()
+  })
+
+  it('nor one from a page that has not the keys, whatever was clicked elsewhere', async () => {
+    const p = await page()
+    // A click in the window's own parts, or in another page, which the window counted as that one's.
+    p.keys.here = false
+    p.word.isActive = true
+    windowActs.pressed()
+    expect(await p.does(LINK)).toBe(false)
+    p.word.isActive = false
+    expect(await p.does(LINK)).toBe(false)
+    expect(await p.does(PICTURE)).toBe(false)
+    p.end()
+  })
+
+  it('a click that the window hears of a moment later than of the link still counts, and what came after waits', async () => {
+    const p = await page()
+    p.say({ ...LINK, id: 40 })
+    p.say({ t: 'dirty', dirty: true })
+    await later(40)
+    expect(p.got).toEqual([])
+    p.word.isActive = true
+    await later(40)
+    expect(p.got.map(({ m, gesture }) => [m.t, gesture])).toEqual([['follow', true], ['dirty', expect.any(Boolean)]])
+    p.end()
+  })
+})
 
 describe('one act of the person’s, one upload', () => {
   it('files that are picked count as the press that opened the dialog, once, however long it took', async () => {

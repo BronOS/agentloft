@@ -138,8 +138,14 @@ function notesSide(send, cut) {
 // view/src/file.ts
 var HAND_OVER = 100;
 var MAX_TEXT = 16 * 1024 * 1024;
+var MAX_PATHS = 200;
+var MAX_PICTURE = 20 * 1024 * 1024;
+var MAX_KEPT = 1024;
+var PICTURE_MS = 6e4;
+var bad = (why) => new AgentloftError("badParams", why);
 function fileSide(d) {
   let line;
+  let kept;
   let at;
   let known;
   let typed;
@@ -195,11 +201,53 @@ function fileSide(d) {
       typed = text;
       timer ??= setTimeout(handOver, HAND_OVER);
     },
-    takeNotes: notes.take
+    takeNotes: notes.take,
+    async picture(path, options) {
+      if (typeof path !== "string") throw bad("file.picture: path must be a string");
+      return d.near("view.file.picture", { t: "picture", path }, options, PICTURE_MS);
+    },
+    async hasFiles(paths, options) {
+      const all = [...paths];
+      if (!all.every((p) => typeof p === "string")) throw bad("file.hasFiles: paths must be strings");
+      if (all.length > MAX_PATHS) throw bad(`file.hasFiles: at most ${MAX_PATHS} paths at once`);
+      return all.length === 0 ? [] : d.near("view.file.hasFiles", { t: "hasFiles", paths: all }, options);
+    },
+    async openLink(path, options) {
+      if (typeof path !== "string") throw bad("file.openLink: path must be a string");
+      const at2 = options?.line;
+      if (at2 !== void 0 && !(Number.isInteger(at2) && at2 >= 1 && at2 <= 2147483647)) throw bad("file.openLink: line is a whole number from 1");
+      await d.acted("view.file.openLink", { t: "follow", path, ...at2 === void 0 ? {} : { line: at2 }, ...options?.split === true ? { split: true } : {} });
+    },
+    async savePicture(data, name) {
+      if (!(data instanceof Uint8Array) || data.length === 0) throw bad("file.savePicture: bytes is a Uint8Array with a picture in it");
+      if (typeof name !== "string") throw bad("file.savePicture: name must be a string");
+      if (d.info().readOnly) throw new AgentloftError("refused", "this file cannot be changed here", { reason: "readOnly" });
+      if (data.length > MAX_PICTURE) throw new AgentloftError("limited", "file.savePicture: at most 20 MiB", { reason: "tooBig" });
+      const path = await d.acted("view.file.savePicture", { t: "addPicture", name, bytes: data.slice().buffer });
+      if (path === void 0) throw new AgentloftError("failed", "the window did not say where the picture is");
+      return path;
+    },
+    get kept() {
+      return kept;
+    },
+    keep(value) {
+      let text;
+      try {
+        text = JSON.stringify(value);
+      } catch {
+        text = void 0;
+      }
+      if (text === void 0) throw bad("file.keep: the value is not JSON");
+      if (new TextEncoder().encode(text).length > MAX_KEPT) throw new AgentloftError("limited", "file.keep: at most 1 KiB as JSON", { reason: "tooBig" });
+      d.send({ t: "keep", value: JSON.parse(text) });
+    }
   };
   return {
     file,
-    begin: (l) => void (line = l),
+    begin(l, k) {
+      line = l;
+      kept = k;
+    },
     line(l) {
       line = l;
       lines.emit(l);
@@ -417,7 +465,7 @@ function createView(env) {
         theme = i.theme;
         keys = i.keys;
         backend = i.backend;
-        side.begin(i.file?.line);
+        side.begin(i.file?.line, i.file?.kept);
         if (env.root !== null) apply(env.root, i.theme);
         if (env.hasKeys()) send({ t: "here", here: true });
         for (const q of queue.drain()) send(q);
@@ -520,7 +568,8 @@ function createView(env) {
         if (typeof m["text"] === "string") {
           if (typeof m["at"] === "number") side.read(m["text"], m["at"]);
           pending.resolve(m["text"]);
-        } else if (m["bytes"] instanceof ArrayBuffer) pending.resolve(new Uint8Array(m["bytes"]));
+        } else if (m["bytes"] instanceof ArrayBuffer) pending.resolve(typeof m["type"] === "string" ? new Blob([m["bytes"]], { type: m["type"] }) : new Uint8Array(m["bytes"]));
+        else if (Array.isArray(m["there"])) pending.resolve(m["there"]);
         else pending.reject(toError(m["error"] ?? { code: "failed", message: "the file could not be read" }));
         return;
       }
@@ -563,7 +612,7 @@ function createView(env) {
         if (pending === void 0) return;
         table.delete(id);
         if (m["error"] !== void 0) pending.reject(toError(m["error"]));
-        else pending.resolve();
+        else pending.resolve(typeof m["path"] === "string" ? m["path"] : void 0);
         return;
       }
     }
@@ -626,7 +675,8 @@ function createView(env) {
   env.onKeys((here) => {
     if (init !== null) send({ t: "here", here });
   });
-  const act = (a) => {
+  const act = async (a) => void await acted(a.kind, (id) => ({ t: "act", id, act: a }));
+  const acted = (what, message) => {
     const ms = ACT_TIMEOUT;
     const id = nextId++;
     return new Promise((resolve, reject) => {
@@ -634,7 +684,7 @@ function createView(env) {
         acts.delete(id);
         out({ t: "cancel", id }, 0).catch(() => {
         });
-        reject(new AgentloftError("timeout", `${a.kind} had no answer in ${ms} ms`));
+        reject(new AgentloftError("timeout", `${what} had no answer in ${ms} ms`));
       }, ms);
       timer.unref?.();
       const end = () => {
@@ -642,16 +692,16 @@ function createView(env) {
         clearTimeout(timer);
       };
       acts.set(id, {
-        resolve: () => {
+        resolve: (path) => {
           end();
-          resolve();
+          resolve(path);
         },
         reject: (e) => {
           end();
           reject(e);
         }
       });
-      out({ t: "act", id, act: a }, 0).catch((e) => {
+      out(message(id), 0).catch((e) => {
         end();
         reject(e);
       });
@@ -710,18 +760,24 @@ function createView(env) {
       });
     });
   }
-  const read = (form, options) => {
+  const ask = (what, options, message, usual) => {
     let ms;
     try {
-      ms = deadline(options);
+      ms = deadline(options?.timeoutMs === void 0 && usual !== void 0 ? { timeoutMs: usual } : options);
     } catch (e) {
       return Promise.reject(e);
     }
     const drop = (id) => void out({ t: "cancel", id }, 0).catch(() => {
     });
-    return pend(reads, `view.file.${form}`, ms, options?.signal, (id) => ({ t: "read", id, form }), 0, drop);
+    return pend(reads, what, ms, options?.signal, message, 0, drop);
   };
-  const side = fileSide({ info: () => init.file, read, send: (m) => init !== null && send(m) });
+  const side = fileSide({
+    info: () => init.file,
+    read: (form, options) => ask(`view.file.${form}`, options, (id) => ({ t: "read", id, form })),
+    near: (what, m, options, ms) => ask(what, options, (id) => ({ ...m, id }), ms),
+    acted: (what, m) => acted(what, (id) => ({ ...m, id })),
+    send: (m) => init !== null && send(m)
+  });
   const item = notesSide(
     (m) => void out(m, 0).catch(() => {
     }),
@@ -846,14 +902,14 @@ function createView(env) {
       return need(init ?? void 0, "canUpload").upload === true;
     },
     upload(files, options) {
-      const bad = (why) => Promise.reject(new AgentloftError("badParams", `upload: ${why}`));
-      if (typeof options?.folder !== "string") return bad('folder is a folder of the project, or "" for its own');
+      const bad2 = (why) => Promise.reject(new AgentloftError("badParams", `upload: ${why}`));
+      if (typeof options?.folder !== "string") return bad2('folder is a folder of the project, or "" for its own');
       const items = [];
       for (const f of files) {
         const file = f instanceof File ? f : f?.file;
-        if (!(file instanceof File)) return bad("files are those the person chose, each a File or { file, path }");
+        if (!(file instanceof File)) return bad2("files are those the person chose, each a File or { file, path }");
         const path = f instanceof File ? f.webkitRelativePath || f.name : f.path;
-        if (typeof path !== "string" || path === "") return bad("a file has no path");
+        if (typeof path !== "string" || path === "") return bad2("a file has no path");
         items.push({ path, file });
       }
       const { folder, onProgress: heard, signal } = options;

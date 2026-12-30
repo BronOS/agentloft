@@ -336,6 +336,95 @@ describe('the page module', () => {
     only.close()
   })
 
+  const refused = (code: string, reason?: string) => (e: unknown) => AgentloftError.is(e) && e.code === code && e.reason === reason
+  const besides = async (readOnly = false, more: object = {}) => {
+    const h = harness()
+    await ready(h, { ...INIT, host: 'file', file: { name: 'a.md', readOnly, ...more } })
+    return { h, file: h.view.file! }
+  }
+
+  it('a_picture_near_the_file_comes_as_a_blob_and_which_files_are_there_as_a_list', async () => {
+    const { h, file } = await besides(true)
+    const picture = file.picture('images/a.png')
+    const ask = await h.next()
+    assert.deepEqual(ask, { t: 'picture', id: ask['id'], path: 'images/a.png' })
+    h.send({ t: 'read', id: ask['id'], bytes: new Uint8Array([1, 2]).buffer, type: 'image/png' })
+    const blob = await picture
+    assert.deepEqual([blob.type, new Uint8Array(await blob.arrayBuffer())], ['image/png', new Uint8Array([1, 2])])
+
+    const none = file.picture('no.png')
+    h.send({ t: 'read', id: (await h.next())['id'], error: { code: 'failed', reason: 'notFound', message: 'there is no such file' } })
+    await assert.rejects(none, refused('failed', 'notFound'))
+
+    const there = file.hasFiles(['a.md', '/b.md'])
+    const which = await h.next()
+    assert.deepEqual(which, { t: 'hasFiles', id: which['id'], paths: ['a.md', '/b.md'] })
+    h.send({ t: 'read', id: which['id'], there: [true, false] })
+    assert.deepEqual(await there, [true, false])
+
+    // One nobody waits for is taken back.
+    const stop = new AbortController()
+    const late = file.picture('b.png', { signal: stop.signal })
+    const { id } = await h.next()
+    stop.abort()
+    await assert.rejects(late, refused('cancelled'))
+    assert.deepEqual(await h.next(), { t: 'cancel', id })
+
+    assert.deepEqual(await file.hasFiles([]), [], 'nothing to ask')
+    await assert.rejects(file.hasFiles(Array.from({ length: 201 }, () => 'a')), refused('badParams'))
+    await assert.rejects(file.hasFiles([1] as never), refused('badParams'))
+    await assert.rejects(file.picture(null as never), refused('badParams'))
+    assert.equal(h.pending(), 0, 'none of it went to the window')
+    h.close()
+  })
+
+  it('a_link_and_a_picture_to_save_are_answered_by_the_window', async () => {
+    const { h, file } = await besides()
+    const link = file.openLink('docs/x.md', { line: 3, split: true })
+    const ask = await h.next()
+    assert.deepEqual(ask, { t: 'follow', id: ask['id'], path: 'docs/x.md', line: 3, split: true })
+    h.send({ t: 'done', id: ask['id'] })
+    assert.equal(await link, undefined)
+    const again = file.openLink('docs/x.md')
+    h.send({ t: 'done', id: (await h.next())['id'], error: { code: 'refused', reason: 'noGesture', message: 'no' } })
+    await assert.rejects(again, refused('refused', 'noGesture'))
+
+    // Only the picture's own bytes go, not the rest of the buffer they are in.
+    const saved = file.savePicture(new Uint8Array([9, 1, 2, 9]).subarray(1, 3), 'a.png')
+    const save = await h.next()
+    assert.deepEqual(new Uint8Array(save['bytes'] as ArrayBuffer), new Uint8Array([1, 2]))
+    assert.deepEqual({ ...save, bytes: null }, { t: 'addPicture', id: save['id'], name: 'a.png', bytes: null })
+    h.send({ t: 'done', id: save['id'], path: 'images/a.png' })
+    assert.equal(await saved, 'images/a.png')
+
+    for (const line of [0, 1.5, -1, '3']) await assert.rejects(file.openLink('a.md', { line: line as number }), refused('badParams'))
+    await assert.rejects(file.savePicture(new Uint8Array(), 'a.png'), refused('badParams'))
+    await assert.rejects(file.savePicture('bytes' as never, 'a.png'), refused('badParams'))
+    await assert.rejects(file.savePicture(new Uint8Array(20 * 1024 * 1024 + 1), 'a.png'), refused('limited', 'tooBig'))
+    const { h: only, file: shown } = await besides(true)
+    await assert.rejects(shown.savePicture(new Uint8Array([1]), 'a.png'), refused('refused', 'readOnly'))
+    assert.deepEqual([h.pending(), only.pending()], [0, 0])
+    h.close()
+    only.close()
+  })
+
+  it('a_page_keeps_a_small_value_for_the_next_page_of_its_pane', async () => {
+    const { h, file } = await besides()
+    assert.equal(file.kept, undefined)
+    file.keep({ mode: 'raw' })
+    assert.deepEqual(await h.next(), { t: 'keep', value: { mode: 'raw' } })
+    file.keep('x'.repeat(1022))
+    assert.equal(((await h.next())['value'] as string).length, 1022)
+    assert.throws(() => file.keep('x'.repeat(1023)), refused('limited', 'tooBig'))
+    assert.throws(() => file.keep('é'.repeat(512)), refused('limited', 'tooBig'), 'in bytes')
+    for (const no of [undefined, 1n, () => {}]) assert.throws(() => file.keep(no as never), refused('badParams'))
+    assert.equal(h.pending(), 0)
+    h.close()
+    const { h: next, file: after } = await besides(false, { kept: { mode: 'raw' } })
+    assert.deepEqual(after.kept, { mode: 'raw' })
+    next.close()
+  })
+
   it('a_view_that_is_not_a_file_s_has_no_file', async () => {
     const h = harness()
     await ready(h)

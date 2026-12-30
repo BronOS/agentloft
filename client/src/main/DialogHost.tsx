@@ -7,7 +7,6 @@ import { ProtocolError } from '@agentloft/sdk/client.ts'
 import { refusalWords } from './actions.ts'
 import { useApp, useHere, useWin, type Ask } from '../context.ts'
 import type { Held } from '../files/FileBar.tsx'
-import { TrashQuestion } from '../files/Trash.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { PluginButtonsMenu } from '../plugins/ActionButtons.tsx'
@@ -23,6 +22,7 @@ import { isLone } from './tabs.ts'
 const OpenWith = lazyDialog(() => import('../files/OpenWith.tsx').then((m) => m.default))
 const OpenProject = lazyDialog(() => import('./OpenProject.tsx').then((m) => m.OpenProject))
 const CloseRoom = lazyDialog(() => import('../rooms/CloseRoom.tsx').then((m) => m.CloseRoom))
+const TrashQuestion = lazyDialog(() => import('../files/Trash.tsx').then((m) => m.TrashQuestion))
 const InviteDialog = lazyDialog(() => import('../settings/InviteDialog.tsx').then((m) => m.InviteDialog))
 
 let current: Ask | null = null
@@ -89,6 +89,12 @@ export function DialogHost() {
   const pane = opening && 'id' in opening ? files.get(opening.id) : undefined
   const ran = opening && 'terminal' in opening ? tabs.get(opening.terminal) : undefined
   const trash = asked?.kind === 'trash' ? asked : null
+  const [trashes, setTrashes] = useState(false)
+  if (trash && !trashes) setTrashes(true)
+  const answerTrash = (yes: boolean) => {
+    trash?.answer(yes)
+    if (trash) endTrashQuestion(trash.ask.ask)
+  }
   const trashBy = model.plugins?.find((p) => p.id === trash?.ask.plugin)
   const openWith = opening && 'path' in opening ? opening : opening && 'id' in opening ? (pane?.generation === opening.generation ? pane : null) : ran?.file ? { project: ran.project, path: ran.file.path } : null
   // A question about a view that is gone, or saved meanwhile, has nothing left to ask.
@@ -172,15 +178,18 @@ export function DialogHost() {
               <OpenWith key={JSON.stringify(opening)} f={openWith} held={pane ? heldIn(layout, pane.id) : 'tab'} onClose={done} />
             </Suspense>
           ) : null}
-          <TrashQuestion
-            ask={trash?.ask ?? null}
-            project={trash?.ask.project && trash.ask.project !== project?.id ? (model.projects.find((p) => p.id === trash.ask.project)?.name ?? '') : null}
-            by={trashBy?.source.kind === 'bundled' ? null : (trashBy?.name ?? trash?.ask.plugin ?? null)}
-            onAnswer={(yes) => {
-              trash?.answer(yes)
-              if (trash) endTrashQuestion(trash.ask.ask)
-            }}
-          />
+          {trashes ? (
+            <Suspense fallback={null}>
+              <TrashQuestion
+                open={trash !== null}
+                ask={trash?.ask ?? null}
+                project={trash?.ask.project && trash.ask.project !== project?.id ? (model.projects.find((p) => p.id === trash.ask.project)?.name ?? '') : null}
+                by={trashBy?.source.kind === 'bundled' ? null : (trashBy?.name ?? trash?.ask.plugin ?? null)}
+                onClose={() => answerTrash(false)}
+                onYes={() => answerTrash(true)}
+              />
+            </Suspense>
+          ) : null}
           {closesRooms ? (
             <Suspense fallback={null}>
               <CloseRoom

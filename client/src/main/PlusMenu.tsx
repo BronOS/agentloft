@@ -2,21 +2,23 @@
 
 import { chord, conflicts, keyOf, show } from '@agentloft/sdk/keymap.ts'
 import type { Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, type ReactElement } from 'react'
+import { Suspense, useState, type ReactElement } from 'react'
 import { AgentEntryRow } from '../agents/AgentEntryRow.tsx'
 import { unlisted } from '../agents/menuAgents.ts'
 import { readiness } from '../agents/readiness.ts'
-import { StartDialog } from '../agents/StartDialog.tsx'
 import { useAgentStart } from '../agents/useAgentStart.tsx'
 import { useApp, why } from '../context.ts'
 import { where } from '../keys.ts'
 import { navigate } from '../router.ts'
 import { newId } from '../ui/id.ts'
 import { Icon, KindMark } from '../ui/kit.tsx'
+import { lazyDialog } from '../ui/lazyDialog.tsx'
 import { Menu, MenuItem, type TriggerProps } from '../ui/menu.tsx'
 import { toast } from '../ui/toast.tsx'
 import { agentGlyph, useAgents } from './agents.ts'
 import { entriesFor, launchHint, PAGE_WORDS, PLACE_WORDS } from './entries.ts'
+
+const StartDialog = lazyDialog(() => import('../agents/StartDialog.tsx').then((m) => m.StartDialog))
 
 /** The key that opens an entry here: its own when it works, else ⌘T's for the default entry. */
 function entryKeyHere(e: MenuEntry, isDefault: boolean): string | null {
@@ -147,14 +149,16 @@ export function PlusMenu({
     </Menu>
     {start.node}
     {choosing ? (
-      <StartDialog
-        project={project}
-        onClose={() => setChoosing(false)}
-        onStart={(launch, info) => {
-          const on = model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true
-          start.choose(info, readiness(info, on), () => onLaunch(launch, info.label))
-        }}
-      />
+      <Suspense fallback={null}>
+        <StartDialog
+          project={project}
+          onClose={() => setChoosing(false)}
+          onStart={(launch, info) => {
+            const on = model.plugins?.find((p) => p.id === info.plugin)?.on.includes(project.id) ?? true
+            start.choose(info, readiness(info, on), () => onLaunch(launch, info.label))
+          }}
+        />
+      </Suspense>
     ) : null}
     </>
   )

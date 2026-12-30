@@ -27,13 +27,21 @@ daemon finds the file, and the page never learns a folder.
   `.claude`). The name that counts is that of the file itself: an `x.md` that is a link to `.env` is `.env`. Else the next opener
   is taken. Oleg decided this on 2026-12-30: the person sees the kinds when they approve the plugin, and a link from one document to
   another would else leave it. The person's command and the system's app stay for a plugin that may open terminals.
+- **A web address opens in agentloft's Browser** (`http` and `https` alone, without a name or password in it), one for one click, beside the
+  file when the page asks for a split and there is room. A page can thereby send what it has to a server, in the address: once for a
+  click, and in a page that the person then sees.
+- **The click is one made in that page.** The click on a tab, the Tab key or the answer in a dialog that gave the page the keys is not,
+  though the browser speaks of it for 5 s: the window uses it up, at once or half a second later. One act is good for one link or one
+  picture, and for none when the page asked for a link in the browser (`open`) with it. A message to the page's own backend does not count:
+  what a backend does for a click is what the plugin was approved for (ADR 0063).
 - **A file is made for a link to none** (`files.make`) after core asked the person with its path: empty, in a folder of the project
   that is there, and only when nothing has the name, also not a link to nothing. The yes is to that path: when a link on the way leads
   elsewhere by then, nothing is made. The page hears "not there" whether one
   can be made or not.
 - **A pasted picture goes into `images/` beside the file** (`files.addPicture`). Core says so: the page gives the bytes and a wish for a
   name, never a place. The bytes must be a picture, SVG is not taken (it is text that can hold a script), the ending is that of what
-  they are, and a name that is taken gets a number.
+  they are, and a name that is taken gets a number. Without an act of the person's core asks first, and after a no that page's other
+  pictures are refused until the person pastes one.
 - **Making and adding are for a file of the project**, not for one in an allowed folder: that folder was allowed for this file. For a
   plugin that is not agentloft's own the names that can make something run are refused, `.git` for every plugin.
 - **Only a window of the person's asks**: no guest, no agent, no plugin's backend, and not the local shell, which a program of an

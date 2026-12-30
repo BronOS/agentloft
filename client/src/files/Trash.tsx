@@ -21,9 +21,9 @@ export function whatGoes({ kind, files, more }: Pick<TrashAskData, 'kind' | 'fil
   return `The folder and ${files === 1 ? 'the file in it' : `its ${files.toLocaleString('en-US')} files`} go. ${back('them')}`
 }
 
-/** `by`: the plugin that asked, when it is not one of agentloft's own; `project`: the name of the project it is in, when that
+/** `open`: while it is asked; `onClose`: the no. `by`: the plugin that asked, when it is not one of agentloft's own; `project`: the name of the project it is in, when that
  * is not the window's. */
-export function TrashQuestion({ ask, by, project, onAnswer }: { ask: TrashAskData | null; by: string | null; project: string | null; onAnswer: (yes: boolean) => void }): ReactNode {
+export function TrashQuestion({ open, ask, by, project, onClose, onYes }: { open: boolean; ask: TrashAskData | null; by: string | null; project: string | null; onClose: () => void; onYes: () => void }): ReactNode {
   // The name first, and whole: it is what the person says yes to.
   const { dir: beneath, name: whole } = parts(ask?.path ?? '')
   const name = plainName(whole)
@@ -31,16 +31,16 @@ export function TrashQuestion({ ask, by, project, onAnswer }: { ask: TrashAskDat
   const dir = all.length > LONG ? `…${all.slice(-LONG)}` : all
   return (
     <Dialog
-      open={ask !== null}
-      onClose={() => onAnswer(false)}
+      open={open}
+      onClose={onClose}
       title={<span className="named">{`Move ${name} to the Trash?`}</span>}
       width={420}
       foot={
         <>
-          <button type="button" data-autofocus onClick={() => onAnswer(false)}>
+          <button type="button" data-autofocus onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="al-danger" onClick={() => onAnswer(true)}>
+          <button type="button" className="al-danger" onClick={onYes}>
             Move to Trash
           </button>
         </>

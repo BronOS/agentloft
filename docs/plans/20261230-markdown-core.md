@@ -137,20 +137,20 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
 - Modify: `sdk/view/src/{file,types,channel}.ts`, `client/src/plugins/{pageFile,channel}.ts`, `client/src/plugins/ViewFrame.tsx`,
   `client/src/files/OwnersFile.tsx`, `sdk/test/plugin/view.test.ts`, `sdk/plugin-api/api.json`, `sdk/releases/1.0.0-dev/`
 
-- [ ] tests of the refusals first: `openLink` without the person's click, from a page in the background, twice for one click (`acts.take`); more
+- [x] tests of the refusals first: `openLink` without the person's click, from a page in the background, twice for one click (`acts.take`); more
       than 200 paths; a message with a bad shape; a read-only file
-- [ ] `picture` and `hasFiles`; reads end with their page, as `text` and `bytes` do
-- [ ] ➕ the window fetches fewer than 8 pictures at once and asks again after a 429: it has 8 places for pictures' bytes on their way
-- [ ] `openLink`; not there: core's dialog "There is no `docs/x.md`. Make it?" only when it can be made, else a notice in words;
+- [x] `picture` and `hasFiles`; reads end with their page, as `text` and `bytes` do
+- [x] ➕ the window fetches fewer than 8 pictures at once and asks again after a 429: it has 8 places for pictures' bytes on their way
+- [x] `openLink`; not there: core's dialog "There is no `docs/x.md`. Make it?" only when it can be made, else a notice in words;
       ➕ `files.make` gets the `makes` that the dialog showed, and `stale` means asking again
-- [ ] `openLink` with an `http(s)` address: a page of the Browser (`browser.open`), beside the file with `split`; no other scheme
-- [ ] `kept` and `keep`: in the window's memory, by pane and generation, gone with the pane; over 1 KiB refused
-- [ ] `savePicture`: the name's last part only; one act, one picture; when the window knows of no act (a drop, the menu's Paste) it asks, as
+- [x] `openLink` with an `http(s)` address: a page of the Browser (`browser.open`), beside the file with `split`; no other scheme
+- [x] `kept` and `keep`: in the window's memory, by pane and generation, gone with the pane; over 1 KiB refused
+- [x] `savePicture`: the name's last part only; one act, one picture; when the window knows of no act (a drop, the menu's Paste) it asks, as
       an upload does
-- [ ] unit tests in the SDK and the client; the spec in Chromium and WebKit with an opener that has `write` and **no right at all**: a picture drawn
+- [x] unit tests in the SDK and the client; the spec in Chromium and WebKit with an opener that has `write` and **no right at all**: a picture drawn
       from its `Blob`, a link to its own kind and to another, a split, a file made, a picture pasted twice under one name, a web address,
       a value kept over a reconnect, a refusal
-- [ ] green before task 4
+- [x] green before task 4
 
 ### Task 4: The editor: no line numbers, notes on drawn blocks, and ⌘B [model: opus]
 

@@ -111,7 +111,7 @@ describe('a file its opener’s page shows', () => {
     expect(r.container.querySelector('pre')).toBeNull()
     expect(screen.getByText('Probe').className).toBe('by')
     const given = r.hosts.file(3)!
-    expect({ ...given, read: null, open: null, drawn: null }).toEqual({ generation: 1, name: 'plan.probe', line: 4, readOnly: true, revision: 'r', read: null, open: null, drawn: null })
+    expect({ ...given, near: null, read: null, open: null, drawn: null }).toEqual({ near: null, generation: 1, name: 'plan.probe', line: 4, readOnly: true, revision: 'r', read: null, open: null, drawn: null })
     const never = new AbortController().signal
     expect(await given.read('text', never)).toEqual({ text: 'hello', at: expect.any(Number) as number })
     expect(new Uint8Array(((await given.read('bytes', never)) as { bytes: ArrayBuffer }).bytes)).toHaveLength(5)

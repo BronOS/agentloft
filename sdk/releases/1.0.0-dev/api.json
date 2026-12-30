@@ -7404,6 +7404,26 @@
       ],
       "open": false
     },
+    "LinkOptions": {
+      "kind": "interface",
+      "typeParams": "",
+      "extends": [],
+      "input": true,
+      "members": {
+        "line": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "number"
+        },
+        "split": {
+          "kind": "property",
+          "optional": true,
+          "readonly": true,
+          "type": "boolean"
+        }
+      }
+    },
     "MonoFont": {
       "kind": "interface",
       "typeParams": "",
@@ -7580,6 +7600,54 @@
             }
           ]
         },
+        "hasFiles": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "paths: readonly string[]",
+                  "type": "readonly string[]",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<boolean[]>"
+            }
+          ]
+        },
+        "keep": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "value: Json",
+                  "type": "Json",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "void"
+            }
+          ]
+        },
+        "kept": {
+          "kind": "property",
+          "optional": false,
+          "readonly": true,
+          "type": "Json | undefined"
+        },
         "line": {
           "kind": "property",
           "optional": false,
@@ -7646,11 +7714,83 @@
             }
           ]
         },
+        "openLink": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: LinkOptions",
+                  "type": "LinkOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<void>"
+            }
+          ]
+        },
+        "picture": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "path: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "options?: CallOptions",
+                  "type": "CallOptions",
+                  "optional": true,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<Blob>"
+            }
+          ]
+        },
         "readOnly": {
           "kind": "property",
           "optional": false,
           "readonly": true,
           "type": "boolean"
+        },
+        "savePicture": {
+          "kind": "method",
+          "optional": false,
+          "signatures": [
+            {
+              "typeParams": "",
+              "params": [
+                {
+                  "text": "bytes: Uint8Array",
+                  "type": "Uint8Array",
+                  "optional": false,
+                  "rest": false
+                },
+                {
+                  "text": "name: string",
+                  "type": "string",
+                  "optional": false,
+                  "rest": false
+                }
+              ],
+              "returns": "Promise<string>"
+            }
+          ]
         },
         "takeNotes": {
           "kind": "method",

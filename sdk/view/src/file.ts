@@ -7,12 +7,20 @@
 import { AgentloftError } from '../../src/plugin/errors.ts'
 import { Listeners } from './listeners.ts'
 import { MAX_QUOTE, notesSide, type NotesOut } from './taker.ts'
-import type { FileNote, FilePassage, OpenFile, RequestOptions } from './types.ts'
+import type { FileNote, FilePassage, Json, OpenFile, RequestOptions } from './types.ts'
 
 /** How long after an edit the page hands its text over: with every edit after the first in that time. */
 export const HAND_OVER = 100
 /** The longest text the window takes, in characters: the most of a file that is shown. It saves 5 MiB. */
 export const MAX_TEXT = 16 * 1024 * 1024
+/** The most paths one question has. */
+export const MAX_PATHS = 200
+/** The biggest picture that is saved, in bytes. */
+export const MAX_PICTURE = 20 * 1024 * 1024
+/** The biggest value that is kept, in bytes of JSON. */
+export const MAX_KEPT = 1024
+/** How long a picture may take: many of them wait for each other. */
+const PICTURE_MS = 60_000
 
 /** What the page sends about its file, reads apart. */
 export type FileOut =
@@ -22,12 +30,19 @@ export type FileOut =
   | { t: 'save'; asked: boolean }
   /** Everything typed until now is handed over: the answer to `flush`. */
   | { t: 'flushed'; id: number }
+  /** For the next page of this pane. */
+  | { t: 'keep'; value: Json }
   | NotesOut<FilePassage>
+
+/** What the page asks about what lies near its file (ADR 0079): answered by a `read` with the same id. */
+export type NearOut = { t: 'picture'; path: string } | { t: 'hasFiles'; paths: string[] }
+/** What it asks for right after the person's act: answered `done`, for a picture with its path. */
+export type ActedOut = { t: 'follow'; path: string; line?: number; split?: true } | { t: 'addPicture'; name: string; bytes: ArrayBuffer }
 
 export interface FileSide {
   readonly file: OpenFile
   /** The window's `init`. */
-  begin(line: number | undefined): void
+  begin(line: number | undefined, kept: Json | undefined): void
   /** The window told of another line. */
   line(line: number): void
   /** The text of a read, as it is given to the page. */
@@ -51,11 +66,17 @@ export interface FileSide {
 export interface FileDeps {
   info(): { readonly name: string; readonly readOnly: boolean }
   read<T extends string | Uint8Array>(form: 'text' | 'bytes', options: RequestOptions | undefined): Promise<T>
+  /** `ms`: the deadline when `options` has none. */
+  near<T extends Blob | boolean[]>(what: string, ask: NearOut, options: RequestOptions | undefined, ms?: number): Promise<T>
+  acted(what: string, ask: ActedOut): Promise<string | undefined>
   send(m: FileOut): void
 }
 
+const bad = (why: string) => new AgentloftError('badParams', why)
+
 export function fileSide(d: FileDeps): FileSide {
   let line: number | undefined
+  let kept: Json | undefined
   /** The number of the text the page shows; none until it has read one. */
   let at: number | undefined
   /** The text the window and the page last agreed on. */
@@ -118,11 +139,54 @@ export function fileSide(d: FileDeps): FileSide {
       timer ??= setTimeout(handOver, HAND_OVER)
     },
     takeNotes: notes.take,
+    async picture(path, options) {
+      if (typeof path !== 'string') throw bad('file.picture: path must be a string')
+      return d.near<Blob>('view.file.picture', { t: 'picture', path }, options, PICTURE_MS)
+    },
+    async hasFiles(paths, options) {
+      const all = [...paths]
+      if (!all.every((p) => typeof p === 'string')) throw bad('file.hasFiles: paths must be strings')
+      if (all.length > MAX_PATHS) throw bad(`file.hasFiles: at most ${MAX_PATHS} paths at once`)
+      return all.length === 0 ? [] : d.near<boolean[]>('view.file.hasFiles', { t: 'hasFiles', paths: all }, options)
+    },
+    async openLink(path, options) {
+      if (typeof path !== 'string') throw bad('file.openLink: path must be a string')
+      const at = options?.line
+      if (at !== undefined && !(Number.isInteger(at) && at >= 1 && at <= 0x7fff_ffff)) throw bad('file.openLink: line is a whole number from 1')
+      await d.acted('view.file.openLink', { t: 'follow', path, ...(at === undefined ? {} : { line: at }), ...(options?.split === true ? { split: true } : {}) })
+    },
+    async savePicture(data, name) {
+      if (!(data instanceof Uint8Array) || data.length === 0) throw bad('file.savePicture: bytes is a Uint8Array with a picture in it')
+      if (typeof name !== 'string') throw bad('file.savePicture: name must be a string')
+      if (d.info().readOnly) throw new AgentloftError('refused', 'this file cannot be changed here', { reason: 'readOnly' })
+      if (data.length > MAX_PICTURE) throw new AgentloftError('limited', 'file.savePicture: at most 20 MiB', { reason: 'tooBig' })
+      // A copy of these bytes alone: they may be a part of a bigger buffer, which would go along.
+      const path = await d.acted('view.file.savePicture', { t: 'addPicture', name, bytes: data.slice().buffer })
+      if (path === undefined) throw new AgentloftError('failed', 'the window did not say where the picture is')
+      return path
+    },
+    get kept() {
+      return kept
+    },
+    keep(value) {
+      let text: string | undefined
+      try {
+        text = JSON.stringify(value)
+      } catch {
+        text = undefined
+      }
+      if (text === undefined) throw bad('file.keep: the value is not JSON')
+      if (new TextEncoder().encode(text).length > MAX_KEPT) throw new AgentloftError('limited', 'file.keep: at most 1 KiB as JSON', { reason: 'tooBig' })
+      d.send({ t: 'keep', value: JSON.parse(text) as Json })
+    },
   }
 
   return {
     file,
-    begin: (l) => void (line = l),
+    begin(l, k) {
+      line = l
+      kept = k
+    },
     line(l) {
       line = l
       lines.emit(l)

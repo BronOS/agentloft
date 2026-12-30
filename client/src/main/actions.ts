@@ -8,6 +8,7 @@ import type {
   FileAt,
   FileOpener,
   FilePlace,
+  FilesOpened,
   Item,
   Launch,
   Layout,
@@ -60,10 +61,14 @@ export interface Actions {
   closeView(placement: number): void
   /** Opens an empty page of the Browser (or its home page), where the settings say, or in the panel named. */
   openPage(side?: Zone): Promise<void>
+  /** Opens a web address in the Browser; `beside`: at the right of that open file, where a split can be, else in a tab. */
+  openAddress(address: string, beside?: number): Promise<void>
   placePage(page: number, place: PagePlace): Promise<void>
   closePage(page: number): void
   /** Moves an open file to a tab of its own or an overlay; it is kept then. */
   placeFile(file: number, place: FilePlace): Promise<void>
+  /** Shows what became of a file that this window had opened. `keys`: with the keys. */
+  showOpened(it: FilesOpened, project: string, keys?: boolean): Promise<void>
   /** Opens a file of a project with what the person chose for it. `by`: a plugin whose page the person clicked in, which
    * gains nothing by it. */
   openFile(at: Methods['files.open']['params']): Promise<void>
@@ -436,6 +441,14 @@ export function createActions(d: ActionDeps): Actions {
       }
       await d.call('browser.open', { project: p.id, address: '', new: true }).then((r) => d.openedPage(r.page.id), fail('The Browser did not open.'))
     },
+    async openAddress(address, beside) {
+      const p = d.project()
+      if (!p) return
+      const { page } = await d.call('browser.open', { project: p.id, address, new: true, ...(beside === undefined ? {} : { place: 'tab' as const }) })
+      // The file may be in an overlay or a panel, or its split full: the page stays a tab then, as a file does.
+      if (beside !== undefined) await d.call('layout.move', { project: p.id, item: { kind: 'page', page: page.id }, to: { kind: 'beside', pane: { file: beside }, side: 'right' } }).catch(() => {})
+      d.openedPage(page.id)
+    },
     async placePage(page, place) {
       await d.call('browser.place', { page, place }).then(() => d.openedPage(page), fail('It did not move.'))
     },
@@ -447,21 +460,23 @@ export function createActions(d: ActionDeps): Actions {
       if (at) await d.call('files.place', { ...at, place }).then(() => d.openedFile(file), fail('It did not move.'))
     },
     async openFile(at) {
-      const it = await d.call('files.open', at)
+      // A plugin's page that only previews keeps the keys: the person goes on from file to file there.
+      await this.showOpened(await d.call('files.open', at), at.project, at.by === undefined || at.keep !== false)
+    },
+    async showOpened(it, project, keys = true) {
       if (it.kind === 'terminal') return d.openedCommand(it.terminal)
       // The daemon answers it only to the app's own window here.
       if (it.kind === 'system') {
         // A double click asks twice, and an app started twice may be two windows.
-        const what = `${at.project}\n${it.path}`
+        const what = `${project}\n${it.path}`
         const now = performance.now()
         const twice = handed.what === what && now - handed.at < TWICE
         handed = { what, at: now }
-        return twice ? undefined : openInSystem?.(at.project, it.path)
+        return twice ? undefined : openInSystem?.(project, it.path)
       }
-      // A plugin's page that only previews keeps the keys: the person goes on from file to file there.
-      if (d.project()?.id === at.project) return d.openedFile(it.file.id, at.by === undefined || at.keep !== false)
+      if (d.project()?.id === project) return d.openedFile(it.file.id, keys)
       const { name } = parts(it.file.path)
-      d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === at.project)?.name ?? 'its project'}`)
+      d.notice(`${name} is open in ${d.model().projects.find((p) => p.id === project)?.name ?? 'its project'}`)
     },
     openPath(project, path, line, over = false) {
       this.openFile({ project, path, keep: true, ...(line ? { line } : {}), ...(over ? { place: 'overlay' as const } : {}) }).catch(fail('The file did not open.'))

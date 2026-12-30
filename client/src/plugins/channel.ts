@@ -5,10 +5,11 @@
 //
 // Everything a page sends is checked here, and anything else is dropped: a page is a stranger's code.
 
-import { UPLOAD_FILES_MAX, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { UPLOAD_FILES_MAX, type JsonValue, type Shortcut } from '@agentloft/sdk/protocol.gen.ts'
+import { openInSystem } from '../files/system.ts'
 import { acts, gesture, type Activation } from './gesture.ts'
 import { crossed, hasKeys } from './frameFocus.ts'
-import type { FileAnswer, FileForm, NoteMark, PageBox, Passage, TextPassage } from './pageFile.ts'
+import type { FileAnswer, FileForm, Link, NoteMark, PageBox, Passage, TextPassage } from './pageFile.ts'
 
 /** Where a view is shown, as the page hears it. */
 export interface HostSize {
@@ -38,7 +39,7 @@ export interface Init extends Omit<HostSize, 'kind'> {
   /** The path a page reads and posts its blobs under. */
   blob: string
   /** The file it was opened for, in a file's pane: its name alone, never where it is. */
-  file?: { name: string; line?: number; readOnly: boolean }
+  file?: { name: string; line?: number; readOnly: boolean; kept?: JsonValue }
   /** What showing a file in the system's file manager is called; absent where this window cannot. */
   reveal?: string
   /** The page may ask for an upload here. */
@@ -60,8 +61,8 @@ export type ToPage =
   | { t: 'keys'; app: Shortcut[]; declared: Shortcut[] }
   | { t: 'state'; backend: 'up' | 'down' }
   | { t: 'esc' }
-  /** `paths`: of an upload, where each file is. */
-  | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[] }
+  /** `paths`: of an upload, where each file is. `path`: of a picture that was saved, from its file's folder. */
+  | { t: 'done'; id: number; error?: PageError; paths?: (string | null)[]; path?: string }
   /** How far an upload is, in bytes. */
   | { t: 'progress'; id: number; sent: number; total: number }
   /** Which folder is at this point of the page, for files held over it; without one they are gone. Answered `place`. */
@@ -72,6 +73,9 @@ export type ToPage =
   | { t: 'file'; line: number }
   /** The page's file, as it asked for it. */
   | ({ t: 'read'; id: number } & (Exclude<FileAnswer, { bytes: ArrayBuffer }> | { bytes: ArrayBuffer }))
+  /** A picture near the file, and which files are there: also asked for by the page. */
+  | { t: 'read'; id: number; bytes: ArrayBuffer; type: string }
+  | { t: 'read'; id: number; there: boolean[] }
   /** The page's file has another text now. */
   | { t: 'change'; text: string; at: number }
   /** The bytes of the page's file are others on disk than it read. */
@@ -131,6 +135,14 @@ export type FromPage =
   /** The file is saved now. `asked`: by the person's key; else they left the page. */
   | { t: 'save'; asked: boolean }
   | { t: 'flushed'; id: number }
+  /** What lies near its file (ADR 0079). Answered by a `read`. */
+  | { t: 'picture'; id: number; path: string }
+  | { t: 'hasFiles'; id: number; paths: string[] }
+  /** The person clicked a link, or pasted a picture. One goes with one act of theirs. Answered `done`. */
+  | ({ t: 'follow'; id: number } & Link)
+  | { t: 'addPicture'; id: number; name: string; bytes: ArrayBuffer }
+  /** For the next page of its pane. */
+  | { t: 'keep'; value: JsonValue }
   /** Whether the page marks notes, and tells what is selected. */
   | { t: 'takesNotes'; on: boolean }
   | { t: 'selected'; passage: Passage | TextPassage | null; at: PageBox | null }
@@ -156,6 +168,12 @@ export const MAX_TEXT = 16 * 1024 * 1024
 /** The most files a page may hand over, those included that no upload takes. */
 export const MAX_FILES = 20_000
 const MAX_PATH = 4096
+/** The most paths a page may ask about at once: as many as the daemon answers. */
+export const MAX_PATHS = 200
+/** The biggest picture a page may give to be saved, in bytes: what the daemon takes. */
+export const MAX_PICTURE = 20 * 1024 * 1024
+/** The biggest value kept for the next page, in bytes of JSON. */
+export const MAX_KEPT = 1024
 /** The longest quote of a passage, in characters. */
 export const MAX_QUOTE = 4000
 /** The most notes on one file or item. */
@@ -173,6 +191,24 @@ function shortcut(x: unknown): Shortcut | null {
 
 /** A number a page names its request or effect by: a whole number that fits the wire. */
 const wireId = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 0x7fff_ffff
+
+/** A path or a name as a page gives it. Half a letter, which no name on a disk has, would make the message to the daemon one it
+ * cannot read. */
+const given = (x: unknown): string | null => (typeof x === 'string' && x.length <= MAX_PATH ? x.replace(/\p{Cs}/gu, '\ufffd') : null)
+
+/** `given`, of a path that is only asked about. One too long is nowhere, as the daemon says of it too, and '' stands for it: a
+ * document has such links (a picture written out in one), and the page is answered about the others. */
+const askedAbout = (x: unknown): string | null => (typeof x === 'string' && x.length > MAX_PATH ? '' : given(x))
+
+/** A value as plain JSON, or undefined: not JSON, or too big. */
+function small(x: unknown): JsonValue | undefined {
+  try {
+    const text = JSON.stringify(x) as string | undefined
+    return text !== undefined && utf8.encode(text).length <= MAX_KEPT ? (JSON.parse(text) as JsonValue) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 function passage(x: unknown): Passage | TextPassage | null {
   if (!isObj(x)) return null
@@ -220,6 +256,33 @@ export function readPage(x: unknown): FromPage | null {
       return wireId(x.id) ? { t: 'cancel', id: x.id } : null
     case 'read':
       return wireId(x.id) && (x.form === 'text' || x.form === 'bytes') ? { t: 'read', id: x.id, form: x.form } : null
+    case 'picture': {
+      const path = askedAbout(x.path)
+      return wireId(x.id) && path !== null ? { t: 'picture', id: x.id, path } : null
+    }
+    case 'hasFiles': {
+      if (!wireId(x.id) || !Array.isArray(x.paths) || x.paths.length > MAX_PATHS) return null
+      const paths = (x.paths as unknown[]).map(askedAbout)
+      return paths.every((p) => p !== null) ? { t: 'hasFiles', id: x.id, paths } : null
+    }
+    case 'follow': {
+      if (!wireId(x.id)) return null
+      const path = given(x.path)
+      const { id, line, split } = x
+      if (path === null || (line !== undefined && !(wireId(line) && line > 0)) || (split !== undefined && typeof split !== 'boolean')) return { t: 'refused', id, error: { code: 'badParams' } }
+      return { t: 'follow', id, path, ...(line === undefined ? {} : { line }), ...(split ? { split } : {}) }
+    }
+    case 'addPicture': {
+      if (!wireId(x.id)) return null
+      const name = given(x.name)
+      if (name === null || !(x.bytes instanceof ArrayBuffer) || x.bytes.byteLength === 0) return { t: 'refused', id: x.id, error: { code: 'badParams' } }
+      if (x.bytes.byteLength > MAX_PICTURE) return { t: 'refused', id: x.id, error: { code: 'limited', reason: 'tooBig' } }
+      return { t: 'addPicture', id: x.id, name, bytes: x.bytes }
+    }
+    case 'keep': {
+      const value = small(x.value)
+      return value === undefined ? null : { t: 'keep', value }
+    }
     case 'edited':
       return typeof x.text === 'string' && x.text.length <= MAX_TEXT && wireId(x.at) ? { t: 'edited', text: x.text, at: x.at } : null
     case 'save':
@@ -327,7 +390,10 @@ export interface ChannelOptions {
   /** The page's first state, read when the port is handed over (the size and theme of that moment). */
   init: () => Init
   /** A checked message from the page, stamped with the client's own reading of the person's activation; `act`: which act of
-   * theirs a message for the backend belongs to. */
+   * theirs a message for the backend belongs to. Of a link, a picture to save and an upload `gesture` says that an act of the
+   * person's in this page goes with it, which no other of these has had, and for the first two no link in the browser (`open`). A
+   * message to the backend takes nothing from them: a page may send one with every key, and what its backend does with the act is
+   * the daemon's to allow. */
   onMessage: (m: FromPage, gesture: boolean, act?: number) => void
   /** The frame loaded a second time: the page went to another address. */
   onLeft: () => void
@@ -421,6 +487,17 @@ export function openChannel(o: ChannelOptions): Channel {
         const chosen = performance.now() < picking
         picking = -Infinity
         return o.onMessage(msg, chosen || acts.take(active))
+      }
+      if (msg.t === 'follow' || msg.t === 'addPicture') {
+        // A file the link leads to may go to the system's app, whose door asks the browser for the act too.
+        const take = (now: boolean) => acts.follow(now, msg.t === 'follow' && openInSystem !== null)
+        // Never for a page that has not the keys: the act was another's, wherever it was.
+        if (focused() && take(gesture(o.activation))) return o.onMessage(msg, true)
+        return hold(at, () => o.onMessage(msg, known(at) && take(true)))
+      }
+      if (here && msg.t === 'act' && msg.act.kind === 'open') {
+        const { act, good } = acts.opens(active)
+        return act === undefined ? o.onMessage(msg, good) : o.onMessage(msg, good, act)
       }
       const effect = msg.t === 'act' && msg.act.kind !== 'sendToAgent'
       const act = !here ? undefined : msg.t === 'msg' ? acts.of(active, o.clickEnds?.()) : effect ? acts.of(active) : undefined

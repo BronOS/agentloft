@@ -2,6 +2,7 @@
 // "bytes" alone, and hands over what the person typed; which file that is, and how it is read and saved, stays with the
 // window.
 
+import type { JsonValue } from '@agentloft/sdk/protocol.gen.ts'
 import type { PageError } from './channel.ts'
 
 export type FileForm = 'text' | 'bytes'
@@ -78,6 +79,27 @@ export interface PageNotes<P = Passage> {
 /** Takes the notes on what a view's page shows, for as long as the page lives. */
 export type TakesNotes = (page: NotesPage<TextPassage>) => PageNotes<TextPassage>
 
+/** A link that the person followed in a page, checked. */
+export interface Link {
+  /** From the file's folder, or from the project's with a `/` in front; or a web address. */
+  path: string
+  line?: number
+  split?: boolean
+}
+
+/** What a page may have of what lies near its file (ADR 0079), and the little it keeps for the next page. The answers say no
+ * more than the page may hear: of a file that is not there, one word whatever the reason. */
+export interface PageNear {
+  picture(path: string, signal: AbortSignal): Promise<{ bytes: ArrayBuffer; type: string } | { error: PageError }>
+  hasFiles(paths: string[], signal: AbortSignal): Promise<{ there: boolean[] } | { error: PageError }>
+  /** Only for the person's own act, one for one. When `signal` ends it, no question stays open. Null: it is open. */
+  follow(link: Link, signal: AbortSignal): Promise<PageError | null>
+  /** `acted`: with an act of the person's that nothing else came of; else they are asked. */
+  addPicture(name: string, bytes: ArrayBuffer, acted: boolean, signal: AbortSignal): Promise<{ path: string } | { error: PageError }>
+  kept(): JsonValue | undefined
+  keep(value: JsonValue): void
+}
+
 export interface PageFile {
   /** The pane's generation it belongs to: a view of another one never gets it. */
   readonly generation: number
@@ -89,6 +111,7 @@ export interface PageFile {
   read(form: FileForm, signal: AbortSignal): Promise<FileAnswer>
   /** A page of its opener is there, the only way in for typed text. */
   open?(page: PageSide): PageEdits
+  readonly near?: PageNear
   /** A page of it is there, and may mark the person's notes. */
   notes?(page: NotesPage): PageNotes
   /** Its page is on show. */

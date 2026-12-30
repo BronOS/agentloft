@@ -13,6 +13,8 @@ export const ACTIVE_MS = 5000
 
 /** For how long after an act in a page something may still come of it from its backend: as long as a click may be handed on (ADR 0063). */
 const COMES_MS = 2000
+/** How soon after the keys went to a page an act from before is used up, where that cannot be at once. */
+const SETTLES_MS = 500
 
 /**
  * The person's acts in this window's pages, counted. One act is good for one thing (one file, one question), however many
@@ -33,6 +35,16 @@ export class Acts {
   #own = false
   /** When that was. */
   #ownAt = -Infinity
+  /** The last act that a page asked for a link in the browser with, and when. */
+  #opened = 0
+  #openedAt = -Infinity
+  /** The last act before this window gave a page the keys: no link is followed for it, nor for an older one. `#goneWas`: the one of
+   * the time before. */
+  #gone = 0
+  #goneWas = 0
+  /** Since when a page has the keys while the browser still speaks of what the person did before; null: it does not. */
+  #gaveAt: number | null = null
+  #settles: ReturnType<typeof setTimeout> | undefined
   readonly #nav: Activation | undefined
 
   constructor(nav?: Activation) {
@@ -81,13 +93,70 @@ export class Acts {
     return this.#n
   }
 
-  /** The person's last act, for something this window does by itself: true once for each act. */
-  take(active: boolean, now = performance.now()): boolean {
+  /** The person's last act, for something this window does by itself: true once for each act. `asks`: what comes of it asks the
+   * browser for the act as well, so its word is left for that; whoever does it calls `spend` after. */
+  take(active: boolean, now = performance.now(), asks = false): boolean {
     const n = this.of(active, false, now)
     if (n === undefined || n === this.#taken) return false
     this.#taken = n
-    this.spend()
+    if (!asks) this.spend()
     return true
+  }
+
+  /** The act a page's ask for a link in the browser goes with; `good`: a link followed in the page has not had it. */
+  opens(active: boolean, now = performance.now()): { act: number | undefined; good: boolean } {
+    const act = this.of(active, false, now)
+    const good = active && act !== this.#taken
+    if (good) [this.#opened, this.#openedAt] = [act!, now]
+    return { act, good }
+  }
+
+  /** `take` for a link followed in a page, or a picture saved for it: only for an act made in a page since it has the keys, and
+   * for none that the page asked for a link in the browser with. */
+  follow(active: boolean, asks = false, now = performance.now()): boolean {
+    if (this.#gaveAt !== null) return false
+    const n = this.#count(active, now)
+    if (n === undefined || n <= this.#gone || (n === this.#opened && now - this.#openedAt <= COMES_MS)) return false
+    return this.take(active, now, asks)
+  }
+
+  /**
+   * This window gives a page the keys. The browser goes on to speak of the person's act that brought them, a click on a tab, for
+   * seconds, and it is none in that page. Used up at once (`now`), so that their next click there counts at once; or a moment later,
+   * where the act may still be of use: a press in the page that had the keys, or an answer in a dialog that opens something. Until
+   * then no page follows a link. `has`: whether the page has the keys still.
+   */
+  gave(atOnce: boolean, has: () => boolean): void {
+    clearTimeout(this.#settles)
+    this.#goneWas = this.#gone
+    this.#gone = this.#n
+    this.#gaveAt = null
+    if (atOnce && !this.waits()) this.spend()
+    if (!gesture(this.#nav)) return
+    this.#gaveAt = performance.now()
+    const settle = () => {
+      if (this.#gaveAt === null) return
+      const now = performance.now()
+      if (!gesture(this.#nav) || now - this.#gaveAt > ACTIVE_MS) return this.#settled()
+      // Not what the person does elsewhere by now, nor what a page is busy with.
+      if (has() && !this.waits(now) && now - this.#at > SETTLES_MS) this.spend()
+      if (this.#gaveAt !== null) this.#settles = setTimeout(settle, SETTLES_MS)
+    }
+    this.#settles = setTimeout(settle, SETTLES_MS)
+  }
+
+  /** The keys go back to the page that `gave` took them from: the person pressed there. */
+  gaveBack(): void {
+    clearTimeout(this.#settles)
+    this.#gaveAt = null
+    this.#gone = this.#goneWas
+  }
+
+  /** Whatever a page counted since is of the act from before. */
+  #settled(): void {
+    if (this.#gaveAt === null) return
+    this.#gaveAt = null
+    this.#gone = this.#n
   }
 
   /** Something came of the last act. Not to be said before that is done: the system's own doors (a link, the desktop app) ask
@@ -111,6 +180,7 @@ export class Acts {
       // Not active, or no such call.
     }
     this.#spent = !gesture(this.#nav)
+    if (this.#spent) this.#settled()
   }
 }
 

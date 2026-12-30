@@ -9,7 +9,7 @@ import { parts } from './names.ts'
 export type Choice = 'skip' | 'replace' | 'both'
 
 /** Calls `end` once `signal` aborts: nobody waits for the answer any more. */
-function useEnd(signal: AbortSignal, end: () => void): void {
+export function useEnd(signal: AbortSignal, end: () => void): void {
   useEffect(() => {
     if (signal.aborted) return end()
     signal.addEventListener('abort', end)

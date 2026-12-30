@@ -261,6 +261,47 @@ export interface OpenFile {
      * person can still say something about the whole file.
      */
     takeNotes(page: NoteTaker): NoteReports;
+    /**
+     * A picture that lies near the file, for an `<img>` by `URL.createObjectURL`: PNG, JPEG, GIF, WebP, AVIF or SVG, of at most
+     * 20 MiB. `path` is from the file's folder, or from the project's with a `/` in front. agentloft finds it, and your plugin
+     * needs no right for it. Rejects with `notFound` as the reason when there is none, and the same when it is no picture, too big
+     * or not the project's to show. Many at once wait for each other, so it has 60 s by default, which is also the most.
+     */
+    picture(path: string, options?: CallOptions): Promise<Blob>;
+    /**
+     * Which of these files are there, in their order, so that a link to none can look different: paths as in `picture`, at most
+     * 200 at once (`badParams` past it). A folder is no file, and one that may not be shown is not there. Ask about all the
+     * links together: a page may ask ten times at once, and then twice a second (more of them wait).
+     */
+    hasFiles(paths: readonly string[], options?: CallOptions): Promise<boolean[]>;
+    /**
+     * Opens a file that this one links to (paths as in `picture`), in what the person has for its kind: your own plugin gets it
+     * only for a kind its manifest names, never by `*`. An `http` or `https` address opens as a page of agentloft's Browser. Call
+     * it right after the person's click, once for each click: else it rejects with `noGesture` as the reason. When the file is not
+     * there, agentloft offers to make it if your opener has `write`; rejects with `notFound` when it stays so.
+     */
+    openLink(path: string, options?: LinkOptions): Promise<void>;
+    /**
+     * Saves a picture that the person pasted or dropped into the folder `images` beside the file, and resolves to its path from the
+     * file's folder (`images/shot.png`), for the link you write. For an opener with `write`, and a file of the project. PNG, JPEG,
+     * GIF, WebP or AVIF by its bytes, at most 20 MiB. Of `name` the last part counts, with the ending of what the picture is; a name
+     * that is taken gets a number. One picture goes with one act of the person's: for more, and where agentloft saw none, it asks
+     * them first, and it rejects with `cancelled` when they say no. At most four at once (`limited` past it).
+     */
+    savePicture(bytes: Uint8Array, name: string): Promise<string>;
+    /**
+     * What an earlier page of this very pane gave `keep`, `undefined` when none did: a page is loaded anew when the connection
+     * comes back, and has no storage of its own. It lives in this window for as long as the pane shows this file.
+     */
+    readonly kept: Json | undefined;
+    /** Keeps a small value for `kept`, such as how the file is shown: at most 1 KiB as JSON (`limited` past it). */
+    keep(value: Json): void;
+}
+export interface LinkOptions {
+    /** Shows the file at this line, from 1. */
+    readonly line?: number;
+    /** Beside this file, where a split can be; else in a tab like any other. */
+    readonly split?: boolean;
 }
 /**
  * The page's side of its view. Read `host`, `size`, `params`, `from` and `theme` after `await view.ready`; posts

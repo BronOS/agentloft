@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { acts } from './gesture.ts'
 import { crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
@@ -26,6 +27,69 @@ function pageTakesFocus() {
 }
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+
+describe('the act that brought a page the keys is none in that page', () => {
+  const word = { isActive: false }
+  beforeEach(() => {
+    vi.useRealTimers()
+    frame.setAttribute('sandbox', 'allow-scripts')
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+    HTMLInputElement.prototype.showPicker = () => void (word.isActive = false)
+  })
+  afterEach(() => {
+    word.isActive = false
+    acts.spend()
+    Reflect.deleteProperty(navigator, 'userActivation')
+    Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
+  })
+  const follow = () => acts.follow(word.isActive)
+  /** What the page is told of its focus, and asks for at once. */
+  const asOnFocus = (move: () => void) => {
+    const got: boolean[] = []
+    const ask = () => void (document.activeElement === frame && got.push(follow()))
+    frame.addEventListener('focus', ask)
+    word.isActive = true
+    move()
+    frame.removeEventListener('focus', ask)
+    return [...got, follow()]
+  }
+
+  it('a click on its tab, a dialog that closes, or Tab', () => {
+    expect(asOnFocus(() => giveFrameFocus(frame))).toEqual([false, false])
+    word.isActive = true
+    expect(follow(), 'the next click').toBe(true)
+    term.focus()
+    expect(asOnFocus(() => frame.focus()).at(-1)).toBe(false)
+    acts.spend()
+    term.focus()
+    word.isActive = true
+    term.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    // As browsers do it: the element is the active one, and this window hears of it only by its own blur.
+    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(frame)
+    window.dispatchEvent(new FocusEvent('blur'))
+    expect([word.isActive, follow()]).toEqual([false, false])
+    vi.restoreAllMocks()
+  })
+
+  it('keys given a second time take nothing from a click made there since', () => {
+    giveFrameFocus(frame)
+    word.isActive = true
+    giveFrameFocus(frame)
+    expect(follow()).toBe(true)
+  })
+
+  it('a press in the page that had them, on its way still, counts there once the keys are back', () => {
+    const tree = document.createElement('iframe')
+    frame.before(tree)
+    giveFrameFocus(tree)
+    over(tree)
+    word.isActive = true
+    giveFrameFocus(frame)
+    expect(follow()).toBe(false)
+    expect(crossed(tree, performance.now())).toBe(true)
+    expect(follow()).toBe(true)
+  })
+})
 
 describe('whose click it is', () => {
   it('in a browser that stays on the frame it was told to focus, the page’s word and the pointer say it', () => {

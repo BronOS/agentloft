@@ -235,15 +235,17 @@ const goes = (kind: 'dir' | 'file' | 'link', files = 0, more = false) => whatGoe
 
 describe('the question about the Trash', () => {
   const ASK = { ask: 5, plugin: 'dev.x.tree', path: 'src/deep/no\u202Etes.md', kind: 'file', files: 0, more: false } as const
-  const trash = (over = {}) => {
+  const trash = async (over = {}) => {
     const said: boolean[] = []
     act(() => askDialog({ kind: 'trash', ask: { ...ASK, ...over }, answer: (yes) => void said.push(yes) }))
+    // A file of its own, fetched when it is first asked for.
+    await screen.findByRole('dialog', { name: /to the Trash\?$/ })
     return said
   }
 
-  it('names the file, its folder and who asks, and Cancel has the keys', { timeout: 2000 }, () => {
+  it('names the file, its folder and who asks, and Cancel has the keys', { timeout: 2000 }, async () => {
     asked()
-    const said = trash()
+    const said = await trash()
     expect(trashDialog()?.textContent).toContain('It is in src/deep/')
     expect(trashDialog()?.textContent).toContain('dev.x.tree asked for this.')
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
@@ -252,36 +254,36 @@ describe('the question about the Trash', () => {
     expect(trashDialog()).toBeNull()
   })
 
-  it('names what goes as the disk has it, however long its folder', { timeout: 2000 }, () => {
+  it('names what goes as the disk has it, however long its folder', { timeout: 2000 }, async () => {
     asked()
-    trash({ path: `${'very/long/'.repeat(80)}two  spaces.md` })
+    await trash({ path: `${'very/long/'.repeat(80)}two  spaces.md` })
     expect(screen.getByRole('dialog').querySelector('h1')?.textContent).toBe('Move two  spaces.md to the Trash?')
     expect(screen.getByRole('dialog').textContent).toMatch(/It is in ….*long\/very\/long\//)
     act(() => endTrashQuestion(5))
     const long = `${'n'.repeat(251)}.md`
-    trash({ path: `src/${long}` })
+    await trash({ path: `src/${long}` })
     expect(screen.getByRole('dialog').querySelector('h1')?.textContent).toBe(`Move ${long} to the Trash?`)
   })
 
-  it('says which folder it is in, when that is not this project', { timeout: 2000 }, () => {
+  it('says which folder it is in, when that is not this project', { timeout: 2000 }, async () => {
     asked()
-    trash({ project: 'p1' })
+    await trash({ project: 'p1' })
     expect(screen.getByRole('dialog').textContent).toContain('It is in src/deep/')
     expect(screen.getByRole('dialog').textContent).not.toContain('not in this one')
     act(() => endTrashQuestion(5))
-    trash({ project: 'p2' })
+    await trash({ project: 'p2' })
     expect(screen.getByRole('dialog').textContent).toContain('It is in src/deep/ in another project, not in this one')
     act(() => endTrashQuestion(5))
-    trash({ path: 'a.md', folder: '/home/me/Notes' })
+    await trash({ path: 'a.md', folder: '/home/me/Notes' })
     expect(screen.getByRole('dialog').textContent).toContain('It is in /home/me/Notes/')
   })
 
-  it('another dialog in its place is a no, and so is its end', { timeout: 2000 }, () => {
+  it('another dialog in its place is a no, and so is its end', { timeout: 2000 }, async () => {
     asked()
-    const said = trash()
+    const said = await trash()
     act(() => askDialog({ kind: 'closeView', placement: 7, ask: 3 }))
     expect(said).toEqual([false])
-    const again = trash()
+    const again = await trash()
     act(() => endTrashQuestion(4))
     expect(trashDialog()).toBeTruthy()
     act(() => endTrashQuestion(5))
