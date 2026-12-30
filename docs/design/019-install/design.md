@@ -35,7 +35,7 @@ package. Another is downloaded from `releases/download/v<version>/` into the app
 use. In a build from this repository the folder is `target/dist`; `AGENTLOFT_PACKAGES` and `AGENTLOFT_RELEASES` name
 others, never in a packed app.
 
-`.github/workflows/release.yml` makes a **draft** release from a `v*` tag. Publishing it is done by hand.
+`.github/workflows/release.yml` makes a **draft** release of the Linux packages from a `v*` tag; the Mac's are made on the owner's Mac (`docs/releasing.md`). Publishing it is done by hand.
 
 ## What the page shows
 

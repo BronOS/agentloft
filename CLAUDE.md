@@ -211,14 +211,13 @@ design system, the v1 findings), and every Step 3 screen follows it.
   step that signs Codex in through a link to `~/.codex/auth.json` (your own `codex` may need `codex login` after it).
 - `scripts/build-release --container` (after `pnpm -C client build`): the package a server or the app installs, built in an
   old Linux (ADR 0050), into `target/dist/`; on a Mac without `--container`. `scripts/check-release <package>` starts it
-  on this system, or on another in a container. `.github/workflows/release.yml` does both for the three platforms, by
-  hand or for a `v*` tag, which also makes a draft release; publishing it is by hand. The tag, `daemon/Cargo.toml` and
+  on this system, or on another in a container. `.github/workflows/release.yml` does both for Linux, by
+  hand or for a `v*` tag, which also makes a draft release; the Mac's half is signed on the owner's Mac (`docs/releasing.md`). The tag, `daemon/Cargo.toml` and
   `desktop/package.json` have the same version.
 - Pictures of the bundled plugins, after their look changed: `scripts/render-plugin-cards`, and
   `pnpm -C client exec playwright test -c e2e/screenshots` (build the client and the daemon first).
 - `scripts/build-app` (after `build-release`): the desktop app, packed with that release inside (ADR 0052), into
-  `target/app/`; `--dir` only unpacked. `scripts/check-app <app>` opens it on throwaway data. The release job makes the
-  Mac's `.dmg`; `scripts/render-cask` prints the Homebrew cask.
+  `target/app/`; `--dir` only unpacked. `scripts/check-app <app>` opens it on throwaway data. The Mac's `.dmg` is made by hand; `scripts/render-cask` prints the Homebrew cask.
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
   the Mac before work goes into main.
 - `pnpm -C desktop typecheck`, `pnpm -C desktop test`, `pnpm -C desktop e2e` (build the daemon and `aloft` first;
