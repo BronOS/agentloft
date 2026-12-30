@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-30, 0.11.2: updates of plugins, and what tabs may ask macOS for)
+# Handoff: what is next (2026-12-30, 0.11.3: the app downloads the package for a server)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -16,6 +16,11 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin, the first one built on `view.file` and `editor.js`. The plugin API stays unfrozen until it works.
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.11.3: the app downloads the package for a server
+
+Installing on a Linux server over SSH failed at its first step in every release before: the app refused its own download. The owner connects
+his Omarchy VM next; a whole install there is not verified yet.
 
 ## 0.11.2: updates of plugins, and what tabs may ask macOS for
 
