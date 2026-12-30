@@ -1228,6 +1228,45 @@ max: number,
  */
 save: number, };
 
+export type FilesBesideParams = { file: FileId, 
+/**
+ * As in `files.read`.
+ */
+generation: number, 
+/**
+ * At most [`BESIDE_MAX`], each from the folder of the pane's file, or from the project's with a `/` in front.
+ */
+paths: Array<string>, };
+
+export type FilesBesideResult = { 
+/**
+ * For each, in order: whether a file is there that the project may show. A folder is none, and what lies where the
+ * person allowed nothing is not told apart from what is not there.
+ */
+there: Array<boolean>, };
+
+export type FilesPictureParams = { file: FileId, 
+/**
+ * As in `files.read`.
+ */
+generation: number, 
+/**
+ * As one of [`FilesBesideParams::paths`].
+ */
+path: string, };
+
+export type FilePictureType = "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/avif" | "image/svg+xml";
+
+export type FilesPictureResult = { 
+/**
+ * As [`FileBytes::token`].
+ */
+token: string, 
+/**
+ * How many bytes come.
+ */
+length: number, type: FilePictureType, };
+
 export type FileSaved = { 
 /**
  * The file's now: what the next save is based on.
@@ -3834,6 +3873,10 @@ export type Methods = {
   "files.read": { params: FilesReadParams; result: FilesReadResult };
   /** Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). Requires `file.use`. */
   "files.save": { params: FilesSaveParams; result: FilesSaveResult };
+  /** Which of these paths, as an open file would link to them, are files that the project may show. Nothing is opened, and no folder is asked about. Requires `file.use`. */
+  "files.beside": { params: FilesBesideParams; result: FilesBesideResult };
+  /** A token for the bytes of a picture near an open file, of at most 20 MiB. `notFound` for all else: nothing there, not allowed, no picture, too big. Requires `file.use`. */
+  "files.picture": { params: FilesPictureParams; result: FilesPictureResult };
   /** The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. Requires `file.use`. */
   "files.view": { params: FilesViewParams; result: FilesViewResult };
   /** What a file can be opened with now, for "Open with...". Requires `file.use`. */

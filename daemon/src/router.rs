@@ -673,6 +673,8 @@ mod tests {
             "files.startCopy" => json!({"upload": 1, "skip": [], "replace": []}),
             "trash.answer" => json!({"ask": 1, "trash": true}),
             "files.save" => json!({"file": 1, "generation": 1, "revision": "x"}),
+            "files.beside" => json!({"file": 1, "generation": 1, "paths": ["a"]}),
+            "files.picture" => json!({"file": 1, "generation": 1, "path": "a"}),
             "files.place" => json!({"file": 1, "generation": 1, "place": "tab"}),
             "room.messages" | "room.docs" | "room.pause" | "room.resume" | "room.end" | "room.delete" | "room.show"
             | "room.hide" => json!({"room": 1}),

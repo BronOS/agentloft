@@ -78,7 +78,7 @@ may do comes from the pane's opener, never from a right in the manifest:
 - `files.make { file, generation, path }` → an empty file, made only when nothing has its name.
 - `files.addPicture { file, generation, name, size }` → a token for the bytes; the name it got comes with their answer.
 - One function finds a path from a pane's file: joined as text with the file's folder (`/` in front: the project's), `..` taken away as text, a
-  path that climbs out of the project refused; then the disk's links are followed and the end must lie in the project or an allowed folder,
+  path that climbs out of the project (or of the file's allowed folder) refused; then the disk's links are followed and the end must lie in the project or an allowed folder,
   with never a question. Regular files only.
 - A picture: PNG, JPEG, GIF, WebP, AVIF by their first bytes, SVG by the real file's ending `.svg`; at most 20 MiB. What a link on
   the disk leads to is what counts, so `x.png` that leads to `.env` is refused.
@@ -100,16 +100,16 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
 - Modify: `protocol/src/methods/{files,mod}.rs`, `daemon/src/files/mod.rs`, `daemon/src/handlers/files.rs`,
   `daemon/src/transfers/read.rs`, `daemon/src/router.rs`, `daemon/tests/agent_grant.rs`, generated files
 
-- [ ] tests of the refusals first: `../` out of the project, `link/../x`, an absolute path on the disk, a link on the disk that leads out,
+- [x] tests of the refusals first: `../` out of the project, `link/../x`, an absolute path on the disk, a link on the disk that leads out,
       `x.png` that leads to `.env`, a text named `.png`, a folder, a picture over 20 MiB, an older `generation`, a file a plugin keeps
       itself, a guest, an agent, the local shell, a plugin's backend; "not there" and "not allowed" answer the same
-- [ ] the ADR: what a page may reach, why from its opener and not from a right; what it can learn (which names exist, near 200 at a time)
+- [x] the ADR: what a page may reach, why from its opener and not from a right; what it can learn (which names exist, near 200 at a time)
       and that a plugin with a right to the net could pass that on; `images/` is core's; ⌘B; the alternatives
-- [ ] the one function that finds a path, in `files/beside.rs`, blocking work on the disk's thread as the others
-- [ ] `files.beside`, with a limit of calls per pane, and `files.picture`
-- [ ] tests of what works: beside, `../`, from the project's folder, in an allowed folder, a name with spaces and accents
-- [ ] a property test: nothing resolves outside the project and the allowed folders
-- [ ] `cargo test` for the daemon's files and the router, clippy, fmt; green before task 2
+- [x] the one function that finds a path, in `files/beside.rs`, blocking work on the disk's thread as the others
+- [x] `files.beside`, with a limit of calls per pane, and `files.picture`
+- [x] tests of what works: beside, `../`, from the project's folder, in an allowed folder, a name with spaces and accents
+- [x] a property test: nothing resolves outside the project and the allowed folders
+- [x] `cargo test` for the daemon's files and the router, clippy, fmt; green before task 2
 
 ### Task 2: The daemon follows a link, makes a file and takes a picture [model: opus]
 
@@ -139,6 +139,7 @@ whole name (`.md`), never by `*`, and never for a name that can make something r
 - [ ] tests of the refusals first: `openLink` without the person's click, from a page in the background, twice for one click (`acts.take`); more
       than 200 paths; a message with a bad shape; a read-only file
 - [ ] `picture` and `hasFiles`; reads end with their page, as `text` and `bytes` do
+- [ ] ➕ the window fetches fewer than 8 pictures at once and asks again after a 429: it has 8 places for pictures' bytes on their way
 - [ ] `openLink`; not there: core's dialog "There is no `docs/x.md`. Make it?" only when it can be made, else a notice in words
 - [ ] `openLink` with an `http(s)` address: a page of the Browser (`browser.open`), beside the file with `split`; no other scheme
 - [ ] `kept` and `keep`: in the window's memory, by pane and generation, gone with the pane; over 1 KiB refused

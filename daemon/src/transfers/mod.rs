@@ -1,6 +1,6 @@
-//! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes with
-//! it: `GET /d/<token>` for a file open in a project or a download, `PUT /u/<token>` for the text of a save or a piece of
-//! an upload. A plugin's picture (ADR 0074) goes by `/d/` as well.
+//! Files' bytes over HTTP (ADRs 0014, 0058): a window asks for a token on its socket, and fetches or sends the bytes
+//! with it: `GET /d/<token>` for a file open in a project, a picture near it or a download, `PUT /u/<token>` for the
+//! text of a save or a piece of an upload. A plugin's picture (ADR 0074) goes by `/d/` as well.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -9,6 +9,7 @@ use agentloft_protocol::{Capability, FileId, FileInfo, FileSaved, Target, WireEr
 use tokio::time::Instant;
 
 use crate::auth::front_door::Place;
+use crate::files::allowed::Spot;
 use crate::files::watch::Watching;
 use crate::outbox::Outbox;
 use crate::plugins::pictures::PictureFile;
@@ -45,6 +46,8 @@ pub struct Transfers {
     temps: Arc<dyn SaveTemps>,
     pub watching: Watching,
     reads: Tokens<Reading>,
+    /// Pictures near open files: a page that shows many leaves the other files' reads their places.
+    near: Tokens<Reading>,
     writes: Tokens<Writing>,
     own_reads: Tokens<OwnReading>,
     own_writes: Tokens<OwnWriting>,
@@ -73,6 +76,7 @@ impl Transfers {
             temps,
             watching,
             reads: Tokens::default(),
+            near: Tokens::default(),
             writes: Tokens::default(),
             own_reads: Tokens::at_most(own::READS),
             own_writes: Tokens::default(),
@@ -88,6 +92,21 @@ impl Transfers {
     /// A token for `reading`, for the caller on `connection`.
     pub fn offer(&self, connection: ConnectionId, outbox: &Outbox, reading: Reading) -> Result<String, WireError> {
         self.reads.mint(connection, outbox, reading, Instant::now())
+    }
+
+    /// Whether the window on `connection` may be given one more picture near an open file.
+    pub fn room_near(&self, connection: ConnectionId) -> Result<(), WireError> {
+        self.near.room(connection, Instant::now())
+    }
+
+    /// [`Transfers::offer`], of a picture near an open file.
+    pub fn offer_near(&self, at: ConnectionId, outbox: &Outbox, picture: Reading) -> Result<String, WireError> {
+        self.near.mint(at, outbox, picture, Instant::now())
+    }
+
+    /// The tokens for pictures near the files of `panes` die, but those for which `still` holds.
+    pub fn end_near(&self, panes: &[FileId], still: impl Fn(&Spot) -> bool) {
+        self.near.end(|r| panes.contains(&r.file) && !still(&r.spot));
     }
 
     /// A token for `writing`, for the caller on `connection`.
@@ -131,10 +150,12 @@ impl Transfers {
         shown && !outbox.is_closed() && outbox.may(Capability::FileUse, &Target::File(file))
     }
 
-    /// Spends a token for reading brought from `place`.
-    pub fn take(&self, token: &str, place: Place) -> Option<Held<Reading>> {
-        let held = self.reads.take(token, place, Instant::now())?;
-        self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path).then_some(held)
+    /// Spends a token for reading brought from `place`; `true` with that of a picture near an open file.
+    pub fn take(&self, token: &str, place: Place) -> Option<(Held<Reading>, bool)> {
+        let now = Instant::now();
+        let file = self.reads.take(token, place, now).map(|held| (held, false));
+        let (held, near) = file.or_else(|| self.near.take(token, place, now).map(|held| (held, true)))?;
+        self.stands(&held.outbox, held.of.file, held.of.generation, &held.of.path).then_some((held, near))
     }
 
     /// Spends a token for writing brought from `place`.
@@ -174,6 +195,7 @@ impl Transfers {
 
     pub fn disconnected(&self, connection: ConnectionId) {
         self.reads.forget(connection);
+        self.near.forget(connection);
         self.writes.forget(connection);
         self.own_reads.forget(connection);
         self.own_writes.forget(connection);

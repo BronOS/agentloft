@@ -186,6 +186,8 @@ fn aimed_elsewhere(w: &World, method: &str) -> Value {
         "files.copy" => json!({"project": a, "folder": "", "paths": ["/tmp/a"]}),
         "files.startCopy" => json!({"upload": 1, "skip": [], "replace": []}),
         "files.save" => json!({"file": w.file, "generation": 1, "revision": "x"}),
+        "files.beside" => json!({"file": w.file, "generation": 1, "paths": ["a"]}),
+        "files.picture" => json!({"file": w.file, "generation": 1, "path": "a"}),
         "files.place" => json!({"file": w.file, "generation": 1, "place": "tab"}),
         "project.add" => json!({"folder": "/"}),
         "folders.list" => json!({"path": "/"}),

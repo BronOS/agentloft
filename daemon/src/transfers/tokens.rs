@@ -57,15 +57,25 @@ impl<T> Tokens<T> {
     /// A new token for `of`, for the caller on `connection`.
     pub fn mint(&self, connection: ConnectionId, outbox: &Outbox, of: T, now: Instant) -> Result<String, WireError> {
         let mut held = self.lock();
+        self.room_in(&mut held, connection, now)?;
+        let secret = Secret::mint().map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
+        held.insert(secret.hash(), Held { connection, outbox: outbox.clone(), of, until: now + TTL });
+        Ok(secret.text().to_string())
+    }
+
+    /// Whether `connection` may have one more now: asked before the work a token would be for.
+    pub fn room(&self, connection: ConnectionId, now: Instant) -> Result<(), WireError> {
+        self.room_in(&mut self.lock(), connection, now)
+    }
+
+    fn room_in(&self, held: &mut HashMap<[u8; 32], Held<T>>, at: ConnectionId, now: Instant) -> Result<(), WireError> {
         held.retain(|_, h| h.until > now && !h.outbox.is_closed());
-        if held.values().filter(|h| h.connection == connection).count() >= self.most {
+        if held.values().filter(|h| h.connection == at).count() >= self.most {
             let mut e = WireError::new(ErrorCode::Limited, "too many files are being read or saved at once");
             e.retry_ms = Some(1000);
             return Err(e);
         }
-        let secret = Secret::mint().map_err(|e| WireError::new(ErrorCode::Failed, e.to_string()))?;
-        held.insert(secret.hash(), Held { connection, outbox: outbox.clone(), of, until: now + TTL });
-        Ok(secret.text().to_string())
+        Ok(())
     }
 
     /// Spends a token: what it is for, once. `None` for an unknown, used or late one, for one whose connection ended,
@@ -184,6 +194,8 @@ mod tests {
             tokens.mint(ME, &out, (), now).unwrap();
         }
         assert_eq!(tokens.mint(ME, &out, (), now).unwrap_err().code, ErrorCode::Limited);
+        assert_eq!(tokens.room(ME, now).unwrap_err().code, ErrorCode::Limited);
+        assert!(tokens.room(ConnectionId(2), now).is_ok() && tokens.room(ME, now + TTL).is_ok());
         assert!(tokens.mint(ConnectionId(2), &out, (), now).is_ok(), "another's are its own");
         assert!(tokens.mint(ME, &out, (), now + TTL).is_ok(), "late ones do not count");
     }

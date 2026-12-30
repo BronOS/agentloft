@@ -185,6 +185,8 @@ pub struct State {
     sizeless: Mutex<HashSet<TerminalId>>,
     /// An agent's `overlay.open` and `frame.set` calls, per calling terminal (`crate::handlers::overlay`). A leaf lock.
     pub(crate) agent_rates: Mutex<HashMap<(TerminalId, &'static str), crate::handlers::overlay::Bucket>>,
+    /// What open files' pages ask about the files near theirs, per pane (`crate::files::beside`). A leaf lock.
+    pub(crate) near: crate::files::beside::Turns,
     /// The projects where an owner connection watches a terminal.
     shown: Arc<crate::viewers::ShownProjects>,
 }
@@ -452,6 +454,7 @@ impl State {
             setters: Setters::default(),
             sizeless: Mutex::default(),
             agent_rates: Mutex::default(),
+            near: Default::default(),
             shown: crate::viewers::ShownProjects::new(),
         }
     }

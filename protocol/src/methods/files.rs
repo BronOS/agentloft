@@ -1,7 +1,7 @@
 //! `files.*`: the files a project has open (ADR 0055). A file is a leaf of the layout, moved with `layout.move`; its
 //! content changes in place under one id. The daemon keeps which file a pane shows and what opens it. A file's bytes go
-//! over HTTP: `files.read` answers a token, and `GET /d/<token>` the bytes; `files.save` and `files.uploadFile` answer one
-//! for `PUT /u/<token>` (ADR 0058).
+//! over HTTP: `files.read` and `files.picture` answer a token, and `GET /d/<token>` the bytes; `files.save` and
+//! `files.uploadFile` answer one for `PUT /u/<token>` (ADR 0058).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -508,6 +508,92 @@ impl Method for FilesClose {
     type Params = FilesCloseParams;
     type Result = Empty;
     fn target(params: &FilesCloseParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+// ---- what lies near an open file (ADR 0079) -----------------------------------------------------------------------
+
+/// The most paths one `files.beside` asks about.
+pub const BESIDE_MAX: usize = 200;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesBesideParams {
+    pub file: FileId,
+    /// As in `files.read`.
+    pub generation: u32,
+    /// At most [`BESIDE_MAX`], each from the folder of the pane's file, or from the project's with a `/` in front.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesBesideResult {
+    /// For each, in order: whether a file is there that the project may show. A folder is none, and what lies where the
+    /// person allowed nothing is not told apart from what is not there.
+    pub there: Vec<bool>,
+}
+
+pub struct FilesBeside;
+
+impl Method for FilesBeside {
+    const NAME: &'static str = "files.beside";
+    const DOC: &'static str = "Which of these paths, as an open file would link to them, are files that the project may show. \
+                               Nothing is opened, and no folder is asked about.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesBesideParams;
+    type Result = FilesBesideResult;
+    fn target(params: &FilesBesideParams) -> Target {
+        Target::File(params.file)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct FilesPictureParams {
+    pub file: FileId,
+    /// As in `files.read`.
+    pub generation: u32,
+    /// As one of [`FilesBesideParams::paths`].
+    pub path: String,
+}
+
+/// The kinds of pictures a page gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum FilePictureType {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/jpeg")]
+    Jpeg,
+    #[serde(rename = "image/gif")]
+    Gif,
+    #[serde(rename = "image/webp")]
+    Webp,
+    #[serde(rename = "image/avif")]
+    Avif,
+    #[serde(rename = "image/svg+xml")]
+    Svg,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct FilesPictureResult {
+    /// As [`FileBytes::token`].
+    pub token: String,
+    /// How many bytes come.
+    pub length: u32,
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub kind: FilePictureType,
+}
+
+pub struct FilesPicture;
+
+impl Method for FilesPicture {
+    const NAME: &'static str = "files.picture";
+    const DOC: &'static str = "A token for the bytes of a picture near an open file, of at most 20 MiB. `notFound` for all else: \
+                               nothing there, not allowed, no picture, too big.";
+    const CAPABILITY: Capability = Capability::FileUse;
+    type Params = FilesPictureParams;
+    type Result = FilesPictureResult;
+    fn target(params: &FilesPictureParams) -> Target {
         Target::File(params.file)
     }
 }

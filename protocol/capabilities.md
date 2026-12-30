@@ -62,6 +62,8 @@ capability is the daemon's grant rule (`daemon/src/access.rs`).
 | `files.open` | `file.open` | Show a project's file in its windows, or run the person's command for it. One already open is brought up, at the new line; an agent's call never puts it over another overlay. |
 | `files.read` | `file.use` | What an open file is (size, text or not, whether it can be edited), and a token for its bytes. |
 | `files.save` | `file.use` | Save new text over the version of an open file it is based on, never over another: a token for the text. The file stays (`files.keep`). |
+| `files.beside` | `file.use` | Which of these paths, as an open file would link to them, are files that the project may show. Nothing is opened, and no folder is asked about. |
+| `files.picture` | `file.use` | A token for the bytes of a picture near an open file, of at most 20 MiB. `notFound` for all else: nothing there, not allowed, no picture, too big. |
 | `files.view` | `file.use` | The view of the plugin that opens a file, in its pane; refused while that plugin cannot show it. |
 | `files.openers` | `file.use` | What a file can be opened with now, for "Open with...". |
 | `files.openWith` | `file.use` | Show a file with another opener, and keep it: this once, or every file of its kind from now on. A command takes the place of the file's pane. |
@@ -307,6 +309,6 @@ the connection it was made on lives; ADR 0058).
 | `GET /v/{ticket}/{*rest}` | `ticket` | A view's page files (`<plugin>@<version>/<path>`, only from its declared view folders) and its blobs (`blob/<id>`), while the ticket's holder may see the plugin; anything else is 404. Sandboxed, `no-store`. |
 | `POST /v/{ticket}/blob` | `ticket` | A page puts a blob for its plugin: the bytes in, the type in `?type=`, a `BlobRef` out (or `{ error }`). Any Origin (a page's is opaque), the canonical Host; refused for a guest's ticket. |
 | `POST /auth/redeem` | `redeem` | Exchanges a one-time secret (pairing or invite) for a credential: `RedeemRequest` in, `RedeemResponse` out; errors are bare HTTP statuses (see `RedeemRequest`). |
-| `GET /d/{token}` | `token` | The bytes `files.read` answered a token for, once, or a plugin's picture (`plugin.picture`), as `image/png`. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download, sandboxed, `no-store`; all but the picture of no type. |
+| `GET /d/{token}` | `token` | The bytes `files.read` or `files.picture` answered a token for, once, or a plugin's picture (`plugin.picture`), as `image/png`. Anything else, a used or late token included, is an empty 204. Never shown as a page: a download, sandboxed, `no-store`; all but the picture of no type. |
 | `PUT /u/{token}` | `token` | The text of a save, once, for the token `files.save` answered: `FileSaved` out. Or a piece of an upload, for the token `files.uploadFile` answered, from the byte `?at=` on: `UploadPiece` out. Else `{ error }` with a status that fits, and with `received` where a piece begins at the wrong byte. Only from our own page (an exact Origin); any other token is an empty 204. `no-store`. |
 | `GET /ws` | `socket` | The WebSocket; `hello` authenticates. |

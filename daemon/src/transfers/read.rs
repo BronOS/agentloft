@@ -12,14 +12,15 @@ use crate::files::{self, Digest, Mark};
 use crate::outbox::Outbox;
 use crate::plugins::ports::Fence;
 
-/// One read of an open file, as `files.read` answered it.
+/// One read of an open file, as `files.read` answered it, or of a picture near it (`files.picture`).
 #[derive(Debug, Clone)]
 pub struct Reading {
     pub file: FileId,
     /// The pane's: once it shows another file, this is read no more.
     pub generation: u32,
-    /// Its path, as the pane has it, and where that is.
+    /// The pane's file, as the pane has it.
     pub path: String,
+    /// Where the file is that is read: the pane's, or the picture.
     pub spot: Spot,
     pub mark: Mark,
     /// How many bytes, from the start.

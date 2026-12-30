@@ -1,7 +1,7 @@
 //! `files.*` (ADRs 0055, 0058): opening a project's files, reading them in a window, and their panes. Which file a path
 //! names is decided here, once, through the fence.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agentloft_protocol::*;
@@ -11,7 +11,8 @@ use super::browser::{layout_refused, too_wide};
 use super::overlay::{Rate, opener, within_rate};
 use crate::access::Identity;
 use crate::domain::files::MAX_FILES;
-use crate::files::allowed::{self, Found, Lost, Rule, Spot};
+use crate::files::allowed::{self, Allowed, Found, Lost, Rule, Spot};
+use crate::files::beside::Near;
 use crate::files::openers::Offer;
 use crate::files::own::{self, Own};
 use crate::files::rules::{By, May, With};
@@ -356,12 +357,13 @@ async fn open(s: Arc<State>, call: Call, p: FilesOpenParams) -> Result<FilesOpen
     Ok(FilesOpened::File { file })
 }
 
-/// A file a plugin keeps itself is for a window of the person's alone, signed in as one. Not the local shell: a program an
-/// agent started outside its terminal is one, and it must never read what the plugin would not give it.
+/// A file a plugin keeps itself, and what lies near an open file, are for a window of the person's alone, signed in as
+/// one. Not the local shell: a program an agent started outside its terminal is one, and it must never read what the
+/// plugin would not give it.
 fn windows_only(call: &Call) -> Result<(), WireError> {
     match call.identity {
         Identity::Owner { .. } => Ok(()),
-        _ => Err(WireError::new(ErrorCode::Refused, "what a plugin keeps itself opens only in a window of agentloft")),
+        _ => Err(WireError::new(ErrorCode::Refused, "only a window of agentloft may ask for that")),
     }
 }
 
@@ -638,13 +640,16 @@ async fn download(s: Arc<State>, call: Call, p: FilesDownloadParams) -> Result<F
     Ok(FilesDownloadResult { download, token, name, path })
 }
 
-/// Ends the project's downloads that its folders do not allow any more: all of them once the project is gone.
+/// Ends the project's downloads that its folders do not allow any more, all of them once the project is gone, and what
+/// was given out of pictures there.
 pub fn end_downloads(s: &State, project: &ProjectId) {
     let folder = s.model.project(project).map(|p| p.folder);
     let allowed = s.folders.folders_of(project);
     s.transfers.downloads.taken_back(project, |wanted| {
         folder.as_ref().is_some_and(|folder| allowed::spot(folder, &allowed, &wanted.path).is_some())
     });
+    let panes: Vec<FileId> = s.file_panes.files_of(project).iter().map(|f| f.id).collect();
+    s.transfers.end_near(&panes, |spot| spot.still(&allowed));
 }
 
 /// The openers usable in some project.
@@ -760,6 +765,70 @@ async fn read(s: Arc<State>, call: Call, p: FilesReadParams) -> Result<FilesRead
     })
 }
 
+/// The pane whose page asks about what lies near its file, that project's folder, and the folders allowed there. The
+/// page is a plugin's: it gets this because the person opened the file with it, whatever its manifest says (ADR 0079).
+fn near(
+    s: &State,
+    call: &Call,
+    file: FileId,
+    generation: u32,
+) -> Result<(FileInfo, PathBuf, Vec<Allowed>), HandlerError> {
+    windows_only(call)?;
+    let file = pane(s, file, generation)?;
+    // Near a file whose folder is not allowed is nothing, nor near one that a plugin keeps itself: it is in no folder.
+    spot(s, &file)?;
+    let (folder, allowed) = (project(s, &file.project)?.folder, s.folders.folders_of(&file.project));
+    Ok((file, folder, allowed))
+}
+
+/// Looks near the pane's file, off the async workers and in one of the pane's places.
+async fn look_near<R: Send + 'static>(
+    s: &State,
+    (file, folder, allowed): (FileInfo, PathBuf, Vec<Allowed>),
+    look: impl FnOnce(Near<'_>) -> R + Send + 'static,
+) -> Result<R, HandlerError> {
+    let (fence, place) = (s.transfers.fence.clone(), s.near.place(file.id, |id| s.file_panes.file(id).is_some()).await);
+    on_disk(move || {
+        let _place = place;
+        Ok(look(Near::of(&*fence, &folder, &allowed, &file.path)))
+    })
+    .await
+}
+
+async fn beside(s: Arc<State>, call: Call, p: FilesBesideParams) -> Result<FilesBesideResult, HandlerError> {
+    let near = near(&s, &call, p.file, p.generation)?;
+    if p.paths.len() > BESIDE_MAX {
+        return Err(HandlerError::bad_params(format!("at most {BESIDE_MAX} paths at once")));
+    }
+    s.near.ask(p.file, |id| s.file_panes.file(id).is_some())?;
+    let there = look_near(&s, near, move |near| p.paths.iter().map(|path| near.find(path).is_some()).collect());
+    Ok(FilesBesideResult { there: there.await? })
+}
+
+async fn picture(s: Arc<State>, call: Call, p: FilesPictureParams) -> Result<FilesPictureResult, HandlerError> {
+    let near = near(&s, &call, p.file, p.generation)?;
+    let file = near.0.clone();
+    // Before the look: who has no room for a token does not get the disk read for one.
+    s.transfers.room_near(call.connection)?;
+    let got = look_near(&s, near, move |near| near.picture(&p.path)).await?;
+    // One word for all of it: why there is none would say what is there.
+    let got = got.ok_or_else(|| refused(Refusal::NotFound))?;
+    let (kind, length) = (got.kind, got.mark.size);
+    let reading = Reading {
+        file: file.id,
+        generation: file.generation,
+        path: file.path,
+        spot: got.spot,
+        mark: got.mark,
+        length,
+        digest: got.digest,
+    };
+    let token = s.transfers.offer_near(call.connection, &call.outbox, reading)?;
+    // Its folder may have been taken back while it was looked at.
+    end_downloads(&s, &file.project);
+    Ok(FilesPictureResult { token, length: u32::try_from(length).expect("within 20 MiB"), kind })
+}
+
 /// A pane shows another file, or is gone: what belonged to the file before goes with it.
 pub(crate) fn panes_changed(s: &State) {
     s.plugins.views.files_changed();
@@ -826,6 +895,8 @@ pub fn register(r: &mut Router<State>) {
     r.add_later::<FilesOpen>(Limit::DEFAULT, |s, call, p| Box::pin(open(s.clone(), call, p)));
     r.add_later::<FilesRead>(Limit::DEFAULT, |s, call, p| Box::pin(read(s.clone(), call, p)));
     r.add_later::<FilesSave>(Limit::DEFAULT, |s, call, p| Box::pin(save(s.clone(), call, p)));
+    r.add_later::<FilesBeside>(Limit::DEFAULT, |s, call, p| Box::pin(beside(s.clone(), call, p)));
+    r.add_later::<FilesPicture>(Limit::DEFAULT, |s, call, p| Box::pin(picture(s.clone(), call, p)));
     r.add_later::<FilesOpeners>(Limit::DEFAULT, |s, call, p| Box::pin(offered(s.clone(), call, p)));
     r.add_later::<FilesOpenWith>(Limit::DEFAULT, |s, call, p| Box::pin(open_with(s.clone(), call, p)));
     // A big folder on a slow disk takes its time to count.

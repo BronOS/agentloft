@@ -49,13 +49,15 @@ pub(super) async fn get(front: &Front, req: Request) -> Response {
         return picture(front, held).await.unwrap_or_else(nothing);
     }
     // Taken in one step, before anything is waited for: of two requests with one token, one reads.
-    let Some(held) = transfers.take(token, asker.place) else {
+    let Some((held, near)) = transfers.take(token, asker.place) else {
         // The window hears on its socket how a download goes, and why it does not.
         let taken = transfers.downloads.start(token, asker.place);
         let Some(taken) = taken else { return nothing() };
         return taken.send(transfers.fence.clone()).await.map_or_else(nothing, downloaded);
     };
-    let slot = match front.transfer_reads.take(&held.connection.0.to_string(), false) {
+    // Pictures near an open file have a share of their own: a page of slow ones leaves the window's other reads theirs.
+    let share = format!("{}{}", held.connection.0, if near { " near" } else { "" });
+    let slot = match front.transfer_reads.take(&share, false) {
         Ok(slot) => slot,
         Err(busy) => return busy,
     };

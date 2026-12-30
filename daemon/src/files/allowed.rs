@@ -39,6 +39,11 @@ impl Spot {
         self.outside.as_ref().filter(|o| !o.change).map(|o| o.folder.as_path())
     }
 
+    /// Whether the project may still show what is there, now that `allowed` are its folders.
+    pub fn still(&self, allowed: &[Allowed]) -> bool {
+        self.outside.as_ref().is_none_or(|o| allowed.iter().any(|a| a.folder == o.folder))
+    }
+
     /// Opens the folder. One the person allowed is the very folder they were asked about: a link that took its place
     /// leads somewhere else, and is refused.
     pub fn root(&self, fence: &dyn Fence) -> Result<Root, WireError> {

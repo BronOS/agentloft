@@ -173,7 +173,7 @@ async fn a_window_opens_a_file_and_reads_it() {
     let bytes = r.read(&me, &file, Some("text")).await.unwrap().bytes.unwrap();
     assert_eq!((bytes.length, bytes.cut), (5, false));
     let held = r.s.transfers.take(&bytes.token, Place::Here).unwrap();
-    assert!(held.of.open(&*r.s.transfers.fence).is_some());
+    assert!(held.0.of.open(&*r.s.transfers.fence).is_some());
     assert!(r.s.transfers.take(&bytes.token, Place::Here).is_none(), "once");
 
     let picture = r.open(&me, "picture.png").await.unwrap();
@@ -371,7 +371,7 @@ async fn a_link_swapped_in_later_is_not_followed_out() {
     let e = r.read(&me, &file, Some("bytes")).await.unwrap_err();
     assert_eq!(why(e), (ErrorCode::Refused, Some("outside".into())));
     let held = r.s.transfers.take(&token, Place::Here).unwrap();
-    assert!(held.of.open(&*r.s.transfers.fence).is_none());
+    assert!(held.0.of.open(&*r.s.transfers.fence).is_none());
 }
 
 impl Rig {
