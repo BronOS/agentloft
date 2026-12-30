@@ -216,6 +216,7 @@ design system, the v1 findings), and every Step 3 screen follows it.
   `desktop/package.json` have the same version.
 - Pictures of the bundled plugins, after their look changed: `scripts/render-plugin-cards`, and
   `pnpm -C client exec playwright test -c e2e/screenshots` (build the client and the daemon first).
+- The README's pictures (`docs/images/`), after the look changed: `pnpm -C client exec playwright test -c e2e/readme-pictures` (`docs/building.md`).
 - `scripts/build-app` (after `build-release`): the desktop app, packed with that release inside (ADR 0052), into
   `target/app/`; `--dir` only unpacked. `scripts/check-app <app>` opens it on throwaway data. The Mac's `.dmg` is made by hand; `scripts/render-cask` prints the Homebrew cask.
 - CI (`.github/workflows/ci.yml`) runs only when started by hand (`gh workflow run ci`): run the suites here and on
