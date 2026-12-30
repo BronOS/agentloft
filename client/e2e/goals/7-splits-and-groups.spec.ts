@@ -111,8 +111,10 @@ test('a pane moves along its split, from its menu and by key, and keeps the keys
 
   // The left pane can only go right. The split keeps its id and name.
   await pane(page, 't1').locator('.fh').click({ button: 'right' })
-  await expect(menu(page).getByRole('menuitem', { name: /^Move left in the split/ })).toHaveCount(0)
-  await menu(page).getByRole('menuitem', { name: /^Move right in the split/ }).click()
+  const split = await submenu(page, /^Split$/)
+  await expect(split.getByRole('menuitem', { name: /^New shell to the right/ })).toBeVisible()
+  await expect(split.getByRole('menuitem', { name: /^Move left/ })).toHaveCount(0)
+  await split.getByRole('menuitem', { name: /^Move right/ }).click()
   const swapped = splitOf(await order([t2, t1]), t1)!
   expect([swapped.id, swapped.name]).toEqual([made.id, 'pair'])
   await expect.poll(() => leftOf('t2', 't1')).toBe(true)
@@ -133,6 +135,15 @@ test('a pane moves along its split, from its menu and by key, and keeps the keys
   const past = splitOf(await order([t2, t3, t1]), t1)!
   expect(past.id).toBe(made.id)
   expect(past.children.map((c) => c.kind)).toEqual(['split', 'pane'])
+
+  // A pane that is no terminal has them under Split too, in the menu of its line in ▾.
+  const { page: web } = await owner.call('browser.open', { project: p.project, address: '', new: true, place: 'tab' })
+  await owner.call('layout.move', { project: p.project, item: { kind: 'page', page: web.id }, to: { kind: 'beside', pane: t1, side: 'right' } })
+  await expect.poll(async () => (await page.locator('[data-page-host]').boundingBox())!.x > (await pane(page, 't1').boundingBox())!.x).toBe(true)
+  await caret(page, 'split').click()
+  await menu(page).getByRole('menuitemradio', { name: /^(?!t\d)/ }).click({ button: 'right' })
+  await (await submenu(page, /^Split$/)).getByRole('menuitem', { name: /^Move left/ }).click()
+  await expect.poll(async () => (await page.locator('[data-page-host]').boundingBox())!.x < (await pane(page, 't1').boundingBox())!.x).toBe(true)
 })
 
 test('a group from the tab menu, and ▾ lists its members and picks the one shown', async ({ page }) => {

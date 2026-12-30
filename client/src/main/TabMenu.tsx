@@ -129,7 +129,7 @@ function ViewMark({ placement }: { placement: number }) {
   )
 }
 
-/** Split ›: a new shell beside the tab, or another tab brought beside it, a plugin view's included. */
+/** Split ›: a pane's moves along its split, a new shell beside the tab, or another tab brought beside it, a plugin view's included. */
 function SplitItems({ terminal }: { terminal: number }) {
   const { layout, tabs, views, pages, rooms, files, actions } = useWin()
   const others = layout.main.flatMap((t) => (t.kind === 'pane' && t.terminal !== terminal ? (tabs.get(t.terminal) ?? []) : []))
@@ -138,8 +138,11 @@ function SplitItems({ terminal }: { terminal: number }) {
     void actions.move({ kind: 'terminal', terminal: x.terminal }, { kind: 'beside', pane: terminal, side })
   const bringView = (item: Item, side: 'right' | 'down') =>
     void actions.move(itemOf(item), { kind: 'beside', pane: terminal, side })
+  const along = useAlong(terminal).length > 0
   return (
     <>
+      <AlongItems leaf={terminal} />
+      {along ? <hr /> : null}
       <MenuItem command="splitRight" onSelect={() => void actions.open({ kind: 'shell' }, { place: { kind: 'beside', pane: terminal, side: 'right' } })}>
         <Icon name="plus" />
         <span className="al-lbl">New shell to the right</span>
@@ -194,18 +197,33 @@ const ALONG = [
   ['down', 'moveDown'],
 ] as const
 
-/** A pane of a split: one place along it, each way it can go. Nothing for any other. */
-function AlongItems({ leaf }: { leaf: Leaf }): ReactNode {
-  const { layout, actions } = useWin()
-  return ALONG.map(([side, command]) => {
-    const m = moveInSplit(layout, leaf, side)
-    return m ? (
-      <MenuItem key={side} className={`to-${side}`} command={command} onSelect={() => void actions.move(m.item, m.to)}>
-        <Icon name="back" />
-        <span className="al-lbl">Move {side} in the split</span>
-      </MenuItem>
-    ) : null
+/** The ways a pane can move one place along the split it is in; none for any other. */
+function useAlong(leaf: Leaf) {
+  const { layout } = useWin()
+  return ALONG.flatMap(([side, command]) => {
+    const move = moveInSplit(layout, leaf, side)
+    return move ? [{ side, command, move }] : []
   })
+}
+
+/** The first of Split ›, for a pane of a split. */
+function AlongItems({ leaf }: { leaf: Leaf }): ReactNode {
+  const { actions } = useWin()
+  return useAlong(leaf).map(({ side, command, move }) => (
+    <MenuItem key={side} className={`to-${side}`} command={command} onSelect={() => void actions.move(move.item, move.to)}>
+      <Icon name="back" />
+      <span className="al-lbl">Move {side}</span>
+    </MenuItem>
+  ))
+}
+
+/** Split › of a pane that is no terminal: only its moves, so only where it has one. */
+function LeafSplit({ leaf }: { leaf: Exclude<Leaf, number> }): ReactNode {
+  return useAlong(leaf).length ? (
+    <SubMenu label="Split" icon="split">
+      <AlongItems leaf={leaf} />
+    </SubMenu>
+  ) : null
 }
 
 /** Group ›: join a group, or make a new one with another tab or split ("a new group with X" moves X into this tab). */
@@ -267,7 +285,6 @@ export function OwnItems({ terminal, top }: { terminal: number; top: Top }): Rea
       <SubMenu label="Split" icon="split">
         <SplitItems terminal={terminal} />
       </SubMenu>
-      <AlongItems leaf={terminal} />
       {inBlock ? (
         <MenuItem onSelect={() => void actions.move({ kind: 'terminal', terminal }, afterTop(layout, top))}>
           <Icon name="ungroup" />
@@ -356,7 +373,7 @@ export function TabMenu({ top, leaf, at, onClose }: { top: Top | null; leaf: Lea
     return (
       <ContextMenu at={top ? at : null} label={`${name}: ${'view' in leaf ? 'view' : 'page' in leaf ? 'page' : 'room' in leaf ? 'room' : 'file'}`} onClose={onClose}>
         <div className="al-menu-cap">{name}</div>
-        <AlongItems leaf={leaf} />
+        <LeafSplit leaf={leaf} />
         {'view' in leaf ? <ViewItems placement={leaf.view} /> : 'page' in leaf ? <PageItems page={leaf.page} /> : 'room' in leaf ? <RoomItems room={leaf.room} /> : <FileItems file={leaf.file} />}
         {top && (top.kind === 'group' || top.kind === 'split') ? (
           <>
