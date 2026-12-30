@@ -32,6 +32,8 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   `file-notes.html` (notes on a file open in an overlay, a comment on the whole file, and Send; approved 2026-12-28),
   `markdown.html` (the Markdown plugin, `docs/design/023-markdown/`; approved 2026-12-30),
   `inbox.html` (Step 4: Inbox with its feed plugins and Secretary, and their settings pages; approved 2026-12-28),
+  `jira-issue.html`, `gmail-mail.html`, `chat-talk.html` (how those plugins draw an opened item) and `mail-issue.html` (a mail from
+  Jira opens as its issue, with a switch to the mail; all four approved 2026-12-30),
   `plugin-previews.html` (a plugin's card and screenshot in Settings › Plugins, ADR 0074; B, cards and screenshots both, approved
   2026-12-29; it replaces the small icon in `settings.html`'s lists and at the head of a plugin's page).
 - `shared/`: made-up data (`data.js`), the small page kit the screens use (`kit.js`) and the review strip. Step 3.3

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An opened Jira issue — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* How bronos.jira draws an issue: side by side (the owner's choice, 2026-12-30), and two not chosen. The header is core's and stays as it is; all below it is the plugin's page.
+   The left 40 px belong to the numbers of the notes. The accent means one thing here: new since you last read it. */
+body { margin: 0; overflow: hidden; background: var(--al-bg-bar);
+  --blue: light-dark(#dfeafd, #1f3557); --blue-ink: light-dark(#0b4aa2, #a9caff); --yellow: light-dark(#fdf0cf, #463813); --yellow-ink: light-dark(#6b4b00, #f2d587);
+  --grey: light-dark(#ebe7e3, #35312e); --grey-ink: light-dark(#4c4540, #d9d2cb); --red-ink: light-dark(#b3311f, #ff9d8e); }
+.stage { height: calc(100vh - var(--review-h)); display: grid; place-items: center; padding: 20px; box-sizing: border-box; }
+.win { width: min(100%, var(--w, 1080px)); height: 100%; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg); box-shadow: 0 16px 48px var(--al-shadow); }
+.vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); }
+.vh h1 { flex: 1; min-width: 0; margin: 0; font-size: var(--al-text-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vh h1 b { font-weight: 650; margin-right: 6px; }
+.vh button { flex: none; }
+.vh .al-primary { gap: 6px; }
+.vh .al-primary .al-am { background: color-mix(in srgb, currentColor 22%, transparent); color: inherit; }
+.with { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+.notes { width: 350px; border-left: 1px solid var(--al-border); background: var(--al-surface-1); padding: 12px; box-sizing: border-box; }
+.notes p { color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.page { container: page / inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 1.55; }
+.both { flex: none; padding: 8px 28px 8px 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-bottom: 1px solid var(--al-border); font-size: var(--al-text-m); line-height: 1.4; color: var(--al-fg-muted); }
+.pg { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 48px 40px; outline-offset: -2px; }
+.pg > * { max-width: 760px; }
+h2, h3, h4 { margin: 0; line-height: 1.35; }
+h2 { font-size: 20px; line-height: 1.3; text-wrap: balance; }
+h3 { font-size: 15px; }
+p { margin: 0 0 10px; }
+time, .sub { color: var(--al-fg-subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
+.lz { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-size: 12px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.lz.go { background: var(--blue); color: var(--blue-ink); }
+.new { padding: 0 6px; border-radius: 99px; background: var(--al-accent); color: var(--al-accent-fg); font-size: 11px; font-weight: 600; line-height: 17px; }
+.av { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--grey); color: var(--grey-ink); font-size: 10.5px; font-weight: 650; line-height: 1; }
+
+/* The facts. Now: a table. A and B: one line that reads as a sentence, the rest behind a word. */
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 18px; }
+.facts dt { color: var(--al-fg-subtle); } .facts dd { margin: 0; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 10px 0 0; color: var(--al-fg-muted); font-size: 13px; }
+.line b { font-weight: 600; color: var(--al-fg); }
+.line .hi { color: var(--red-ink); font-weight: 600; }
+.more > summary { width: fit-content; margin-top: 6px; color: var(--al-fg-subtle); font-size: 13px; cursor: pointer; }
+.more .facts { margin: 8px 0 0; font-size: 13px; }
+
+/* What is new. */
+.news { margin-top: 20px; border: 1px solid color-mix(in srgb, var(--al-accent) 45%, var(--al-border)); border-radius: var(--al-radius-l); background: var(--al-surface-1); overflow: clip; }
+.news > header { display: flex; align-items: baseline; gap: 10px; padding: 9px 16px; background: var(--al-accent-soft); }
+.news > header h3 { flex: 1; font-size: 13px; }
+.news > :not(header) { padding: 12px 16px; }
+.news > * + .c { border-top: 1px solid var(--al-border); }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+/* A comment. */
+.c { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 11px; }
+.c > div > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 3px; }
+.c > div > header b { font-weight: 650; }
+.c :last-child { margin-bottom: 0; }
+.list .c { padding: 14px 0; }
+.list .c + .c { border-top: 1px solid var(--al-border); }
+.now .c { display: block; padding: 12px 0; border-top: 1px solid var(--al-border); }
+.now .c .av { display: none; }
+.now .c.isnew { border-top-color: var(--al-accent); }
+.old > summary { width: fit-content; padding: 6px 0; color: var(--al-fg-muted); font-weight: 600; font-size: 13px; cursor: pointer; }
+section { margin-top: 28px; }
+section > h3 { margin-bottom: 8px; }
+
+/* What people wrote. */
+.body h4 { margin: 16px 0 5px; font-size: 14px; font-weight: 650; }
+.body ol, .body ul { margin: 0 0 10px; padding-left: 22px; }
+.body li + li { margin-top: 3px; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--grey); font: 12.5px/1.4 var(--al-font-mono); }
+pre { margin: 0 0 12px; padding: 11px 13px; overflow: auto; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font: 12.5px/1.55 var(--al-font-mono); }
+.panel { margin: 0 0 12px; padding: 9px 13px; border-radius: var(--al-radius-m); background: var(--yellow); color: var(--yellow-ink); }
+.tw { overflow: auto; margin: 0 0 12px; }
+table { border-collapse: collapse; font-size: 13px; } th, td { padding: 6px 12px; border: 1px solid var(--al-border-strong); text-align: left; } th { font-weight: 650; background: var(--al-surface-3); }
+.at { color: var(--al-accent); font-weight: 600; }
+.pic { display: block; width: min(100%, 420px); height: auto; margin: 4px 0 10px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.files li { padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); }
+.files span { margin-left: 7px; color: var(--al-fg-subtle); }
+
+/* B: the issue and the talk about it, side by side, each scrolling on its own. Without the room for both it is one column in the same
+   order: the title, the description, the files, then the comments (the owner's choice, 2026-12-30). It opens at the top. */
+.cols { flex: 1; min-height: 0; overflow: auto; padding: 22px 28px 48px 40px; }
+.cols .pg { overflow: visible; padding: 0; }
+.cols > *, .cols .pg > * { max-width: 760px; }
+.cols .talk { margin-top: 28px; }
+.talk > header { display: flex; align-items: baseline; gap: 10px; padding: 0 0 6px; }
+.talk .news { margin-top: 6px; }
+.talk .list .c { padding: 12px 0; }
+@container page (min-width: 700px) {
+  .cols { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.2fr) minmax(320px, 1fr); overflow: hidden; padding: 0; }
+  .cols > * { max-width: none; }
+  .cols .pg { overflow: auto; padding: 22px 28px 48px 40px; }
+  .cols .talk { overflow: auto; margin: 0; padding: 0 20px 40px; border-left: 1px solid var(--al-border); }
+  .talk > header { padding-top: 20px; }
+}
+.review select { font: inherit; }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="stage"><div class="win" id="win"></div></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, toast, reviewStrip, params, agentMark } = UI
+const $ = (id) => document.getElementById(id)
+const html = (s) => { const t = document.createElement('template'); t.innerHTML = s; return t.content }
+
+// ── Made-up issue, as long as real ones are ──
+const DESC = `<p>After a timeout the same webhook is delivered a second time, although the first one got through. Customers see two orders. It started with the release of 12 December.</p>
+<h4>How to see it</h4><ol><li>Point a webhook at an address that answers after 35 seconds.</li><li>Create an order in the test shop.</li><li>Look at the delivery log: two entries with different ids.</li></ol>
+<div class="panel">Do not switch the retry off in production: real failures would get lost.</div>
+<h4>What the log says</h4><pre>09:12:04 deliver  order.created  id=8f21  timeout after 30000 ms
+09:12:05 deliver  order.created  id=8f22  200 OK (412 ms)
+09:12:39 answer   order.created  id=8f21  200 OK (late)</pre>
+<h4>How often</h4><div class="tw"><table><tr><th>Customer</th><th>Deliveries</th><th>Twice</th></tr><tr><td>Lantern Books</td><td>4,120</td><td>38</td></tr><tr><td>Blue Kettle</td><td>1,906</td><td>11</td></tr><tr><td>Northside Bikes</td><td>877</td><td>0</td></tr></table></div>
+<h4>Done when</h4><ul><li>One event is delivered once, whatever the first answer does.</li><li>Both tries carry the same <code>Idempotency-Key</code>.</li><li>The delivery log shows them as one entry with two tries.</li></ul>`
+const PIC = `<svg class="pic" viewBox="0 0 420 150" role="img" aria-label="retry-timeline.png: the second try starts before the first answer"><rect width="420" height="150" fill="#f7f8fb"/><g font-family="system-ui" font-size="11" fill="#555"><text x="16" y="24" font-weight="600">Delivery 8f21</text><text x="16" y="84" font-weight="600">Delivery 8f22</text><text x="330" y="50">late answer</text><text x="256" y="110">200 OK</text></g><rect x="16" y="34" width="300" height="22" rx="4" fill="#e3a08a"/><rect x="190" y="94" width="58" height="22" rx="4" fill="#8bb39c"/><line x1="190" x2="190" y1="16" y2="136" stroke="#777" stroke-dasharray="3 3"/></svg>`
+const OLD = [
+  ['Lena Fischer', '12 Dec, 10:02', '<p>Lantern Books wrote again, they refunded 6 orders by hand this week.</p>'],
+  ['Tom Hale', '12 Dec, 11:40', '<p>Is it only <code>order.created</code>, or the others too?</p>'],
+  ['Lena Fischer', '12 Dec, 11:52', '<p>All of them, as far as I can see. <code>order.created</code> is the one that hurts.</p>'],
+  ['Priya Nair', '15 Dec, 09:15', '<p>Please keep the payload out of the log when you fix it. We store too much there already.</p>'],
+  ['You', '15 Dec, 14:30', '<p>I will take it after the release. My guess is that the retry has its own timer and does not wait for the answer.</p>'],
+  ['Tom Hale', '16 Dec, 08:55', '<p>Fine for us. Blue Kettle can live with it until January.</p>'],
+]
+const NEW = [
+  ['Marek Novak', 'Today, 09:47', `<p>I can reproduce it with a 30 s timeout, logs attached. The second delivery starts before the first answer is in:</p>${PIC}<p><span class="at">@Sam Rivers</span> can we send the same key with both tries? Then the shop can drop the second one.</p>`],
+  ['Lena Fischer', 'Today, 10:20', '<p>Lantern Books asks for a date. Is this week realistic?</p>'],
+]
+const FILES = [['delivery-log.txt', '48 KB'], ['retry-timeline.png', '61 KB'], ['customers.csv', '3 KB']]
+const ini = (n) => (n === 'You' ? 'SR' : n.split(' ').map((w) => w[0]).join(''))
+const comment = ([who, at, body], isNew, tag) => h('article', { class: `c${isNew ? ' isnew' : ''}` }, h('span', { class: 'av', 'aria-hidden': 'true' }, ini(who)), h('div', {}, h('header', {}, h('b', {}, who), h('time', {}, at), tag ? h('span', { class: 'new' }, 'New') : null), h('div', { class: 'body' }, html(body))))
+const files = () => h('ul', { class: 'files' }, FILES.map(([n, s]) => h('li', {}, n, h('span', {}, s))))
+const facts = (rows) => h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))
+const moved = () => h('div', { class: 'moved' }, h('b', {}, 'Marek Novak'), 'moved it from', h('span', { class: 'lz' }, 'To do'), 'to', h('span', { class: 'lz go' }, 'In progress'), h('time', {}, 'Today, 09:31'))
+const title = () => h('h2', {}, 'Webhooks arrive twice after a timeout')
+const line = () => [h('div', { class: 'line' }, h('span', { class: 'lz go' }, 'In progress'), h('span', { class: 'hi' }, 'High priority'), h('span', {}, 'Assigned to ', h('b', {}, 'you')), h('span', {}, 'Reported by ', h('b', {}, 'Lena Fischer')), h('span', {}, 'Due ', h('b', {}, '9 January'))),
+  h('details', { class: 'more' }, h('summary', {}, 'More'), facts([['Type', 'Bug'], ['Project', 'Harbor API'], ['Created', '12 December, 09:40'], ['Changed', 'Today, 10:20'], ['Labels', 'webhooks, customers']]))]
+const above = () => h('div', { class: 'sub', style: { marginBottom: '2px' } }, 'Bug in Harbor API')
+const desc = () => h('section', {}, h('h3', {}, 'Description'), h('div', { class: 'body' }, html(DESC)))
+const att = () => h('section', {}, h('h3', {}, 'Files'), files())
+
+const LAY = {
+  now: () => h('div', { class: 'pg now', tabindex: '0', role: 'document' }, title(),
+    facts([['Issue', 'HARB-212, bug in Harbor API'], ['Status', h('span', { class: 'lz go' }, 'In progress')], ['Assigned to', 'You'], ['Priority', 'High'], ['Reported by', 'Lena Fischer']]),
+    h('div', {}, h('span', { class: 'new' }, 'New'), ' Marek Novak changed the status to In progress ', h('time', {}, '09:31')), desc(),
+    h('section', {}, h('h3', {}, 'Comments'), OLD.map((c) => comment(c)), NEW.map((c) => comment(c, true, true))), att()),
+  news: () => h('div', { class: 'pg', tabindex: '0', role: 'document' }, above(), title(), line(),
+    h('section', { class: 'news', 'aria-label': 'New' }, h('header', {}, h('h3', {}, 'New since yesterday, 17:10'), h('span', { class: 'sub' }, '2 comments, 1 change')), moved(), NEW.map((c) => comment(c))),
+    desc(), att(),
+    h('section', { class: 'list' }, h('details', { class: 'old' }, h('summary', {}, `${OLD.length} earlier comments`), OLD.map((c) => comment(c))))),
+  side: () => h('div', { class: 'cols' }, h('div', { class: 'pg', tabindex: '0', role: 'document' }, h('div', {}, above(), title(), line()), h('div', { class: 'rest' }, desc(), att())),
+    h('section', { class: 'talk', tabindex: '0', 'aria-label': 'Comments' }, h('header', {}, h('h3', {}, 'Comments'), h('span', { class: 'sub' }, `${OLD.length + NEW.length}`)),
+      // The two before the news stay in sight: they are what the news answers.
+      h('details', { class: 'old list' }, h('summary', {}, `${OLD.length - 2} earlier comments`), OLD.slice(0, -2).map((c) => comment(c))), h('div', { class: 'list' }, OLD.slice(-2).map((c) => comment(c))),
+      h('section', { class: 'news', 'aria-label': 'New' }, h('header', {}, h('h3', {}, 'New since yesterday, 17:10')), moved(), NEW.map((c) => comment(c))))),
+}
+const S = { l: LAY[params.get('l')] ? params.get('l') : 'side', w: params.get('w') ?? '1080', mail: params.get('mail') === '1', notes: params.get('notes') === '1' }
+function draw() {
+  const ib = (ic, label) => h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': label, title: label, onclick: () => toast(label) }, icon(ic))
+  const strip = S.mail ? h('div', { class: 'both' }, h('fieldset', { class: 'al-seg' }, h('legend', { class: 'al-sr' }, 'Show'), ['Issue HARB-212', 'Mail'].map((l, i) => h('label', {}, h('input', { type: 'radio', name: 'b', checked: !i }), l))), h('span', {}, 'Lena Fischer commented, ', h('time', {}, '10:20'))) : null
+  $('win').style.setProperty('--w', `${S.w}px`)
+  $('win').replaceChildren(
+    h('div', { class: 'vh' }, icon('bolt'), h('h1', {}, h('b', {}, 'Jira'), 'HARB-212 Webhooks arrive twice after a timeout'),
+      h('button', { type: 'button', class: 'al-ghost al-small', 'aria-pressed': String(S.notes), onclick: () => { S.notes = !S.notes; draw() } }, icon('note'), 'Notes'),
+      h('button', { type: 'button', class: 'al-primary al-small', onclick: () => toast('Sends the issue and your notes') }, icon('send'), agentMark('claude'), S.w === '1080' ? 'Send to a new Claude tab' : 'Send'),
+      h('button', { type: 'button', class: 'al-small', onclick: () => toast('Marked read') }, icon('check'), 'Mark read'), ib('external', 'Open in Jira'), ib('close', 'Close')),
+    h('div', { class: 'with' }, h('div', { class: `page ${S.l === 'side' ? 'side' : ''}` }, strip, LAY[S.l]()), S.notes ? h('aside', { class: 'notes' }, h('b', {}, 'Notes'), h('p', {}, 'Select text in the issue to add a note about it.')) : null))
+  // As it is now, it opens at the first new comment. The others have the news in sight.
+  const first = $('win').querySelector('.now .isnew'); if (first) requestAnimationFrame(() => { const box = first.closest('.pg'); box.scrollTop += first.getBoundingClientRect().top - box.getBoundingClientRect().top - 56 })
+}
+const sel = (label, key, opts) => h('label', {}, `${label} `, h('select', { onchange: (e) => { S[key] = key === 'mail' ? e.target.value === '1' : e.target.value; draw() } }, opts.map(([v, l]) => h('option', { value: v, selected: String(key === 'mail' ? +S.mail : S[key]) === v }, l))))
+$('review').append(reviewStrip({ page: 'Jira issue', note: '', extra: h('span', { style: { display: 'inline-flex', gap: '12px' } }, sel('Layout:', 'l', [['side', 'Side by side'], ['news', 'News first (not chosen)'], ['now', 'As in 1.0.0']]), sel('Size:', 'w', [['1080', 'Overlay'], ['620', 'Narrow tab']]), sel('From:', 'mail', [['0', 'Its Jira row'], ['1', 'A mail']])) }))
+draw()
+</script>
+</body>
+</html>
