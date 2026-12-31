@@ -256,7 +256,7 @@ pub enum Resolved {
         project: ProjectId,
         opener: Identity,
         place: Place,
-        file: bool,
+        private: bool,
     },
     /// An installed plugin.
     Plugin(PluginId),
@@ -365,11 +365,13 @@ fn not_for_a_guest(p: &PluginGrant) -> bool {
     p.cause != Cause::Guest
 }
 
-/// Whether a guest of `scope` may see a terminal of its project at all, wherever it is: never one that is a program for a
-/// `file`, whatever the scope. A file open in the editor shows a guest no name or content, and one open in nvim must not
-/// either. A shell in which the person starts nvim is a shell. The grant rule and every projection ask here.
-fn guest_sees_terminal(scope: &Scope, id: TerminalId, file: bool) -> bool {
-    scope.contains(id) && !file
+/// Whether a guest of `scope` may see a terminal of its project at all, wherever it is: never a `private` one, whatever
+/// the scope ([`TabInfo::private`]). A program for a file: one open in the editor shows a guest no name or content, and
+/// one open in nvim must not either (a shell in which the person starts nvim is a shell). An agent's installer, and an
+/// agent that started signed out: a sign-in's link or code is the person's alone (ADR 0082). The grant rule and every
+/// projection ask here.
+fn guest_sees_terminal(scope: &Scope, id: TerminalId, private: bool) -> bool {
+    scope.contains(id) && !private
 }
 
 use Resolved as R;
@@ -429,8 +431,8 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
         // Never a plugin: its `terminals.read` is names and state, never content.
         Capability::TerminalRead => match (who, target) {
             (Grant::Owner { .. } | Grant::LocalShell, R::Terminal { .. }) => true,
-            (Grant::Guest { project: mine, scope, .. }, R::Terminal { id, project, place, file, .. }) => {
-                mine == project && guest_sees_terminal(scope, *id, *file) && *place == Place::Main
+            (Grant::Guest { project: mine, scope, .. }, R::Terminal { id, project, place, private, .. }) => {
+                mine == project && guest_sees_terminal(scope, *id, *private) && *place == Place::Main
             }
             (Grant::Agent { .. } | Grant::Plugin(_), _) => false,
             (
@@ -820,6 +822,16 @@ pub fn allows(who: &Grant, capability: Capability, target: &Resolved) -> bool {
             ) => false,
             (Grant::Owner { .. } | Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. }, _) => false,
         },
+        // Running a maker's installer, and putting the question off: the person's own act, from a window of theirs. Not the
+        // local shell: an agent's program can be one. Never a guest, an agent or a plugin.
+        Capability::AgentsInstall => match (who, target) {
+            (Grant::Owner { .. }, R::None | R::Project(_)) => true,
+            (Grant::LocalShell | Grant::Guest { .. } | Grant::Agent { .. } | Grant::Plugin(_), _) => false,
+            (
+                Grant::Owner { .. },
+                R::Terminal { .. } | R::Plugin(_) | R::View { .. } | R::Page { .. } | R::Room { .. } | R::File { .. },
+            ) => false,
+        },
         // The person's own sends to an agent and its queue: an owner's. The handler resolves the terminal.
         Capability::AgentsSend => match target {
             R::None => owner(who),
@@ -926,7 +938,21 @@ pub trait Visible: Event {
 /// A tab as a guest sees it: no program or arguments, and no title a program set ("guest-visible text never carries a
 /// host path"). Every field is named, so a new one reaches a guest only by a decision made here.
 fn guest_tab(tab: &TabInfo) -> TabInfo {
-    let TabInfo { terminal, project, title: _, kind, argv: _, run, state, frame: _, agent, file: _, guest_title } = tab;
+    let TabInfo {
+        terminal,
+        project,
+        title: _,
+        kind,
+        argv: _,
+        run,
+        state,
+        frame: _,
+        agent,
+        file: _,
+        install: _,
+        sign_in: _,
+        guest_title,
+    } = tab;
     TabInfo {
         terminal: *terminal,
         project: project.clone(),
@@ -938,6 +964,8 @@ fn guest_tab(tab: &TabInfo) -> TabInfo {
         frame: None,
         agent: agent.as_ref().map(guest_agent),
         file: None,
+        install: None,
+        sign_in: false,
         guest_title: guest_title.clone(),
     }
 }
@@ -1058,7 +1086,7 @@ impl Visible for TerminalChanged {
         match who {
             Grant::Owner { .. } | Grant::LocalShell => Some(data.clone()),
             Grant::Guest { project, scope, .. } => (project == &data.project
-                && guest_sees_terminal(scope, data.terminal, data.file.is_some()))
+                && guest_sees_terminal(scope, data.terminal, data.private()))
             .then(|| guest_tab(data)),
             Grant::Agent { .. } | Grant::Plugin(_) => None,
         }

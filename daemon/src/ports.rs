@@ -202,6 +202,17 @@ pub struct TerminalRecord {
     pub cwd: Option<std::path::PathBuf>,
     /// The file it runs the person's command for. Its path is stored; the rest only tells the windows that are open.
     pub file: Option<TabFile>,
+    /// The agent whose installer it runs (ADR 0082); its command is `launch`.
+    pub install: Option<AgentId>,
+    /// Its agent's run started signed out. Memory only: a run after a restart is another one.
+    pub sign_in: bool,
+}
+
+impl TerminalRecord {
+    /// The owner's alone, whatever a guest's scope ([`TabInfo::private`]).
+    pub fn private(&self) -> bool {
+        self.file.is_some() || self.install.is_some() || self.sign_in
+    }
 }
 
 /// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
@@ -278,7 +289,7 @@ pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(file) = &record.file {
         return file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
     }
-    if let Some(t) = program.filter(|t| !t.is_empty()) {
+    if let Some(t) = program.filter(|t| !t.is_empty() && record.install.is_none()) {
         return t.clone();
     }
     default_title(record)
@@ -289,6 +300,9 @@ pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
 fn default_title(record: &TerminalRecord) -> String {
     if let Some(agent) = &record.agent {
         return agent.0.clone();
+    }
+    if let Some(agent) = &record.install {
+        return format!("Install {}", crate::agents::install::known(agent).map_or(agent.0.as_str(), |k| k.label));
     }
     match &record.launch {
         Launch::Shell => "Shell".into(),
@@ -326,6 +340,8 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         frame: record.frame.clone(),
         agent: record.agent.as_ref().map(crate::agents::unclaimed),
         file: record.file.clone(),
+        install: record.install.clone(),
+        sign_in: record.sign_in,
         guest_title,
     }
 }
@@ -354,6 +370,8 @@ pub struct NewTerminal {
     pub cwd: Option<std::path::PathBuf>,
     /// The file its command runs for: a terminal that runs the same command for it already is answered instead.
     pub file: Option<TabFile>,
+    /// The agent whose installer it runs.
+    pub install: Option<AgentId>,
 }
 
 impl NewTerminal {
@@ -370,6 +388,7 @@ impl NewTerminal {
             agent: None,
             cwd: None,
             file: None,
+            install: None,
         }
     }
 
@@ -684,6 +703,21 @@ pub trait Records: Send + Sync {
     /// [`Records::create_terminal`] for an agent's tab: its record and its agent row in one step.
     fn create_agent_terminal(&self, _new: NewTerminal, _row: AgentRow) -> Result<Created, LayoutError> {
         Err(DomainError::Invalid("agents are not kept here".into()).into())
+    }
+    /// An installer's tab becomes its agent's: the same terminal, its launch and its agent row in one commit. Refused
+    /// for any other tab.
+    fn become_agent(&self, _id: TerminalId, _launch: Launch, _title: &str, _row: AgentRow) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
+    /// Whether the tab's run shows a sign-in: no guest sees it from here on, or it may again. Guests who watch are
+    /// cut, and the change is told when `tell` (never of a tab not announced yet). Memory only.
+    fn set_sign_in(&self, _id: TerminalId, _on: bool, _tell: bool) {}
+    /// "Not now" to the question which agents the person wants, kept for this computer.
+    fn not_now(&self) -> bool {
+        false
+    }
+    fn set_not_now(&self, _on: bool) -> Result<(), DomainError> {
+        Ok(())
     }
     /// Keeps that the person typed in an agent's tab; nothing for another tab, or a second time.
     fn agent_typed(&self, _id: TerminalId) -> Result<(), DomainError> {

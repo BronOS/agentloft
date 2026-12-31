@@ -518,6 +518,7 @@ pub async fn open_as(
         agent: Some(row.agent.clone()),
         cwd,
         file: None,
+        install: None,
     };
     let record = match state.records.create_agent_terminal(new.clone(), row.clone()) {
         Ok(crate::ports::Created::New(record)) => record,
@@ -598,6 +599,15 @@ pub async fn start_run(
     state.resumes.forget(id);
     // Its first hook may come before `started_with` below.
     let _starting = state.agents.starting(id, run);
+    // Signed out, it starts with its sign-in: no guest sees this run, from before its first word (ADR 0082). A tab whose last
+    // run was one stays so until the adapter says that its person is signed in.
+    let signed_in = detect::signed_in(state, adapter).await;
+    let was = state.tab(id).is_some_and(|t| t.sign_in);
+    let private = signed_in == Some(false) || (was && signed_in != Some(true));
+    let told = given_up.is_none();
+    if private {
+        state.records.set_sign_in(id, true, told);
+    }
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(Refused::Unavailable)?;
@@ -618,6 +628,12 @@ pub async fn start_run(
         }
         state.records.run_exited(id, run);
         return Err(Refused::Unavailable(e));
+    }
+    if private {
+        tokio::spawn(detect::until_signed_in(Arc::downgrade(state), adapter.clone(), id, run));
+    } else {
+        // Only now: until this run took the tab, a guest would have seen the last one.
+        state.records.set_sign_in(id, false, told);
     }
     Ok(())
 }

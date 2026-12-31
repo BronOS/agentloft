@@ -260,6 +260,22 @@ impl SqlDomains {
         Ok(())
     }
 
+    /// "Not now" was the answer to which agents the person wants (`meta.agents_not_now`).
+    pub(crate) fn agents_not_now(&self) -> bool {
+        let sql = "SELECT 1 FROM meta WHERE key = 'agents_not_now'";
+        self.store.read(|c| c.prepare(sql)?.exists([])).unwrap_or(false)
+    }
+
+    pub(crate) fn put_agents_not_now(&self, on: bool) -> Result<(), DomainError> {
+        self.store.transact(|tx| {
+            match on {
+                true => tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('agents_not_now', '1')", [])?,
+                false => tx.execute("DELETE FROM meta WHERE key = 'agents_not_now'", [])?,
+            };
+            Ok::<_, DomainError>(())
+        })
+    }
+
     /// Tab `id`'s agent row, if it is an agent's.
     pub(crate) fn agent_row_of(&self, id: TerminalId) -> Option<AgentRow> {
         self.read().agents.get(&id).cloned()

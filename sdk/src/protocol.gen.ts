@@ -278,7 +278,15 @@ agent?: TabAgent,
 /**
  * The file it was opened for, when it runs the person's command for one; never for a guest.
  */
-file?: TabFile, };
+file?: TabFile, 
+/**
+ * The agent whose installer runs or ran in it (`agents.install`); never for a guest, who sees nothing of the tab.
+ */
+install?: AgentId, 
+/**
+ * Its agent started signed out, so this run shows a sign-in: no guest sees the tab until it runs again.
+ */
+signIn?: boolean, };
 
 export type TerminalOpenParams = { project: ProjectId, launch: Launch, 
 /**
@@ -761,7 +769,11 @@ buttons?: Array<Button>, };
 
 export type FramePressParams = { terminal: TerminalId, button: string, };
 
-export type AgentsListResult = { agents: Array<AgentInfo>, };
+export type AgentsListResult = { agents: Array<AgentInfo>, 
+/**
+ * The person answered "Not now" to the question which agents they want on this computer. An install takes it back.
+ */
+notNow?: boolean, };
 
 export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear" | "spark" | "term" | "mail";
 
@@ -1746,9 +1758,94 @@ isolated: boolean,
  */
 replies: boolean, 
 /**
+ * How agentloft installs it on this computer; absent for an agent it has no installer for.
+ */
+installer?: AgentInstaller, 
+/**
+ * Whether its program is on this computer, by a look alone (nothing is run); absent until agentloft looked, and
+ * for an agent it has no installer for.
+ */
+found?: boolean, 
+/**
+ * Its install, from the person's press until the agent opens or its tab is closed.
+ */
+installing?: AgentInstall, 
+/**
+ * A line that adds its program's folder to the PATH of the person's shell, for terminals outside agentloft; absent
+ * when that shell finds it. Shown to copy, never run.
+ */
+pathLine?: string, 
+/**
+ * A system package that makes it work better and is missing here, and the command that installs it: shown to copy,
+ * never run.
+ */
+advice?: AgentAdvice, 
+/**
  * Every list starts with "Default" (id `default`), which passes nothing to the agent.
  */
 models: Array<AgentModel>, efforts: Array<Choice>, };
+
+export type AgentInstaller = { 
+/**
+ * Who makes it: "Anthropic".
+ */
+by: string, 
+/**
+ * The account it asks for: "You sign in with your Claude account."
+ */
+account: string, 
+/**
+ * The maker's command, exactly as it runs.
+ */
+command: string, 
+/**
+ * The program's name.
+ */
+program: string, 
+/**
+ * Where the program goes, from the home folder: "~/.local/bin/claude".
+ */
+to: string, };
+
+export type InstallState = "next" | "running" | "installed" | "failed";
+
+export type InstallTrouble = "unreachable" | "declined" | "noCurl" | "diskFull" | "noMemory" | "notFound" | "broken" | "other";
+
+export type AgentInstall = { state: InstallState, 
+/**
+ * The tab its installer runs in, or ran in; absent while it is next.
+ */
+terminal?: TerminalId, trouble?: InstallTrouble, 
+/**
+ * The site the installer comes from: "claude.ai".
+ */
+from: string, 
+/**
+ * A command that helps with the trouble (it installs curl): shown to copy, never run.
+ */
+help?: string, };
+
+export type AgentAdvice = { 
+/**
+ * "bubblewrap".
+ */
+package: string, command: string, };
+
+export type AgentsInstallParams = { 
+/**
+ * The project the installers' tabs open in.
+ */
+project: ProjectId, 
+/**
+ * Which agents, in order; each must have an `installer`. One is installed at a time on a computer, the others wait.
+ */
+agents: Array<AgentId>, cols: number, rows: number, };
+
+export type AgentsInstallResult = { 
+/**
+ * The tab of the install that runs now, when it is one of these; absent when they all wait for another.
+ */
+terminal?: TerminalId, };
 
 export type AgentsCheckParams = { 
 /**
@@ -4030,6 +4127,10 @@ export type Methods = {
   "agents.list": { params: Empty; result: AgentsListResult };
   /** "Check again": ask the adapters what is installed and signed in; `agents.changed` follows. Requires `settings.edit`. */
   "agents.check": { params: AgentsCheckParams; result: Empty };
+  /** Run the makers' own installers, the daemon's fixed commands, each in a tab of its own, one after the other. The person's, from a window. Requires `agents.install`. */
+  "agents.install": { params: AgentsInstallParams; result: AgentsInstallResult };
+  /** "Not now": the question which agents the person wants is not asked again on this computer. An install takes it back. Requires `agents.install`. */
+  "agents.notNow": { params: Empty; result: Empty };
   /** The text a view's "Send to agent" sends, from its backend; mints the send's id. The owner's. Requires `agents.send`. */
   "agents.sendText": { params: AgentsSendTextParams; result: AgentsSendTextResult };
   /** The text of the item a view with `notes` shows, from its backend, for the person's send. The owner's. Requires `agents.send`. */

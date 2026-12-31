@@ -1,6 +1,6 @@
 //! The one projection of a project's layout for a guest: the main area's terminals in its scope, and for a guest of
 //! every tab the main area's views it may see (its grant's), in their tabs, splits and groups. Nothing of the panels or
-//! the stack, nor of a terminal that is a program for a file; no entry, size or opener, no revision and no repairs. A
+//! the stack, nor of a terminal that is private (a program for a file, an installer, a sign-in); no entry, size or opener, no revision and no repairs. A
 //! guest of some tabs sees no node's name: a name dropped while a hidden tab is in its node, and shown again when it
 //! leaves, would tell when it joined. A guest of all tabs sees every name, whatever hidden thing is in the node.
 
@@ -21,7 +21,7 @@ pub fn guest_layout(
 ) -> ProjectLayout {
     let terminals: BTreeSet<TerminalId> = tabs
         .iter()
-        .filter(|t| t.project == full.project && guest_sees_terminal(scope, t.terminal, t.file.is_some()))
+        .filter(|t| t.project == full.project && guest_sees_terminal(scope, t.terminal, t.private()))
         .map(|t| t.terminal)
         .collect();
     // A view only for a guest of every tab (ADR 0031): one hidden tab's place would show where a view moved next to it.

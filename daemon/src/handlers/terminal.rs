@@ -267,6 +267,10 @@ pub fn register(r: &mut Router<State>) {
                 .boxed()
             }));
         }
+        // An installer runs again by `agents.install` alone, which is the person's from a window.
+        if state.tab(p.terminal).is_some_and(|t| t.install.is_some()) {
+            return Soon::Now(Err(HandlerError::failed("an agent's installer runs again by installing the agent")));
+        }
         let restarted = state.restart(p.terminal, colours).map_err(HandlerError::from);
         Soon::Now(restarted.and_then(|_| state.tab(p.terminal).ok_or_else(|| HandlerError::failed("terminal closed"))))
     });

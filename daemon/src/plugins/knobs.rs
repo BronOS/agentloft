@@ -52,6 +52,8 @@ pub struct Knobs {
     pub trash: Option<std::path::PathBuf>,
     /// The keychain file a test made (absolute); absent, a debug build has no keychain.
     pub keychain: Option<std::path::PathBuf>,
+    /// The installer that runs in place of the makers' (ADR 0082).
+    pub installer: Option<crate::agents::install::StandIn>,
     /// The flag was given: a test daemon, which sees no bundled plugin it did not name.
     #[serde(skip)]
     pub given: bool,
@@ -78,6 +80,9 @@ impl Knobs {
         }
         if knobs.trash.as_ref().is_some_and(|p| !p.is_absolute()) {
             return Err("--plugin-test: trash must be absolute".into());
+        }
+        if knobs.installer.as_ref().is_some_and(|i| !i.program.is_absolute()) {
+            return Err("--plugin-test: installer.program must be absolute".into());
         }
         for key in knobs.net_names.iter().flat_map(|n| n.keys()) {
             match key.rsplit_once(':') {

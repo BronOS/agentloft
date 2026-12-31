@@ -54,7 +54,7 @@ pub fn register(r: &mut Router<State>) {
             let base = s.plugins.work.base_env().await;
             let fenced = fenced(&s, &record);
             let granted = setting_programs(&s, &key, None);
-            let path = match resolve(&record, &granted, &p.name, base, &fenced) {
+            let path = match resolve(&record, &granted, &p.name, &base, &fenced) {
                 Ok(path) => Some(path.to_string_lossy().into_owned()),
                 Err(e) if e.reason.as_deref() == Some("notFound") => None,
                 Err(e) => return Err(HandlerError(e)),
@@ -77,6 +77,9 @@ fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
 /// it write (ADR 0026: never a folder the plugin may write).
 pub(crate) fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
     let registry = &s.plugins.registry;
+    // A project that is the home folder itself, or holds it, has the person's shell files in it: fencing it keeps nothing
+    // out that these could not bring, and it would hide the agents in `~/.local/bin` from their own bundled adapters.
+    let home = crate::agents::install::of_plugin(&record.id).and_then(|_| std::env::var_os("HOME")).map(PathBuf::from);
     let mut out: Vec<PathBuf> = s
         .model
         .snapshot(s.live_status().as_ref(), &mut || 0)
@@ -84,6 +87,7 @@ pub(crate) fn fenced(s: &State, record: &PluginRecord) -> Vec<PathBuf> {
         .iter()
         .filter_map(|p| s.model.project(&p.id))
         .map(|p| p.folder)
+        .filter(|folder| !home.as_ref().is_some_and(|h| h.starts_with(folder)))
         .collect();
     out.extend(registry.data_dir(&record.id, None));
     out.extend(record.on.iter().filter_map(|p| registry.data_dir(&record.id, Some(p))));
@@ -189,7 +193,7 @@ async fn ready(
     let name = argv.first().ok_or_else(|| WireError::new(ErrorCode::BadParams, "argv names the program"))?;
     let base = s.plugins.work.base_env().await;
     let granted = setting_programs(s, &key, project);
-    let path = resolve(&record, &granted, name, base, &fenced(s, &record))?;
+    let path = resolve(&record, &granted, name, &base, &fenced(s, &record))?;
     let cwd = cwd_of(s, &key, project, cwd)?;
     let program = Program { path, args: argv[1..].to_vec(), cwd, env: Vec::new(), stdin: false };
     Ok(Ready { key, program, env: env.unwrap_or_default() })
@@ -224,7 +228,7 @@ async fn spawn(
     let mut r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
     r.program.stdin = p.stdin.is_some();
     let base = s.plugins.work.base_env().await;
-    let started = children.spawn_with(&r.key, &r.program, |child| env_for(s, base, &r, child))?;
+    let started = children.spawn_with(&r.key, &r.program, |child| env_for(s, &base, &r, child))?;
     let (key, child) = (r.key.clone(), started.child);
     // From here a failure kills it.
     let kill = |e: WireError| {
@@ -332,7 +336,7 @@ async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result
                 .hold(&r.key, HoldKind::Process(child))
                 .map_err(|e| WireError::new(ErrorCode::Unavailable, e.message).because(reason::BACKEND_DOWN))?;
             *held.lock().expect("held lock") = Some((child, hold));
-            env_for(s, base, &r, child)
+            env_for(s, &base, &r, child)
         })
         .await;
     if let Some((child, _)) = held.lock().expect("held lock").take() {

@@ -115,6 +115,9 @@ pub enum Capability {
     /// The person's own sends to an agent through the send gate, and its queue. Owners only: never an agent (it sends
     /// through a plugin's command), never a guest.
     AgentsSend,
+    /// Run an agent's own installer, or put the question off. The person's, from a window: not even the local shell, which
+    /// an agent's own program can reach.
+    AgentsInstall,
     /// `aloft hook`: a terminal's agent reporting on its own terminal. Nobody else, an owner included.
     AgentHook,
     /// A plugin's backend seeing agents and their status, and an agent's latest reply.
@@ -129,7 +132,7 @@ pub enum Capability {
 
 impl Capability {
     /// Every capability, for exhaustive tests.
-    pub const ALL: [Capability; 56] = [
+    pub const ALL: [Capability; 57] = [
         Capability::Connected,
         Capability::ProjectRead,
         Capability::ProjectManage,
@@ -181,6 +184,7 @@ impl Capability {
         Capability::HostTerminalsRead,
         Capability::HostTerminalsReveal,
         Capability::AgentsSend,
+        Capability::AgentsInstall,
         Capability::AgentHook,
         Capability::HostAgentsRead,
         Capability::HostAgentsOpen,
@@ -242,6 +246,7 @@ impl Capability {
             Capability::HostTerminalsRead => "host.terminals.read",
             Capability::HostTerminalsReveal => "host.terminals.reveal",
             Capability::AgentsSend => "agents.send",
+            Capability::AgentsInstall => "agents.install",
             Capability::AgentHook => "agent.hook",
             Capability::HostAgentsRead => "host.agents.read",
             Capability::HostAgentsOpen => "host.agents.open",

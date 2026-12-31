@@ -89,6 +89,11 @@ fn declared(decl: &AgentDecl, plugin: &PluginId, state: AgentState) -> AgentInfo
         replies: decl.replies,
         models: vec![AgentModel { id: DEFAULT.into(), label: "Default".into(), efforts: Vec::new() }],
         efforts: vec![default()],
+        installer: None,
+        found: None,
+        installing: None,
+        path_line: None,
+        advice: None,
     }
 }
 
@@ -115,13 +120,21 @@ pub fn list(state: &State) -> Vec<AgentInfo> {
             out.push(w);
         }
     }
+    drop(checks);
+    let stand_in = state.plugins.knobs.installer.as_ref();
+    out.iter_mut().for_each(|a| state.installs.tell(a, stand_in));
     out.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
+/// [`list`], and whether the person put the question which agents they want off.
+pub fn listed(state: &State) -> AgentsListResult {
+    AgentsListResult { agents: list(state), not_now: crate::agents::install::not_now(state) }
+}
+
 /// Tells the owner's windows the whole list again.
 pub fn changed(state: &State) {
-    crate::ports::broadcast::<AgentsChanged>(state.fanout.as_ref(), &AgentsListResult { agents: list(state) });
+    crate::ports::broadcast::<AgentsChanged>(state.fanout.as_ref(), &listed(state));
 }
 
 /// Asks adapter `id` what its agent offers and keeps the answer (a failure is kept in memory and shown as `failed`).
@@ -137,15 +150,7 @@ pub async fn refresh(state: &State, id: &PluginId) {
         return;
     }
     changed(state);
-    let wait = DETECT_WAIT;
-    let call =
-        state.plugins.hosts.call(adapter.key(), CallPayload::AgentDetect {}, None, std::time::Instant::now() + wait);
-    let answer = match tokio::time::timeout(wait, call).await {
-        Ok(Ok(v)) => serde_json::from_value::<Detected>(v).map_err(|e| format!("an answer core cannot read: {e}")),
-        Ok(Err(e)) => Err(e.message),
-        Err(_) => Err("no answer in time".into()),
-    };
-    let failed = match answer {
+    let failed = match detect(state, &adapter).await {
         Ok(detected) => {
             state.records.set_detected(id, &detected, state.clock.now().0).err().map(|e| format!("not kept: {e:?}"))
         }
@@ -160,6 +165,65 @@ pub async fn refresh(state: &State, id: &PluginId) {
         };
     }
     changed(state);
+}
+
+async fn detect(state: &State, adapter: &Adapter) -> Result<Detected, String> {
+    let wait = DETECT_WAIT;
+    let call =
+        state.plugins.hosts.call(adapter.key(), CallPayload::AgentDetect {}, None, std::time::Instant::now() + wait);
+    match tokio::time::timeout(wait, call).await {
+        Ok(Ok(v)) => serde_json::from_value::<Detected>(v).map_err(|e| format!("an answer core cannot read: {e}")),
+        Ok(Err(e)) => Err(e.message),
+        Err(_) => Err("no answer in time".into()),
+    }
+}
+
+/// How old an answer "not signed in" may be and still be believed at a start: the person may have signed in elsewhere.
+const FRESH_MS: i64 = 5_000;
+
+/// Whether the agent is signed in, as its adapter last said; asked again when it said no a while ago. `None`: it does not
+/// know.
+pub async fn signed_in(state: &State, adapter: &Adapter) -> Option<bool> {
+    let (kept, at) = state.records.detected(adapter.id())?;
+    if kept.signed_in == Some(false) && state.clock.now().0 - at > FRESH_MS {
+        return ask_quietly(state, adapter).await;
+    }
+    kept.signed_in
+}
+
+/// [`refresh`] without "checking" in the windows, for a check nobody asked for: they hear only of another answer.
+async fn ask_quietly(state: &State, adapter: &Adapter) -> Option<bool> {
+    let before = cached(state.records.as_ref(), adapter.id());
+    let Ok(now) = detect(state, adapter).await else { return before?.signed_in };
+    let signed_in = now.signed_in;
+    if state.records.set_detected(adapter.id(), &now, state.clock.now().0).is_ok() && before.as_ref() != Some(&now) {
+        changed(state);
+    }
+    signed_in
+}
+
+/// How often an agent that started signed out is asked whether its person signed in, and for how long that often.
+const SIGN_IN_EVERY: Duration = Duration::from_secs(5);
+const SIGN_IN_SOON: u32 = 120;
+
+/// Asks `adapter` until its agent is signed in or run `run` of `id` ends: every window shows an agent that is ready as soon
+/// as it is. Only the adapter's yes or no is read, never the screen.
+pub async fn until_signed_in(
+    state: std::sync::Weak<State>,
+    adapter: Adapter,
+    id: agentloft_protocol::TerminalId,
+    run: u32,
+) {
+    for n in 0.. {
+        tokio::time::sleep(if n < SIGN_IN_SOON { SIGN_IN_EVERY } else { SIGN_IN_EVERY * 12 }).await;
+        let Some(s) = state.upgrade() else { return };
+        if !s.terminal(id).is_some_and(|l| l.run == run && l.exited().is_none()) {
+            return;
+        }
+        if ask_quietly(&s, &adapter).await == Some(true) {
+            return;
+        }
+    }
 }
 
 /// Refreshes every adapter that is on somewhere, side by side.
@@ -181,7 +245,7 @@ pub async fn serve(state: std::sync::Weak<State>) {
     let Some(mut asked) = state.upgrade().and_then(|s| s.detect.asked.lock().ok()?.take()) else { return };
     if let Some(s) = state.upgrade() {
         recheck_when_ready(&s);
-        tokio::spawn(async move { refresh_all(&s).await });
+        tokio::spawn(async move { tokio::join!(crate::agents::install::look(&s), refresh_all(&s)) });
     }
     while let Some(id) = asked.recv().await {
         let Some(s) = state.upgrade() else { return };

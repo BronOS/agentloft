@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Empty, TerminalId};
+use super::{Empty, ProjectId, TerminalId};
 use crate::FileId;
 use crate::capability::{Capability, Target};
 use crate::event::Event;
@@ -75,14 +75,118 @@ pub struct AgentInfo {
     pub isolated: bool,
     /// It answers the latest reply.
     pub replies: bool,
+    /// How agentloft installs it on this computer; absent for an agent it has no installer for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub installer: Option<AgentInstaller>,
+    /// Whether its program is on this computer, by a look alone (nothing is run); absent until agentloft looked, and
+    /// for an agent it has no installer for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub found: Option<bool>,
+    /// Its install, from the person's press until the agent opens or its tab is closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub installing: Option<AgentInstall>,
+    /// A line that adds its program's folder to the PATH of the person's shell, for terminals outside agentloft; absent
+    /// when that shell finds it. Shown to copy, never run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path_line: Option<String>,
+    /// A system package that makes it work better and is missing here, and the command that installs it: shown to copy,
+    /// never run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub advice: Option<AgentAdvice>,
     /// Every list starts with "Default" (id `default`), which passes nothing to the agent.
     pub models: Vec<AgentModel>,
     pub efforts: Vec<Choice>,
 }
 
+/// An agent's own installer, as agentloft knows it: the daemon's fixed words, never a client's or a plugin's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInstaller {
+    /// Who makes it: "Anthropic".
+    pub by: String,
+    /// The account it asks for: "You sign in with your Claude account."
+    pub account: String,
+    /// The maker's command, exactly as it runs.
+    pub command: String,
+    /// The program's name.
+    pub program: String,
+    /// Where the program goes, from the home folder: "~/.local/bin/claude".
+    pub to: String,
+}
+
+/// Where an install is.
+/// @open: a reader treats a value it does not know as `running`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallState {
+    /// After the one that runs now.
+    Next,
+    Running,
+    /// Its program is there. The agent takes the tab's place, or waits for its plugin (`agents.install` again opens it).
+    Installed,
+    Failed,
+}
+
+/// Why an agent was not installed, as the daemon found it out itself.
+/// @open: a reader treats a value it does not know as `other`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallTrouble {
+    /// The maker's site does not answer from this computer.
+    Unreachable,
+    /// It answers, but does not give the installer.
+    Declined,
+    NoCurl,
+    DiskFull,
+    /// The system stopped it for the memory it took.
+    NoMemory,
+    /// The installer ended well, and the program is in no folder agentloft looks in. It goes on looking.
+    NotFound,
+    /// The program is there and does not start.
+    Broken,
+    /// The installer's own words say it.
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInstall {
+    pub state: InstallState,
+    /// The tab its installer runs in, or ran in; absent while it is next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub terminal: Option<TerminalId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trouble: Option<InstallTrouble>,
+    /// The site the installer comes from: "claude.ai".
+    pub from: String,
+    /// A command that helps with the trouble (it installs curl): shown to copy, never run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub help: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AgentAdvice {
+    /// "bubblewrap".
+    pub package: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentsListResult {
     pub agents: Vec<AgentInfo>,
+    /// The person answered "Not now" to the question which agents they want on this computer. An install takes it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub not_now: bool,
 }
 
 pub struct AgentsList;
@@ -116,6 +220,53 @@ impl Method for AgentsCheck {
     type Params = AgentsCheckParams;
     type Result = Empty;
     fn target(_: &AgentsCheckParams) -> Target {
+        Target::None
+    }
+}
+
+// ---- installing an agent ------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AgentsInstallParams {
+    /// The project the installers' tabs open in.
+    pub project: ProjectId,
+    /// Which agents, in order; each must have an `installer`. One is installed at a time on a computer, the others wait.
+    pub agents: Vec<AgentId>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct AgentsInstallResult {
+    /// The tab of the install that runs now, when it is one of these; absent when they all wait for another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub terminal: Option<TerminalId>,
+}
+
+pub struct AgentsInstall;
+
+impl Method for AgentsInstall {
+    const NAME: &'static str = "agents.install";
+    const DOC: &'static str = "Run the makers' own installers, the daemon's fixed commands, each in a tab of its own, one after the other. \
+         The person's, from a window.";
+    const CAPABILITY: Capability = Capability::AgentsInstall;
+    type Params = AgentsInstallParams;
+    type Result = AgentsInstallResult;
+    fn target(p: &AgentsInstallParams) -> Target {
+        Target::Project(p.project.clone())
+    }
+}
+
+pub struct AgentsNotNow;
+
+impl Method for AgentsNotNow {
+    const NAME: &'static str = "agents.notNow";
+    const DOC: &'static str = "\"Not now\": the question which agents the person wants is not asked again on this computer. An install takes it back.";
+    const CAPABILITY: Capability = Capability::AgentsInstall;
+    type Params = Empty;
+    type Result = Empty;
+    fn target(_: &Empty) -> Target {
         Target::None
     }
 }

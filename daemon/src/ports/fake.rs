@@ -356,7 +356,7 @@ impl Model for MemModel {
                     project: t.project.clone(),
                     opener: t.opened_by.clone(),
                     place: layouts::place_in(m.layouts.get(&t.project).map(|k| &k.layout), t.id),
-                    file: t.file.is_some(),
+                    private: t.private(),
                 })
             }
             Target::Layout { project, items } => {
@@ -424,7 +424,7 @@ impl Model for MemModel {
 impl Records for MemModel {
     fn create_terminal(&self, new: NewTerminal) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, install, .. } = new;
         let project = &project;
         if let Launch::Command { argv } = &launch
             && argv.first().is_none_or(|p| p.is_empty())
@@ -455,8 +455,19 @@ impl Records for MemModel {
         let layout = layouts::place(&before, &at, id, entry).map_err(LayoutError::Refused)?;
         m.last_terminal = last;
         m.layouts.entry(project.clone()).or_default().layout = layout;
-        let record =
-            TerminalRecord { id, project: project.clone(), launch, title, opened_by: by, agent, frame, cwd, file };
+        let record = TerminalRecord {
+            id,
+            project: project.clone(),
+            launch,
+            title,
+            opened_by: by,
+            agent,
+            frame,
+            cwd,
+            file,
+            install,
+            sign_in: false,
+        };
         // After the project's last tab and before the next project's first, as the store reads them back.
         let rank = |p: &ProjectId| m.projects.iter().position(|q| &q.id == p);
         let mine = rank(project);
@@ -1246,7 +1257,7 @@ macro_rules! contract {
                     project: p.id.clone(),
                     opener,
                     place: $crate::access::Place::Main,
-                    file: false,
+                    private: false,
                 });
                 m.delete_terminal(t).unwrap();
                 assert_eq!(m.resolve(&Target::Terminal(t)), tab, "its viewers can still be told its exit");
@@ -1273,7 +1284,7 @@ macro_rules! contract {
                         project: p.id.clone(),
                         opener: Identity::LocalShell,
                         place: $crate::access::Place::Main,
-                        file: false,
+                        private: false,
                     })
                 );
                 m.retire(&p.id).unwrap();

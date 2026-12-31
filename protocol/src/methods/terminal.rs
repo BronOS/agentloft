@@ -475,11 +475,26 @@ pub struct TabInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub file: Option<TabFile>,
+    /// The agent whose installer runs or ran in it (`agents.install`); never for a guest, who sees nothing of the tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub install: Option<AgentId>,
+    /// Its agent started signed out, so this run shows a sign-in: no guest sees the tab until it runs again.
+    #[serde(default, rename = "signIn", skip_serializing_if = "std::ops::Not::not")]
+    #[ts(rename = "signIn", optional, as = "Option<bool>")]
+    pub sign_in: bool,
     /// The title a guest is shown: the person's, else the default, never one a program set (a shell's title is
     /// often `user@host: ~/path`). Only the daemon's, never on the wire: the daemon puts it in `title` for a guest.
     #[serde(skip)]
     #[ts(skip)]
     pub guest_title: String,
+}
+
+impl TabInfo {
+    /// The owner's alone, whatever a guest's scope: a program for a file, an agent's installer, a run with a sign-in.
+    pub fn private(&self) -> bool {
+        self.file.is_some() || self.install.is_some() || self.sign_in
+    }
 }
 
 // ---- events ---------------------------------------------------------------------------------------------

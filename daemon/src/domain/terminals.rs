@@ -15,7 +15,7 @@ impl SqlDomains {
     /// A terminal's record and place, with its agent row when it is an agent's tab, in one commit.
     fn create(&self, new: NewTerminal, row: Option<AgentRow>) -> Result<Created, LayoutError> {
         let frame = new.frame();
-        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, .. } = new;
+        let NewTerminal { project, launch, title, by, at, entry, agent, cwd, file, install, .. } = new;
         let project = &project;
         let argv_json = match &launch {
             Launch::Shell => None,
@@ -84,8 +84,8 @@ impl SqlDomains {
             tx.execute(
                 "INSERT INTO terminals
                      (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent, cwd,
-                      file)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                      file, install)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     id,
                     project.0,
@@ -98,7 +98,8 @@ impl SqlDomains {
                     frame_by,
                     agent_id,
                     cwd_text,
-                    file.as_ref().map(|f| &f.path)
+                    file.as_ref().map(|f| &f.path),
+                    install.as_ref().map(|a| &a.0)
                 ],
             )?;
             if let Some(row) = &row {
@@ -118,6 +119,8 @@ impl SqlDomains {
             frame,
             cwd,
             file,
+            install,
+            sign_in: false,
         };
         let mut m = self.write();
         m.next_terminal = u64::from(id) + 1;
@@ -158,6 +161,65 @@ impl Records for SqlDomains {
 
     fn agent_row(&self, id: TerminalId) -> Option<AgentRow> {
         self.agent_row_of(id)
+    }
+
+    fn become_agent(&self, id: TerminalId, launch: Launch, title: &str, row: AgentRow) -> Result<(), DomainError> {
+        let row = row.fail_closed();
+        let _emit = self.emitting();
+        let named = {
+            let m = self.read();
+            let record = m.terminal(id).ok_or(DomainError::NotFound)?;
+            if record.install.as_ref() != Some(&row.agent) || !matches!(launch, Launch::Agent { .. }) {
+                return Err(DomainError::Invalid("not this agent's installer".into()));
+            }
+            record.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| title.to_string())
+        };
+        self.store.transact(|tx| {
+            tx.execute(
+                "UPDATE terminals SET kind = 'agent', argv_json = NULL, install = NULL, agent = ?1, title = ?2
+                 WHERE id = ?3",
+                params![row.agent.0, named, id.0],
+            )?;
+            super::agents::save(tx, id, &row)?;
+            Ok::<_, DomainError>(())
+        })?;
+        let mut m = self.write();
+        if let Some(record) = m.terminals.iter_mut().find(|t| t.id == id) {
+            record.launch = launch;
+            record.title = Some(named);
+            record.agent = Some(row.agent.clone());
+            record.install = None;
+            // Until its run says otherwise: what the tab showed as an installer's stays the person's.
+            record.sign_in = true;
+        }
+        m.agents.insert(id, row);
+        Ok(())
+    }
+
+    fn set_sign_in(&self, id: TerminalId, on: bool, tell: bool) {
+        let _emit = self.emitting();
+        let project = {
+            let mut m = self.write();
+            let Some(record) = m.terminals.iter_mut().find(|t| t.id == id && t.sign_in != on) else { return };
+            record.sign_in = on;
+            record.project.clone()
+        };
+        // A guest's list says whether it sees the tab: the whole layout, then the ones who watch it.
+        if tell {
+            self.send_layout(&project);
+            self.send_tab(id);
+        }
+        if on && let Some(w) = self.wired.get() {
+            w.live.cut_guests(id);
+        }
+    }
+
+    fn not_now(&self) -> bool {
+        self.agents_not_now()
+    }
+
+    fn set_not_now(&self, on: bool) -> Result<(), DomainError> {
+        self.put_agents_not_now(on)
     }
 
     fn agent_typed(&self, id: TerminalId) -> Result<(), DomainError> {

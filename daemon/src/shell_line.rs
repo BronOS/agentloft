@@ -30,6 +30,11 @@ pub fn of_entry(launch: Launch) -> Launch {
     }
 }
 
+/// `word` as one word of a line.
+pub fn quoted(word: &str) -> std::borrow::Cow<'_, str> {
+    shell_words::quote(word)
+}
+
 /// What a line is called: its first word when that is plainly a program, so a guest never sees more (`TOKEN=x cmd`).
 pub fn name(line: &str) -> &str {
     let first = line.split_whitespace().next().unwrap_or_default();
