@@ -121,6 +121,14 @@ export interface Bridge extends AppWindow {
   ticket(): Promise<string>
   /** Shows the system's own confirmation; the approval when the person allowed it, else `null`. */
   confirmWiden(what: Approve): Promise<string | null>
+  /** "Update all" (ADR 0081): the app reads a staged update for itself, while it is staged; `false` when it needs its own
+   * question (`confirmWiden`). An app older than the page has not these three. */
+  seeUpdate?(stage: string): Promise<boolean>
+  /** One system confirmation for all of them, in the app's own words from what it read; `false` when the person allowed none. */
+  confirmUpdates?(all: { stage: string; manifestHash: string }[]): Promise<boolean>
+  /** After that yes, the approval for one of them: once each, in that order, for a few minutes, in this window. The stage may be
+   * a new one of the same update. */
+  approveUpdate?(one: { stage: string; manifestHash: string }): Promise<string>
   /** Whether the app starts at login; `foreign`: a login item the app did not make, left alone. */
   loginItem(): Promise<'on' | 'off' | 'foreign'>
   /** Turning it on asks with a system dialog first; `denied`: the person said no. */

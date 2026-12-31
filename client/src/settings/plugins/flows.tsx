@@ -1,9 +1,10 @@
-// The dialogs of the plugin screens, one at a time: add from a folder or git, approve what was staged, uninstall. Each
-// screen asks for one with `open`; what is staged goes on to its approval.
+// The dialogs of the plugin screens, one at a time: add from a folder or git, approve what was staged, update all, uninstall.
+// Each screen asks for one with `open`; what is staged goes on to its approval.
 
 import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
-import { useState, type ReactNode } from 'react'
+import { Suspense, useState, type ReactNode } from 'react'
 import { navigate } from '../../router.ts'
+import { lazyDialog } from '../../ui/lazyDialog.tsx'
 import { toast } from '../../ui/toast.tsx'
 import { AddFolder } from './AddFolder.tsx'
 import { AddGit } from './AddGit.tsx'
@@ -11,10 +12,13 @@ import { ApproveDialog } from './Approve.tsx'
 import type { PluginApi, PluginInfo, Staged } from './shapes.ts'
 import { Uninstall } from './Uninstall.tsx'
 
+const UpdateAll = lazyDialog(() => import('./UpdateAll.tsx').then((m) => m.UpdateAll))
+
 export type Flow =
   | { kind: 'folder' }
   | { kind: 'git'; url?: string; tag?: string }
   | { kind: 'approve'; staged: Staged }
+  | { kind: 'updateAll'; plugins: readonly PluginInfo[] }
   | { kind: 'uninstall'; plugin: PluginInfo }
 
 export interface FlowEnv {
@@ -50,6 +54,12 @@ export function useFlows(env: FlowEnv): { open: (f: Flow) => void; node: ReactNo
           navigate({ page: 'settings', section: 'plugin', sub: p.id })
         }}
       />
+    )
+  } else if (flow?.kind === 'updateAll') {
+    node = (
+      <Suspense fallback={null}>
+        <UpdateAll plugins={flow.plugins} api={env.api} onClose={close} />
+      </Suspense>
     )
   } else if (flow?.kind === 'uninstall') {
     const p = flow.plugin

@@ -113,6 +113,9 @@ test('Install: worded from the stage main read itself, bound to its manifest', (
   const d = widenWords(what, null, { staged: staged({ permissions: many }) })!.detail
   assert.equal(d.match(/^• /gm)?.length, 12)
   assert.match(d, /…and 3 more, listed in agentloft’s window\./)
+  // The daemon's warning beside a permission is part of it.
+  const local = staged({ permissions: [{ key: 'net', tone: 'net', text: ['Reach the server you choose in its settings'], more: 'It may be on your own computer or local network.', new: true }] })
+  assert.match(widenWords(what, null, { staged: local })!.detail, /• Reach the server you choose in its settings \(new\)\n {3}It may be on your own computer or local network\.\nAllow it/)
   // A plugin names itself: its name is one clean line.
   const evil = staged({ plugin: { id: 'x.y', name: 'Nice\u{202e}\nAllow', version: '1' } })
   assert.equal(widenWords(what, null, { staged: evil })!.message, 'Allow agentloft to install Nice Allow 1?')

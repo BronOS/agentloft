@@ -39,6 +39,9 @@ export function permissionLine(p: Permission, max = 160): string {
   return clean(p.text.map((w) => (typeof w === 'string' ? w : `“${w.code}”`)).join(''), '', max)
 }
 
+/** What the daemon adds to a permission (that a server may be on the person's own network), on a line of its own. */
+const warning = (p: Permission): string => (p.more ? `\n   ${clean(p.more, '', Infinity)}` : '')
+
 function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder' | 'network' }>, seen: PluginSeen): { message: string; detail: string } | null {
   if (what.kind === 'install') {
     const st = seen.staged
@@ -57,7 +60,7 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder'
         : `${clean(s.url, '?', 160)} at ${clean(s.tag, '?', 64)}`
     const from = where(st.source)
     const verb = st.downgrade ? `go back to ${name} ${version}` : st.installed ? `update ${name} to ${version}` : `install ${name} ${version}`
-    const listed = st.permissions.slice(0, MAX_PERMISSIONS).map((p) => `• ${permissionLine(p)}${p.new ? ' (new)' : ''}`)
+    const listed = st.permissions.slice(0, MAX_PERMISSIONS).map((p) => `• ${permissionLine(p)}${p.new ? ' (new)' : ''}${warning(p)}`)
     const more = st.permissions.length - listed.length
     const may = st.permissions.length
       ? `It may:\n${listed.join('\n')}\n${more > 0 ? `…and ${more} more, listed in agentloft’s window.\n` : ''}`
@@ -103,6 +106,97 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder'
     message: `Allow guests of ${project} to see ${plugin}?`,
     detail: `Guests invited to see everything in ${project} get ${plugin}’s views as tabs, read only. Allow it only if you just turned on “Guests see it”.`,
   }
+}
+
+/** A question's words. */
+export interface Words {
+  message: string
+  detail: string
+}
+
+/** Text that is not to be mistaken for another: what cannot be seen in it is written out, as `\u{202e}`. */
+const seen = (s: string): string => s.replaceAll('\\', '\\\\').replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu, written)
+const written = (c: string): string => `\\u{${c.codePointAt(0)!.toString(16)}}`
+/** The same for a name: its spaces too, where they are more than one or at an end. */
+const wholeName = (s: string): string => seen(s).replace(/^ +| +$| {2,}/g, (run) => written(' ').repeat(run.length))
+/** The same for a program, a path or a site: whatever is not ASCII, since letters of two alphabets look alike. */
+const wholeCode = (s: string): string => wholeName(s).replace(/[^\x20-\x7e]/gu, written)
+
+/** One update's lines: its id beside the name it gives itself, and every permission it newly asks for, all whole. */
+function updateLines(s: Staged): string[] {
+  const which = `${wholeName(s.plugin.name)} (${wholeCode(s.plugin.id)}) ${wholeCode(s.installed?.version ?? '')} to ${wholeCode(s.plugin.version)}`
+  if (!s.permissions.length) return [`• ${which}`]
+  return [
+    `${which} may now also:`,
+    ...s.permissions.map((p) => `• ${p.text.map((w) => (typeof w === 'string' ? seen(w) : `“${wholeCode(w.code)}”`)).join('')}${warning(p)}`),
+  ]
+}
+
+/** The order the updates are shown in, and the one in which the yes for them is good: those that ask for more first. */
+export const inOrder = (all: readonly Staged[]): Staged[] => [...all.filter((s) => s.permissions.length), ...all.filter((s) => !s.permissions.length)]
+
+/** Question `n` of `of` about `part`. */
+function wordsFor(part: readonly Staged[], n: number, of: number): Words {
+  const more = part.filter((s) => s.permissions.length).map((s) => `${updateLines(s).join('\n')}\n\n`)
+  const none = part.filter((s) => !s.permissions.length).flatMap(updateLines)
+  return {
+    message: `Allow agentloft to update ${part.length === 1 ? '1 plugin' : `${part.length} plugins`}?${of > 1 ? ` (question ${n} of ${of})` : ''}`,
+    detail:
+      more.join('') +
+      (none.length ? `${none.length === 1 ? 'This one asks' : 'These ask'} for nothing new:\n${none.join('\n')}\n\n` : '') +
+      (of > 1 ? 'Nothing is updated before you allow each question. ' : '') +
+      'Allow it only if you just chose to update your plugins.',
+  }
+}
+
+/** The most rows of one question about several updates, its first and last lines and the empty ones included. */
+export const MAX_ROWS = 34
+/** Where a line wraps, at the latest: macOS gives the detail some 40 characters, and the message, in bold, some 30. */
+const WIDTH = { message: 30, detail: 40 }
+
+/** The rows `text` takes in lines of `width`, broken between words where that is possible. */
+function rowsOf(text: string, width: number): number {
+  let rows = 0
+  for (const line of text.split('\n')) {
+    rows++
+    let used = 0
+    for (const word of line.split(' ')) {
+      const n = [...word].reduce((sum, c) => sum + (c <= '\u{ff}' ? 1 : 2), 0)
+      if (used && used + 1 + n <= width) used += 1 + n
+      else {
+        if (used) rows++
+        rows += Math.max(0, Math.ceil(n / width) - 1)
+        used = n % width || (n && width)
+      }
+    }
+  }
+  return rows
+}
+export const rows = (w: Words): number => rowsOf(w.message, WIDTH.message) + rowsOf(w.detail, WIDTH.detail)
+
+const from = (s: Staged['source']): string | null => ('url' in s ? s.url : null)
+
+/** Whether an update may share a question with others: a newer version from the plugin's own repository, with nothing to
+ * choose, and short enough to be shown whole. Any other has its own question. */
+export function fitsTogether(s: Staged): boolean {
+  if (!s.installed || s.downgrade || s.oldData || s.takes?.length) return false
+  if (from(s.source) === null || from(s.source) !== from(s.installed.source)) return false
+  return rows(wordsFor([s], 999, 999)) <= MAX_ROWS
+}
+
+/** The questions for all plugins of one "Update all", from what the daemon says of each: as many as it takes to hide
+ * nothing. Null when one of them does not belong in it. */
+export function updateWords(all: readonly Staged[]): Words[] | null {
+  if (!all.length || !all.every(fitsTogether)) return null
+  const whole = wordsFor(inOrder(all), 1, 1)
+  if (rows(whole) <= MAX_ROWS) return [whole]
+  const parts: Staged[][] = []
+  for (const s of inOrder(all)) {
+    const last = parts.at(-1)
+    if (last && rows(wordsFor([...last, s], 999, 999)) <= MAX_ROWS) last.push(s)
+    else parts.push([s])
+  }
+  return parts.map((part, i) => wordsFor(part, i + 1, parts.length))
 }
 
 /** What main itself holds for the project an invite or a folder names: its name and its tabs' titles. */

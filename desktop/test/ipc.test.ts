@@ -172,7 +172,7 @@ test('the folder picker says what the folder is for, in the system dialog’s ow
 test('a window on another computer gets the smaller bridge, at its own origin only', () => {
   const far = (over: Partial<Sender> = {}): Sender => ({ top: true, url: 'https://example.com/p/p1', kind: 'project', remote: 'https://example.com', ...over })
   for (const v of VERBS) assert.equal(allowed(far(), 'project', ORIGIN, v), REMOTE_VERBS.includes(v), v)
-  for (const v of ['ticket', 'confirmWiden', 'loginItem', 'setLoginItem', 'chooseFolder', 'openInSystem', 'reveal'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
+  for (const v of ['ticket', 'confirmWiden', 'seeUpdate', 'confirmUpdates', 'approveUpdate', 'loginItem', 'setLoginItem', 'chooseFolder', 'openInSystem', 'reveal'] as const) assert.ok(!REMOTE_VERBS.includes(v), v)
   assert.ok(!allowed(far(), 'project', ORIGIN), 'no verb named')
   for (const url of ['https://example.com:8443/', 'http://example.com/', 'https://u:p@example.com/', `${ORIGIN}/p/p1`]) assert.ok(!allowed(far({ url }), 'project', ORIGIN, 'windows'), url)
   assert.ok(!allowed(far({ top: false }), 'project', ORIGIN, 'windows'), 'an iframe')
@@ -206,4 +206,19 @@ test('quit and the client’s settings carry whether a click is behind them', ()
   assert.equal(argsOf('textSaved', ['yes']), null)
   assert.deepEqual(argsOf('setClientSettings', [{ theme: 'x' }, true]), [{ theme: 'x' }, true])
   assert.equal(argsOf('setClientSettings', [{ theme: 'x' }]), null)
+})
+
+test('Update all: the page names stages and their manifests, and nothing else', () => {
+  const one = { stage: 'st_1', manifestHash: 'f'.repeat(64) }
+  assert.deepEqual(argsOf('seeUpdate', ['st_1']), ['st_1'])
+  for (const bad of [[], ['../s'], [1], ['st_1', 'x']]) assert.equal(argsOf('seeUpdate', bad), null, JSON.stringify(bad))
+  assert.deepEqual(argsOf('confirmUpdates', [[one, { ...one, stage: 'st_2' }]]), [[one, { ...one, stage: 'st_2' }]])
+  assert.deepEqual(argsOf('approveUpdate', [one]), [one])
+  for (const bad of [{ ...one, name: 'Vault' }, { stage: 'st_1' }, { ...one, manifestHash: 'f' }, { ...one, stage: 'a/b' }, null, 'st_1']) {
+    assert.equal(argsOf('approveUpdate', [bad]), null, JSON.stringify(bad))
+    assert.equal(argsOf('confirmUpdates', [[one, bad]]), null, JSON.stringify(bad))
+  }
+  // However many plugins have an update: main asks in several questions.
+  assert.equal(argsOf('confirmUpdates', [Array.from({ length: 65 }, () => one)])?.length, 1)
+  for (const bad of [[], [[]], [one]]) assert.equal(argsOf('confirmUpdates', bad), null)
 })
