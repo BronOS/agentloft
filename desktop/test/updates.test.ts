@@ -1,8 +1,8 @@
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Approve, Permission, Staged } from '@agentloft/sdk/protocol.gen.ts'
 import { fitsTogether, MAX_ROWS, rows, updateWords, type Words } from '../src/main/confirm.ts'
-import { APPROVAL_MS, updates, YES_MS } from '../src/main/updates.ts'
+import { APPROVAL_MS, SEEN_MS, updates, YES_MS } from '../src/main/updates.ts'
 
 const url = (id: string) => `https://github.com/example/${id}`
 const says = (...text: Permission['text']): Permission => ({ key: String(text), tone: 'net', text, new: true })
@@ -64,6 +64,10 @@ test('one question names every plugin, its versions and all it newly asks for', 
 test('the daemon’s warning beside a permission is in the question, and counted', () => {
   const net = { ...says('Reach the server you choose in its settings'), more: 'It may be on your own computer or local network.' }
   assert.match(updateWords([staged('gmail', 'g1', [net])])![0]!.detail, /^Gmail \(gmail\) 1\.0\.0 to 1\.1\.0 may now also:\n• Reach the server you choose in its settings\n {3}It may be on your own computer or local network\.\n\n/)
+  // Its indentation too: a line that is full with it goes on in the next row.
+  const more = 'It may be on this computer or in network'
+  const count = (text: string) => rows({ message: '', detail: text }) - 1
+  assert.deepEqual([more, ` ${more}`, `   ${more}`, `   ${more.slice(3)}`].map(count), [1, 2, 2, 1])
   assert.equal(fitsTogether(staged('a', 'a1', many(12))), true)
   assert.equal(fitsTogether(staged('a', 'a1', many(12).map((p) => ({ ...p, more: 'It may be on your own computer or local network.' })))), false)
 })
@@ -228,6 +232,7 @@ test('a yes is its window’s, until that shows another page, and for a few minu
 test('a no is a no to all, also to the second of two questions, and takes an earlier yes with it', async () => {
   const m = main(vault, gmail)
   await m.allowed(vault, gmail)
+  for (const s of [vault, gmail]) await m.u.see(1, s.stage)
   assert.equal(await m.ask([vault, gmail], false), false)
   await assert.rejects(m.u.approve(1, named(vault)), refused)
 
@@ -272,4 +277,26 @@ test('an approval that comes when its window has gone is not handed over', async
   u.forget(1)
   mint()
   await assert.rejects(late, refused)
+})
+
+test('what main read is let go of after the yes, and an hour after it was read; a no keeps it for the next try', async () => {
+  const m = main(vault, gmail)
+  for (const s of [vault, gmail]) await m.u.see(1, s.stage)
+  assert.equal(await m.ask([vault, gmail], false), false)
+  assert.equal(await m.ask([vault, gmail]), true)
+  await assert.rejects(m.ask([vault, gmail]), /did not read/)
+
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const n = main(vault, gmail)
+    await n.u.see(1, 'v1')
+    mock.timers.tick(SEEN_MS - 1)
+    await n.u.see(1, 'g1')
+    mock.timers.tick(SEEN_MS - 1)
+    assert.equal(await n.ask([vault, gmail], false), false, 'an hour from the last one')
+    mock.timers.tick(1)
+    await assert.rejects(n.ask([vault, gmail]), /did not read/)
+  } finally {
+    mock.timers.reset()
+  }
 })

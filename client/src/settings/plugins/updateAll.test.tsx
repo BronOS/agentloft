@@ -1,4 +1,4 @@
-import { ConnectionClosed } from '@agentloft/sdk/client.ts'
+import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeApi, PERMS, plugin, staged } from './fixtures.ts'
@@ -20,11 +20,15 @@ afterEach(() => {
 
 const some = (...ids: string[]) => ids.map((id) => plugin({ id, name: id.toUpperCase(), version: '1.0.0', update: { version: '1.1.0' } }))
 
+const at = (id: string, commit: string) => ({ kind: 'index', id, url: 'https://example.org/x', tag: 'v1', commit }) as const
+
 /** A daemon that stages 1.1.0 of each plugin with a new stage id each time; `change` alters what it stages or fails it. */
 function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({}), over: Partial<PluginApi> = {}) {
   const times = new Map<string, number>()
   const open = new Map<string, string>()
   const versions = new Map(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => [id, '1.0.0']))
+  /** The commit of whatever is installed at the end. */
+  const is = { commit: 'new' }
   const f = fakeApi({
     stage: async (source) => {
       const id = 'plugin' in source ? source.plugin : ''
@@ -36,6 +40,7 @@ function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({
         stage: `${id}-${time}`,
         plugin: { id, name: id.toUpperCase(), version: '1.1.0' },
         installed: { version: '1.0.0', source: { kind: 'bundled', path: '/x' } },
+        source: at(id, 'new'),
         manifestHash: `hash-${id}`,
         permissions: [],
         kept: [],
@@ -50,16 +55,17 @@ function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({
       versions.set(id, '1.1.0')
       return { plugin: plugin({ id, name: id.toUpperCase(), version: '1.1.0' }) }
     },
-    list: async () => ({ plugins: [...versions].map(([id, version]) => plugin({ id, version })), secrets: { backend: 'keyfile', state: 'ready' } }),
+    list: async () => ({ plugins: [...versions].map(([id, version]) => plugin({ id, version, source: at(id, is.commit) })), secrets: { backend: 'keyfile', state: 'ready' } }),
     ...over,
   })
-  return { ...f, open, versions, did: (name: string) => f.calls.filter((c) => c[0] === name).map((c) => c[1]) }
+  return { ...f, open, versions, is, did: (name: string) => f.calls.filter((c) => c[0] === name).map((c) => c[1]) }
 }
 const refuse = (words: string): never => {
   throw new Error(words)
 }
 
 const lost = () => Promise.reject(new ConnectionClosed())
+const late = () => Promise.reject(new ProtocolError('timeout', 'no answer in time'))
 const full = () => Promise.reject(new Error('the disk is full'))
 /** How a round of one plugin ends when its approval goes this way. */
 async function end(approve: (d: ReturnType<typeof daemon>) => PluginApi['approve'], over: Partial<PluginApi> = {}) {
@@ -202,6 +208,13 @@ describe('a round of updates', () => {
     // The connection closed: the daemon went on to the end, or may still be at it.
     expect(await end((d) => () => (d.versions.set('a', '1.1.0'), lost()))).toMatchObject({ at: 'updated', says: '1 plugin updated.' })
     expect(await end(() => lost)).toEqual({ at: 'not', now: undefined, says: 'Not confirmed: A.' })
+    // As for one that took too long: it may still run.
+    expect(await end((d) => () => (d.versions.set('a', '1.1.0'), late()))).toMatchObject({ at: 'updated' })
+    expect(await end(() => late)).toEqual({ at: 'not', now: undefined, says: 'Not confirmed: A.' })
+    // The same version from another commit, or after this one was refused, is somebody else's.
+    const others = (d: ReturnType<typeof daemon>) => () => (d.versions.set('a', '1.1.0'), (d.is.commit = 'other'), lost())
+    expect(await end(others)).toEqual({ at: 'not', now: '1.1.0', says: 'Nothing was updated. Not updated: A.' })
+    expect(await end((d) => () => (d.versions.set('a', '1.1.0'), full()))).toMatchObject({ at: 'not', now: '1.1.0' })
     expect(await end(() => full, { list: lost })).toEqual({ at: 'not', now: undefined, says: 'Not confirmed: A.' })
   })
 

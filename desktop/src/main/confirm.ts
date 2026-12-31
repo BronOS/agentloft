@@ -154,17 +154,18 @@ export const MAX_ROWS = 34
 /** Where a line wraps, at the latest: macOS gives the detail some 40 characters, and the message, in bold, some 30. */
 const WIDTH = { message: 30, detail: 40 }
 
-/** The rows `text` takes in lines of `width`, broken between words where that is possible. */
+/** The rows `text` takes in lines of `width`, broken between words where that is possible; spaces at a line's start count. */
 function rowsOf(text: string, width: number): number {
   let rows = 0
   for (const line of text.split('\n')) {
     rows++
-    let used = 0
+    // What the row holds; -1: nothing yet, so no space comes before the word.
+    let used = -1
     for (const word of line.split(' ')) {
       const n = [...word].reduce((sum, c) => sum + (c <= '\u{ff}' ? 1 : 2), 0)
-      if (used && used + 1 + n <= width) used += 1 + n
+      if (used + 1 + n <= width) used += 1 + n
       else {
-        if (used) rows++
+        if (used >= 0) rows++
         rows += Math.max(0, Math.ceil(n / width) - 1)
         used = n % width || (n && width)
       }
