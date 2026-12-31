@@ -2,7 +2,7 @@
 // file is one (files/notes/).
 
 import type { AgentsSendParams, ProjectId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
-import type { NewTab } from '../agents/SendPanel.tsx'
+import type { NewTab } from '../agents/sendWords.ts'
 import type { Notes } from './store.ts'
 
 /** Where a note is, as the page that shows the subject tells it: plain values, the text it is on among them. */

@@ -5,15 +5,56 @@
 
 import { ProtocolError } from '@agentloft/sdk/client.ts'
 import type { PluginErrorCode, ProjectInfo, QueuedSend, SendTo, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, createElement, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { HereContext, useApp, why } from '../context.ts'
 import { hideOverlays } from '../main/Overlays.tsx'
 import { toast } from '../ui/toast.tsx'
 import { Opens } from './opens.ts'
 import { viewportHint } from '../terminal/TerminalView.tsx'
-import { dropWords, heldByPerson, nameOf, refuseWords, SendPanel, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './SendPanel.tsx'
+import type { SendPanel, SendPanelProps } from './SendPanel.tsx'
+import { dropWords, heldByPerson, nameOf, refuseWords, type NewTab, type SendKind, type SendOutcome, type SendTarget } from './sendWords.ts'
 import { statusFromWire } from './status.ts'
+
+/** The popover, once it is here: fetched with the first ask. Not a Suspense, as in ../files/FilePane.tsx. */
+let panel: typeof SendPanel | null = null
+let coming: Promise<void> | null = null
+const waiting = new Set<() => void>()
+
+export function loadPanel(): Promise<void> {
+  return (coming ??= import('./SendPanel.tsx')
+    .then(
+      (m) => m.SendPanel,
+      // A daemon updated meanwhile serves another one.
+      () => NoPanel,
+    )
+    .then((shows) => {
+      panel = shows
+      for (const l of waiting) l()
+    }))
+}
+
+function Panel(p: SendPanelProps): ReactNode {
+  useEffect(() => void loadPanel(), [])
+  const shows = useSyncExternalStore(
+    (l) => {
+      waiting.add(l)
+      return () => void waiting.delete(l)
+    },
+    () => panel,
+  )
+  return shows && createElement(shows, p)
+}
+
+/** The panel did not come: nothing can be sent, and the page hears so. */
+function NoPanel({ onClose }: SendPanelProps): ReactNode {
+  const close = useRef(onClose)
+  useEffect(() => {
+    toast('Not sent: agentloft was updated or stopped while this page was open. Reload the page.', { error: true })
+    close.current()
+  }, [])
+  return null
+}
 
 /** What a page hears: null when the text was sent; else why not. */
 export type SendAnswer = { code: string; reason?: string } | null
@@ -524,7 +565,7 @@ export function SendHost({
       <SendSplit.Provider value={split}>{children}</SendSplit.Provider>
       {asking ? within(
         overlay,
-        <SendPanel
+        <Panel
           key={asking.key}
           plugin={asking.plugin}
           project={project?.name ?? ''}

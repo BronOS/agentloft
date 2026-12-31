@@ -3,7 +3,7 @@
 
 import type { AgentsOutcomeData, AgentsQueueResult } from '@agentloft/sdk/protocol.gen.ts'
 import type { Session } from '../session/session.ts'
-import { dropWords, refuseWords, type SendOutcome } from '../agents/SendPanel.tsx'
+import { dropWords, refuseWords, type SendOutcome } from '../agents/sendWords.ts'
 import { keepEarly, outcomeOf } from '../agents/SendHost.tsx'
 import { toast } from '../ui/toast.tsx'
 import { count, type Notes, type NotesStore } from './store.ts'
