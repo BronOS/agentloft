@@ -42,6 +42,7 @@ test('quit keeps or stops', async () => {
     await bye
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })
@@ -81,6 +82,7 @@ test('a stop closes the windows', async () => {
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

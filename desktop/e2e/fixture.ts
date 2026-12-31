@@ -252,6 +252,7 @@ export async function running(): Promise<{
   } catch (e) {
     await app.close().catch(() => {})
     d.stdin?.end()
+    await exited(d)
     sb.done()
     throw e
   }
@@ -307,6 +308,13 @@ function removeTree(dir: string) {
   } catch {
     // Gone already, or not ours to change: the removal says which.
   }
-  // What the app just ended may still write its last file.
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  // What the app just ended may still write its last file. `maxRetries` does not wait for it: Node 26's `rmSync` gave up after 45 ms.
+  for (let left = 20; ; left--) {
+    try {
+      return rmSync(dir, { recursive: true, force: true })
+    } catch (e) {
+      if (left === 0 || (e as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+    }
+  }
 }

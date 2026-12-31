@@ -495,6 +495,18 @@ describe('what ends a press that crossed', () => {
   })
 })
 
+it('a press in the page the keys came from still crossed when the opened one is given them again, by its window (Chrome)', () => {
+  const tree = document.createElement('iframe')
+  frame.parentElement!.append(tree)
+  for (const f of [frame, tree]) Object.defineProperty(f, 'contentWindow', { value: { focus: () => f.focus() } })
+  giveFrameFocus(tree)
+  over(tree)
+  giveFrameFocus(frame)
+  giveFrameFocus(frame)
+  expect(wentBack(tree)).toBe(true)
+  expect([hasKeys(frame), hasKeys(tree)]).toEqual([false, true])
+})
+
 it('keys given to a page a second time, once its content is drawn, leave the next click where it was made', () => {
   const tree = document.createElement('iframe')
   frame.parentElement!.append(tree)

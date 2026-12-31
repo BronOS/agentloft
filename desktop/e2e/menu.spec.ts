@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { asClick, daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, daemon, exited, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
 
 // Three tabs; the first is active. One menu command moves one tab, and so does one Ctrl+Tab: neither reaches the page
 // twice (a menu item shows its key but never takes it, and the page runs a menu command once).
@@ -37,6 +37,7 @@ test.fixme('one key, one command', async () => {
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

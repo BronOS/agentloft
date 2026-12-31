@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { asClick, daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, daemon, exited, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
 
 type Opens = { agentloft: { openProject(id: string): Promise<void> } }
 const mac = process.platform === 'darwin'
@@ -45,6 +45,7 @@ test('a command’s own key works in the app, is in the Mac’s menu at once, an
     await two.app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

@@ -7,7 +7,7 @@ import { useContext, useId, useState, type ReactNode } from 'react'
 import { HAS_HINTS } from '../ui/hints.ts'
 import { AgentMark, Icon } from '../ui/kit.tsx'
 import { SendSplit } from './SendHost.tsx'
-import { nameOf } from './SendPanel.tsx'
+import { nameOf } from './sendWords.ts'
 import './agents.css'
 
 export function SendSplitButton({ sendTo, placement, plugin, own }: { sendTo: SendTo; placement: number; plugin: string; own: boolean }): ReactNode {

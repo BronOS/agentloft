@@ -6,8 +6,8 @@ import { tab } from '../../test/app.tsx'
 import { App, HereContext, type AppContext } from '../context.ts'
 import { fromSnapshot } from '../session/model.ts'
 import { ProtocolError } from '@agentloft/sdk/client.ts'
-import { keepEarly, SendHost, SendSplit, SendToAgent, type SplitSend } from './SendHost.tsx'
-import type { SendKind } from './SendPanel.tsx'
+import { keepEarly, loadPanel, SendHost, SendSplit, SendToAgent, type SplitSend } from './SendHost.tsx'
+import type { SendKind } from './sendWords.ts'
 
 const hidden = vi.hoisted(() => ({ n: 0 }))
 vi.mock('../main/Overlays.tsx', () => ({ hideOverlays: () => void hidden.n++ }))
@@ -20,6 +20,7 @@ const KINDS: SendKind[] = [{ agent: 'claude', label: 'Claude Code', mark: 'C', m
 afterEach(cleanup)
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
+beforeAll(() => loadPanel())
 beforeAll(() => {
   HTMLElement.prototype.showPopover = function (this: HTMLElement) {
     this.setAttribute('open', '')

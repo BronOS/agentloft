@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { orderTargets, SendPanel, type SendTarget } from './SendPanel.tsx'
+import { orderTargets, SendPanel } from './SendPanel.tsx'
+import type { SendTarget } from './sendWords.ts'
 
 afterEach(cleanup)
 // happy-dom draws no top layer: a shown popover dialog is marked open so its contents can be found by role.

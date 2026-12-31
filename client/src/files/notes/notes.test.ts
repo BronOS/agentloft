@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NoteMark, NotesPage, Passage } from '../../plugins/pageFile.ts'
-import type { SendTarget } from '../../agents/SendPanel.tsx'
+import type { SendTarget } from '../../agents/sendWords.ts'
 import { tooLong } from '../../notes/compose.ts'
 import { Desk } from '../../notes/desk.ts'
 import { offered } from '../../notes/sending.tsx'

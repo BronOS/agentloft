@@ -93,8 +93,9 @@ export function giveStandInFocus(el: HTMLElement): void {
 export function giveFrameFocus(frame: HTMLElement): void {
   // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
   // the page that had the keys before is still the one they were taken from.
-  const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
-  takes(frame, again !== null)
+  const there = frame.ownerDocument.activeElement === frame
+  const again = there && marked?.frame === frame ? marked : null
+  takes(frame, there)
   standIn = null
   given = frame
   keys = frame
