@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACTIVE_MS, acts } from './gesture.ts'
-import { actedIn, crossed, giveFrameFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
+import { actedIn, crossed, giveFrameFocus, giveStandInFocus, grabberGone, guardFrameFocus, hasKeys, onFrameGrab, onFramePress, saysHere } from './frameFocus.ts'
 
 let off: (() => void) | null = null
 let term: HTMLTextAreaElement
@@ -24,6 +24,13 @@ function pageTakesFocus() {
   frame.focus()
   window.dispatchEvent(new FocusEvent('blur'))
   vi.advanceTimersByTime(20)
+}
+
+/** The press crossed with this window's move of the keys, and they had the time to go back. */
+function wentBack(f: HTMLElement): boolean {
+  const was = crossed(f, performance.now())
+  vi.advanceTimersByTime(50)
+  return was
 }
 
 const over = (el: Element) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
@@ -301,6 +308,67 @@ describe('whose click it is', () => {
   })
 })
 
+it('a press that crossed with the keys going to what stands in for a page not drawn yet gets them back, also once that page has them', () => {
+  const pane = document.createElement('div')
+  pane.tabIndex = -1
+  const opened = document.createElement('iframe')
+  frame.parentElement!.append(pane, opened)
+  for (const drawn of [false, true]) {
+    giveFrameFocus(frame)
+    over(frame)
+    giveStandInFocus(pane)
+    expect([document.activeElement, hasKeys(frame)]).toEqual([pane, false])
+    if (drawn) giveFrameFocus(opened)
+    expect(crossed(opened, performance.now()), 'not the page they were taken from').toBe(false)
+    expect(wentBack(frame)).toBe(true)
+    expect(hasKeys(frame)).toBe(true)
+    expect(crossed(frame, performance.now()), 'once').toBe(false)
+  }
+  // What stood in is drawn anew before the page is there: nothing has the keys meanwhile.
+  giveFrameFocus(frame)
+  giveStandInFocus(pane)
+  pane.blur()
+  pane.remove()
+  giveFrameFocus(opened)
+  expect(wentBack(frame)).toBe(true)
+  frame.parentElement!.append(pane)
+  // The person took them to the terminal before: the window's move from there is none from a page.
+  giveFrameFocus(frame)
+  giveFrameFocus(opened)
+  term.focus()
+  giveStandInFocus(pane)
+  expect(crossed(frame, performance.now())).toBe(false)
+})
+
+it('a press that brought the keys back to its page by itself counts there, and the page is not given them once more', () => {
+  const opened = document.createElement('iframe')
+  frame.parentElement!.append(opened)
+  giveFrameFocus(frame)
+  over(frame)
+  giveFrameFocus(opened)
+  saysHere(frame, false)
+  expect(crossed(frame, performance.now())).toBe(true)
+  // Its word of them is right behind the press. The document stays on the other one until that one says that they left it.
+  saysHere(frame, true)
+  vi.advanceTimersByTime(50)
+  expect(document.activeElement, 'given again, the row that was pressed would lose them').toBe(opened)
+  expect(crossed(frame, performance.now()), 'what else the page says of the press').toBe(true)
+  // They left it after all.
+  saysHere(frame, false)
+  vi.advanceTimersByTime(50)
+  expect(document.activeElement).toBe(frame)
+
+  // The person went on in this window meanwhile.
+  giveFrameFocus(opened)
+  over(frame)
+  expect(crossed(frame, performance.now())).toBe(true)
+  vi.advanceTimersByTime(10)
+  term.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  term.focus()
+  vi.advanceTimersByTime(50)
+  expect(document.activeElement).toBe(term)
+})
+
 it('keys given to a page a second time, once its content is drawn, leave the next click where it was made', () => {
   const tree = document.createElement('iframe')
   frame.parentElement!.append(tree)
@@ -309,7 +377,7 @@ it('keys given to a page a second time, once its content is drawn, leave the nex
   giveFrameFocus(frame)
   giveFrameFocus(frame)
   // A press in the tree that crossed with the first of them still gets the keys back.
-  expect(crossed(tree, performance.now())).toBe(true)
+  expect(wentBack(tree)).toBe(true)
   giveFrameFocus(frame)
   saysHere(frame, true)
   giveFrameFocus(frame)
@@ -356,7 +424,7 @@ it('a press that crossed with this window’s own move of the keys gets them bac
   over(frame)
   expect(crossed(opened, performance.now()), 'not the page they were taken from').toBe(false)
   expect(crossed(frame, performance.now() + 600), 'long after').toBe(false)
-  expect(crossed(frame, performance.now())).toBe(true)
+  expect(wentBack(frame)).toBe(true)
   expect([hasKeys(frame), hasKeys(opened)]).toEqual([true, false])
   over(opened)
   expect(crossed(opened, performance.now()), 'the page that lost them again takes nothing').toBe(false)
@@ -673,7 +741,7 @@ describe('focus entering a plugin’s frame', () => {
       giveFrameFocus(tree)
       giveFrameFocus(frame)
       expect(crossed(frame, performance.now())).toBe(false)
-      expect(crossed(tree, performance.now())).toBe(true)
+      expect(wentBack(tree)).toBe(true)
       expect(crossed(tree, performance.now())).toBe(false)
     })
 

@@ -1,6 +1,6 @@
 # Every layer on macOS and Linux. Started by hand only (`gh workflow run ci`): for now the suites run locally, on
 # Linux and on a Mac, before work goes into main (Oleg, 2026-12-17); push runs come back with app signing.
-# First-party actions only, pinned to commit SHAs; the job needs no token beyond reading the repo.
+# First-party actions only, pinned to commit SHAs; the jobs need no token beyond reading the repo.
 name: ci
 
 on:
@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 jobs:
+  # Everything but the browser tests, once on each system.
   test:
     strategy:
       fail-fast: false
@@ -123,26 +124,6 @@ jobs:
         if: ${{ !cancelled() }}
       - run: pnpm -C sdk test
         if: ${{ !cancelled() }}
-      # End to end: the real daemon (the debug build from cargo test, which embeds client/dist) in Chromium, and the
-      # CSP check, the layout check and the goal specs (client/e2e/goals, one per goal of Steps 3.1 and 3.2) in WebKit
-      # too.
-      # Browsers are installed each run; caching them would need a pinned cache action.
-      - run: pnpm -C client exec playwright install --with-deps chromium webkit
-        if: ${{ !cancelled() }}
-      - run: pnpm -C client e2e
-        if: ${{ !cancelled() }}
-        # 919 tests: in 25 minutes Linux got through 608 of them and macOS through 528.
-        timeout-minutes: 60
-      # A failed e2e keeps its traces and page snapshots for a few days, per system: the only way to read a failure that
-      # happens on one runner's system and nowhere else.
-      - name: keep the e2e results of a failed run
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results-${{ matrix.os }}
-          path: client/test-results/
-          retention-days: 5
-          if-no-files-found: ignore
       # The bench runs the release daemon. Memory and the echo ceiling are gates; ping under a flood is reported,
       # since shared runners are too noisy for it.
       - run: cargo build --release --locked -p agentloft-daemon -p agentloft-bench
@@ -167,3 +148,44 @@ jobs:
           target/release/agentloft-bench --only echo --echo-p99-ms 0
           test $? -eq 1
         timeout-minutes: 5
+
+  # End to end: the real daemon, a debug build that embeds client/dist, on throwaway data, in the projects of
+  # client/playwright.config.ts (Chromium, Chrome as people have it, WebKit; which specs run where is said there). In three
+  # parts on each system, since the whole takes more than an hour: on 2026-12-31, of 1,224 tests, Linux had 30 left after 60
+  # minutes and macOS 246. By those times a part takes less than half an hour.
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        part: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm install -g pnpm@12.29.0
+      - run: pnpm install --frozen-lockfile
+      # The daemon runs the plugins' backends on the pinned Deno.
+      - run: scripts/fetch-deno
+      # As `pnpm -C client e2e` does, which cannot be told a part: the client first, so the daemon embeds it.
+      - run: pnpm -C client build
+      - run: cargo build --locked -p agentloft-daemon -p aloft -p stand-in-agent
+      # Browsers are installed each run; caching them would need a pinned cache action.
+      - run: pnpm -C client exec playwright install --with-deps chromium webkit
+      - run: pnpm -C client exec playwright test --shard=${{ matrix.part }}/3
+        timeout-minutes: 45
+      # A failed e2e keeps its traces and page snapshots for a few days, per system and part: the only way to read a
+      # failure that happens on one runner's system and nowhere else.
+      - name: keep the e2e results of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results-${{ matrix.os }}-${{ matrix.part }}
+          path: client/test-results/
+          retention-days: 5
+          if-no-files-found: ignore

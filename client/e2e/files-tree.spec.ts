@@ -162,6 +162,38 @@ test('a click in the tree just as a double click’s file gets the keys opens th
   }
 })
 
+test('a press in the tree before a double click’s file gets the keys, let go of after, opens the next file, without a question', async ({ page }) => {
+  // What the daemon says waits, from the double click until the next press is made.
+  let waits: (() => void)[] | null = null
+  await page.routeWebSocket('**/ws', (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => server.send(m))
+    server.onMessage((m) => void (waits ? waits.push(() => ws.send(m)) : ws.send(m)))
+  })
+  const p = await project()
+  await at(page, p)
+  await row(page, 'src').click()
+  await expect(row(page, 'b.ts')).toBeVisible()
+  const next = (await row(page, 'run.log').boundingBox())!
+  const keysAt = (what: string) => expect.poll(() => page.evaluate((s) => document.activeElement?.matches(s), what)).toBe(true)
+  // The file's pane has them first, then its page, once that is drawn.
+  for (const what of ['.file[data-file] *, .vframe[data-file] iframe', '.vframe[data-file] iframe']) {
+    waits = []
+    await row(page, 'b.ts').dblclick()
+    await page.mouse.move(next.x + 40, next.y + next.height / 2)
+    await page.mouse.down()
+    const late = waits
+    waits = null
+    for (const say of late) say()
+    await keysAt(what)
+    await page.mouse.up()
+    await expect(text(page), what).toContainText('// run.log')
+    await expect.poll(() => tree(page).evaluate(() => document.hasFocus()), 'the keys are back in the tree').toBe(true)
+    await expect(page.getByText('It asked without a click from you')).toHaveCount(0)
+    for (const name of ['run.log', 'b.ts']) await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+  }
+})
+
 test('the keyboard does everything, and its keys stay in the tree', async ({ page }) => {
   const p = await project()
   const typed = join(p.folder, '..', `typed-${n}`)
