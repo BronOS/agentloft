@@ -300,10 +300,19 @@ test('what a server says of itself is read strictly, and decides the package', (
 })
 
 /** An `ssh` that runs the server's command here, unless the rig has one of its own. */
+/** A name for the box at a port that nothing uses here now: these files run at the same time, beside other programs. */
+async function freeOrigin(): Promise<string> {
+  const s = createServer().listen(0, '127.0.0.1')
+  await new Promise((up) => s.once('listening', up))
+  const { port } = s.address() as AddressInfo
+  await new Promise((shut) => s.close(shut))
+  return `http://box.localhost:${port}`
+}
+
 async function through(t: TestContext, r: ReturnType<typeof rig>, installer: Partial<Installer>, before?: { origin: string; install: string }) {
   if (!existsSync(r.at('ssh'))) r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nfor c; do :; done\nexec sh -c "$c"\n`)
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
-  const origin = before?.origin ?? `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
+  const origin = before?.origin ?? await freeOrigin()
   t.after(() => tun.stop(origin))
   const heard: string[] = []
   const all: Installer = {
@@ -322,7 +331,7 @@ async function through(t: TestContext, r: ReturnType<typeof rig>, installer: Par
 test('one connection installs and is then the tunnel; a new installation is taken for what it is', { skip: !linux }, async (t) => {
   const r = rig(t)
   r.put(r.at('linger'), 'no')
-  const { got, heard, tun, origin } = await through(t, r, {}, { origin: `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`, install: 'b2'.repeat(16) })
+  const { got, heard, tun, origin } = await through(t, r, {}, { origin: await freeOrigin(), install: 'b2'.repeat(16) })
   assert.deepEqual(got, { port: 7433, install: ID, link: 'http://localhost:7433/open#k' })
   assert.deepEqual(heard, ['all', 'copied', 'stops true', 'started'])
   assert.ok(tun.isUp(origin))
@@ -333,7 +342,7 @@ test('lines that arrive together are all heard', async (t) => {
   r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h; head -c "$n" >/dev/null\nprintf '%s\\n' 'aloftTunnel copied' 'aloftTunnel stays Linger=no you' '${SAID}'\nexec cat >/dev/null\n`)
   const heard: string[] = []
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
-  const origin = `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
+  const origin = await freeOrigin()
   t.after(() => tun.stop(origin))
   const installer: Installer = { offer: async () => r.pkg, copying: () => {}, copied: () => heard.push('copied'), sudo: async () => null, stops: (u) => heard.push(String(u)), started: () => heard.push('started') }
   await tun.connect(origin, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
@@ -407,8 +416,9 @@ test('a download and a copy that stand still are given up', async (t) => {
   r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\necho 'aloftTunnel missing Linux x86_64 glibc 2.35 systemd'\nread -r n h\necho '${SAID}'\nsleep 5\n`)
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, stallMs: 150 })
   const installer: Installer = { offer: async () => ({ path: big, size: 1 << 20, sha256: 'x' }), copying: () => {}, copied: () => {}, sudo: async () => null, stops: () => {}, started: () => {} }
-  const got = await tun.connect('http://box.localhost:28123', { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
-  await tun.stop('http://box.localhost:28123')
+  const origin = await freeOrigin()
+  const got = await tun.connect(origin, { to: 'box', auth: 'auto' }, { link: true, ask: async () => null, installer })
+  await tun.stop(origin)
   assert.deepEqual(got, { title: 'It could not be copied to box', text: 'It stopped taking the copy.', step: 'copy' })
 })
 
