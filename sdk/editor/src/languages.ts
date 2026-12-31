@@ -22,6 +22,16 @@ export const LANGUAGES: readonly LanguageDescription[] = [
   LanguageDescription.of({ name: 'TOML', extensions: ['toml'], filename: /^(?:cargo|poetry|uv)\.lock$/, load: async () => (await import('./languages/toml.ts')).toml }),
   LanguageDescription.of({ name: 'Shell', alias: shell, extensions: shell, filename: /^\.(?:(?:ba|z)sh(?:rc|_profile|_aliases)|zshenv|zprofile|profile|envrc)$/, load: async () => (await import('./languages/shell.ts')).shell }),
   LanguageDescription.of({ name: 'Dockerfile', alias: ['docker'], extensions: ['dockerfile'], filename: /^(?:docker|container)file(?:\..+)?$/, load: async () => (await import('./languages/dockerfile.ts')).dockerfile }),
+  LanguageDescription.of({ name: 'Java', extensions: ['java'], load: async () => (await import('./languages/c.ts')).java }),
+  LanguageDescription.of({ name: 'Kotlin', alias: ['kt'], extensions: ['kt', 'kts'], load: async () => (await import('./languages/c.ts')).kotlin }),
+  LanguageDescription.of({ name: 'C', extensions: ['c', 'h'], load: async () => (await import('./languages/c.ts')).c }),
+  LanguageDescription.of({ name: 'C++', alias: ['cpp'], extensions: ['cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx'], load: async () => (await import('./languages/c.ts')).cpp }),
+  LanguageDescription.of({ name: 'C#', alias: ['csharp', 'cs'], extensions: ['cs'], load: async () => (await import('./languages/c.ts')).csharp }),
+  LanguageDescription.of({ name: 'Swift', extensions: ['swift'], load: async () => (await import('./languages/swift.ts')).swift }),
+  LanguageDescription.of({ name: 'Ruby', alias: ['rb'], extensions: ['rb', 'rake', 'gemspec', 'ru'], filename: /^(?:gem|rake|vagrant|pod|brew)file$/, load: async () => (await import('./languages/ruby.ts')).ruby }),
+  LanguageDescription.of({ name: 'XML', extensions: ['xml', 'svg', 'xsd', 'xsl', 'xslt', 'plist', 'rss', 'csproj'], load: async () => (await import('./languages/xml.ts')).xml }),
+  LanguageDescription.of({ name: 'nginx', extensions: ['nginx'], filename: /^nginx.*\.conf$/, load: async () => (await import('./languages/nginx.ts')).nginx }),
+  LanguageDescription.of({ name: 'Diff', alias: ['patch'], extensions: ['diff', 'patch'], load: async () => (await import('./languages/diff.ts')).diff }),
 ]
 
 /** The languages of the blocks of code in a Markdown file. */
@@ -33,6 +43,7 @@ const IN_BLOCKS: readonly LanguageDescription[] = LANGUAGES.map((l) =>
 const RUNS: readonly [RegExp, string][] = [
   [/^#!.*\b(?:ba|z|k|da)?sh\b/, 'Shell'],
   [/^#!.*\bpython/, 'Python'],
+  [/^#!.*\bruby/, 'Ruby'],
   [/^#!.*\b(?:node|deno|bun)\b/, 'JavaScript'],
 ]
 

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { history, moveLineDown, moveLineUp, redo, undo } from '@codemirror/commands'
 import { ensureSyntaxTree, LanguageDescription } from '@codemirror/language'
-import { highlightTree, tagHighlighter, tags } from '@lezer/highlight'
+import { classHighlighter, highlightTree, tagHighlighter, tags } from '@lezer/highlight'
 import { SearchQuery } from '@codemirror/search'
 import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EDITOR_MODULES, RELEASES, SDK, releaseFolders, sortVersions } from '../../scripts/release.mjs'
@@ -211,6 +211,8 @@ describe('languages', () => {
       ['a.html', '', 'HTML'], ['a.css', '', 'CSS'], ['README.md', '', 'Markdown'], ['a.py', '', 'Python'], ['a.rs', '', 'Rust'], ['a.go', '', 'Go'],
       ['a.php', '', 'PHP'], ['a.sql', '', 'SQL'], ['a.yml', '', 'YAML'], ['Cargo.toml', '', 'TOML'], ['Cargo.lock', '', 'TOML'], ['a.sh', '', 'Shell'],
       ['.zshrc', '', 'Shell'], ['Dockerfile', '', 'Dockerfile'], ['Dockerfile.dev', '', 'Dockerfile'],
+      ['A.java', '', 'Java'], ['a.kt', '', 'Kotlin'], ['a.c', '', 'C'], ['a.h', '', 'C'], ['a.cpp', '', 'C++'], ['a.cs', '', 'C#'], ['a.swift', '', 'Swift'],
+      ['a.rb', '', 'Ruby'], ['Gemfile', '', 'Ruby'], ['a.svg', '', 'XML'], ['nginx.conf', '', 'nginx'], ['other.conf', '', undefined], ['a.patch', '', 'Diff'],
       ['build', '#!/usr/bin/env bash', 'Shell'], ['run', '#!/usr/bin/env -S python3 -I', 'Python'], ['notes.txt', 'plain', undefined], ['toml', '', undefined],
     ]
     for (const [name, first, want] of cases) assert.equal(languageOf(name, first)?.name, want, name)
@@ -222,6 +224,23 @@ describe('languages', () => {
       assert.ok(language.parser.parse('a: 1\n').length > 0, l.name)
     }
     assert.equal(LanguageDescription.matchLanguageName(LANGUAGES, 'ts')?.name, 'TypeScript', 'a block of code in Markdown')
+  })
+
+  it('a block of code finds its language by the names people give it, and has its colours', async () => {
+    const cases: [string, string, string][] = [
+      ['java', 'Java', 'class A {}'], ['kotlin', 'Kotlin', 'fun a() = 1'], ['c', 'C', 'return 1;'], ['c++', 'C++', 'class A {};'], ['cpp', 'C++', 'class A {};'],
+      ['c#', 'C#', 'class A {}'], ['csharp', 'C#', 'class A {}'], ['cs', 'C#', 'class A {}'], ['swift', 'Swift', 'let a = 1'], ['ruby', 'Ruby', 'def a; end'],
+      ['rb', 'Ruby', 'def a; end'], ['xml', 'XML', '<a b="c"/>'], ['nginx', 'nginx', 'server { listen 80; }'], ['diff', 'Diff', '-a\n+b'],
+      ['css', 'CSS', 'a { color: red }'], ['js', 'JavaScript', 'return 1'],
+    ]
+    for (const [word, want, code] of cases) {
+      const is = LanguageDescription.matchLanguageName(LANGUAGES, word)
+      assert.equal(is?.name, want, word)
+      const { language } = await is!.load()
+      let parts = 0
+      highlightTree(language.parser.parse(code), classHighlighter, () => void parts++)
+      assert.ok(parts > 0, `${word} has no colours`)
+    }
   })
 
   it('PHP in a block of a Markdown file has its colours with and without its opening tag', async () => {
@@ -384,7 +403,7 @@ describe('the release', () => {
 
   it('what every file loads is under 500 kB, and each language is a file of its own', () => {
     assert.ok(editor.first < 500_000, `${editor.first} bytes`)
-    assert.deepEqual(Object.keys(editor.languages), ['css', 'dockerfile', 'go', 'html', 'javascript', 'json', 'markdown', 'php', 'python', 'rust', 'shell', 'sql', 'toml', 'yaml'])
+    assert.deepEqual(Object.keys(editor.languages), ['c', 'css', 'diff', 'dockerfile', 'go', 'html', 'javascript', 'json', 'markdown', 'nginx', 'php', 'python', 'ruby', 'rust', 'shell', 'sql', 'swift', 'toml', 'xml', 'yaml'])
   })
 
   it('gives out the same modules in its code, its types and its list', () => {

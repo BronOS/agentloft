@@ -1,0 +1,2 @@
+/* agentloft SDK 1.0.0-dev: the editor. With CodeMirror 6; licences in editor/LICENSES.txt. */
+import{La as r,ra as o}from"./chunk-HY4BAFGB.js";var i={"+":"inserted","-":"deleted","@":"meta"},f={name:"diff",token:function(e){var n=e.string.search(/[\t ]+?$/);if(!e.sol()||n===0)return e.skipToEnd(),("error "+(i[e.string.charAt(0)]||"")).replace(/ $/,"");var t=i[e.peek()]||e.skipToEnd();return n===-1?e.skipToEnd():e.pos=n,t}};var s=new o(r.define(f));export{s as diff};
