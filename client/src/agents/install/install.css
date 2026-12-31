@@ -1,0 +1,53 @@
+/* Installing an agent: the question of an empty project, the maker's command, the strips above a tab. As drawn in
+   docs/ux/screens/agents-install.html. */
+/* It scrolls by itself: on a phone, and with both commands open, it is higher than the card. */
+.ai-scroll { flex: 1; min-height: 0; display: flex; overflow: auto; }
+.ai-ask { width: min(580px, 100%); margin: auto; padding: 28px 24px 32px; }
+.ai-ask h1 { margin: 0; font-size: var(--al-text-xl); line-height: 1.25; text-wrap: balance; }
+.ai-ask > p { margin: 6px 0 18px; color: var(--al-fg-muted); font-size: 13.5px; line-height: 1.5; }
+.ai-picks { min-width: 0; margin: 0; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.ai-pick + .ai-pick { border-top: 1px solid var(--al-border); }
+.ai-pick > label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
+.ai-pick > label:hover { background: color-mix(in srgb, var(--al-fg) 3%, transparent); }
+.ai-pick:first-of-type > label { border-radius: 9px 9px 0 0; }
+.ai-pick:last-of-type > label { border-radius: 0 0 9px 9px; }
+.ai-pick input { width: 17px; height: 17px; margin: 0; }
+.ai-pick b { display: block; font-size: var(--al-text-l); font-weight: 600; }
+.ai-pick small { color: var(--al-fg-muted); font-size: 12px; }
+.ai-pick .ai-plan { padding: 0 14px 14px 43px; }
+
+.ai-plan { display: grid; gap: 6px; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--al-fg-muted); }
+.ai-plan p { margin: 0; }
+.ai-plan p code { font: 12px/1.5 var(--al-font-mono); color: var(--al-fg); }
+.ai-cmd { position: relative; display: flex; align-items: flex-start; gap: 6px; min-width: 0; padding: 5px 5px 5px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); }
+.ai-cmd code { flex: 1; min-width: 0; padding: 3px 0; font: 12.5px/19px var(--al-font-mono); font-variant-ligatures: none; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.ai-cmd button { flex: none; }
+.ai-maker { display: grid; gap: 8px; margin: 14px 0 0; color: var(--al-fg-muted); font-size: 12.5px; line-height: 1.5; }
+.ai-maker p { margin: 0; }
+.ai-maker summary { width: fit-content; cursor: pointer; border-radius: 3px; }
+.ai-maker details b { display: block; margin: 8px 0 2px; color: var(--al-fg); font-weight: 600; }
+.ai-maker .perms { margin-top: 6px; color: var(--al-fg); }
+.ai-ends { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.ai-ends .al-help { flex: 1 1 200px; font-size: 12px; color: var(--al-fg-muted); }
+.al-dialog .ai-maker { margin: 0; }
+.start-p { margin: 0; line-height: 1.5; }
+.ag-fix > .ai-cmd { margin-top: 6px; }
+
+/* Above a tab. */
+.ai-strip { background: var(--al-bg); }
+.ai-strip > .al-st { margin: 5px 4px 0; }
+.ai-strip .al-notice-text { line-height: 1.5; }
+.ai-strip .al-notice-text > span { max-width: 78ch; }
+.ai-strip ol { margin: 3px 0 2px; padding-left: 20px; display: grid; gap: 3px; max-width: 78ch; color: var(--al-fg-muted); }
+.ai-strip ol b { color: var(--al-fg); }
+.ai-strip .ai-cmd { margin-top: 6px; max-width: 480px; }
+.ai-hide { flex: none; margin: -3px -5px 0 0; }
+
+@media (max-width: 620px) {
+  .ai-ask { padding: 20px 14px 28px; }
+  .ai-pick .ai-plan { padding-left: 14px; }
+}
+@media (pointer: coarse) {
+  .ai-ends button, .ai-strip .al-notice-actions button { height: 40px; padding-inline: 16px; }
+  .ai-cmd button { height: 32px; }
+}

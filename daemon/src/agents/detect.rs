@@ -2,8 +2,8 @@
 //! only what that answer listed.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use agentloft_protocol::{
     AgentDecl, AgentId, AgentInfo, AgentModel, AgentState, AgentsChanged, AgentsListResult, CallPayload, Choice,
@@ -36,6 +36,7 @@ impl Default for Checks {
 struct Inner {
     running: HashSet<PluginId>,
     failed: HashMap<PluginId, String>,
+    asked: HashMap<PluginId, Asked>,
 }
 
 impl Checks {
@@ -89,17 +90,22 @@ fn declared(decl: &AgentDecl, plugin: &PluginId, state: AgentState) -> AgentInfo
         replies: decl.replies,
         models: vec![AgentModel { id: DEFAULT.into(), label: "Default".into(), efforts: Vec::new() }],
         efforts: vec![default()],
+        installer: None,
+        found: None,
+        installing: None,
+        path_line: None,
+        advice: None,
     }
 }
 
 /// Every agent an installed adapter that is on somewhere offers, and every agent a bundled adapter not approved yet
 /// would offer, from its manifest alone (its backend never runs before the approval), unless an adapter that is on
-/// offers that agent already.
+/// offers that agent already. An agent whose install is under way stays, though its adapter was turned off everywhere.
 pub fn list(state: &State) -> Vec<AgentInfo> {
     let checks = state.detect.lock();
     let mut out: Vec<AgentInfo> = adapters(state)
         .iter()
-        .filter(|a| !a.record.on.is_empty())
+        .filter(|a| !a.record.on.is_empty() || state.installs.has(a.id()))
         .map(|a| {
             let kept = state.records.detected(a.id());
             info(a, kept.as_ref(), checks.running.contains(a.id()), checks.failed.get(a.id()).map(String::as_str))
@@ -115,18 +121,28 @@ pub fn list(state: &State) -> Vec<AgentInfo> {
             out.push(w);
         }
     }
+    drop(checks);
+    let stand_in = state.plugins.knobs.installer.as_ref();
+    out.iter_mut().for_each(|a| state.installs.tell(a, stand_in));
     out.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
+/// [`list`], and whether the person put the question which agents they want off.
+pub fn listed(state: &State) -> AgentsListResult {
+    AgentsListResult { agents: list(state), not_now: crate::agents::install::not_now(state) }
+}
+
 /// Tells the owner's windows the whole list again.
 pub fn changed(state: &State) {
-    crate::ports::broadcast::<AgentsChanged>(state.fanout.as_ref(), &AgentsListResult { agents: list(state) });
+    crate::ports::broadcast::<AgentsChanged>(state.fanout.as_ref(), &listed(state));
 }
 
 /// Asks adapter `id` what its agent offers and keeps the answer (a failure is kept in memory and shown as `failed`).
 /// Only an installed adapter that is on somewhere is asked: a bundled one never runs before it is approved.
 pub async fn refresh(state: &State, id: &PluginId) {
+    // An installed agent may wait for just this adapter to come on.
+    state.installs.ticked();
     let Some(adapter) = adapter_of(state, id) else { return };
     if adapter.record.on.is_empty() {
         // Off everywhere: it leaves the list.
@@ -137,15 +153,7 @@ pub async fn refresh(state: &State, id: &PluginId) {
         return;
     }
     changed(state);
-    let wait = DETECT_WAIT;
-    let call =
-        state.plugins.hosts.call(adapter.key(), CallPayload::AgentDetect {}, None, std::time::Instant::now() + wait);
-    let answer = match tokio::time::timeout(wait, call).await {
-        Ok(Ok(v)) => serde_json::from_value::<Detected>(v).map_err(|e| format!("an answer core cannot read: {e}")),
-        Ok(Err(e)) => Err(e.message),
-        Err(_) => Err("no answer in time".into()),
-    };
-    let failed = match answer {
+    let failed = match detect(state, &adapter).await {
         Ok(detected) => {
             state.records.set_detected(id, &detected, state.clock.now().0).err().map(|e| format!("not kept: {e:?}"))
         }
@@ -160,6 +168,103 @@ pub async fn refresh(state: &State, id: &PluginId) {
         };
     }
     changed(state);
+}
+
+async fn detect(state: &State, adapter: &Adapter) -> Result<Detected, String> {
+    let wait = DETECT_WAIT;
+    let call =
+        state.plugins.hosts.call(adapter.key(), CallPayload::AgentDetect {}, None, std::time::Instant::now() + wait);
+    match tokio::time::timeout(wait, call).await {
+        Ok(Ok(v)) => serde_json::from_value::<Detected>(v).map_err(|e| format!("an answer core cannot read: {e}")),
+        Ok(Err(e)) => Err(e.message),
+        Err(_) => Err("no answer in time".into()),
+    }
+}
+
+/// The last quiet check of each adapter: when it began and what it said (none: it failed).
+type Asked = Arc<tokio::sync::Mutex<Option<(Instant, Option<Detected>)>>>;
+
+/// [`refresh`] without "checking" in the windows, for a check nobody asked for: they hear only of another answer. A check that
+/// began at most `age` ago answers for this one, also one that still runs.
+async fn ask_quietly(state: &State, adapter: &Adapter, age: Duration) -> Option<Detected> {
+    let called = Instant::now();
+    let asked: Asked = state.detect.lock().asked.entry(adapter.id().clone()).or_default().clone();
+    let mut last = asked.lock().await;
+    if let Some((_, said)) = last.as_ref().filter(|(began, _)| *began + age >= called) {
+        return said.clone();
+    }
+    let began = Instant::now();
+    let said = detect(state, adapter).await.ok();
+    if let Some(now) = &said {
+        let before = cached(state.records.as_ref(), adapter.id());
+        if state.records.set_detected(adapter.id(), now, state.clock.now().0).is_ok() && before.as_ref() != Some(now) {
+            changed(state);
+        }
+    }
+    *last = Some((began, said.clone()));
+    said
+}
+
+/// How often an agent whose person has not signed in is asked about again, and for how long that often.
+const SIGN_IN_EVERY: Duration = Duration::from_secs(5);
+const SIGN_IN_SOON: u32 = 120;
+/// Nobody signs in on a new tab's screen, in a browser and back, faster than this.
+const SIGN_IN_TAKES: Duration = Duration::from_secs(3);
+
+/// The check made for one run of an agent (ADR 0082), begun with the run: how long after that its answer came, and the
+/// answer.
+pub struct RunCheck(tokio::task::JoinHandle<(Duration, Option<Detected>)>);
+
+impl RunCheck {
+    pub fn begin(state: &Arc<State>, adapter: &Adapter) -> RunCheck {
+        let (s, a, started) = (state.clone(), adapter.clone(), Instant::now());
+        RunCheck(tokio::spawn(async move {
+            let said = ask_quietly(&s, &a, Duration::ZERO).await;
+            (started.elapsed(), said)
+        }))
+    }
+}
+
+/// Whether a guest may see a run, by the answer of its own check, which came `after` its start. Only a yes that came before
+/// anybody can have signed in on that screen counts, whatever the agent said earlier: a check that asks before the sign-in
+/// may still answer after it.
+fn may_be_shown(adapter: &PluginId, after: Duration, said: Option<&Detected>) -> bool {
+    after < SIGN_IN_TAKES && said.is_some_and(|d| is_signed_in(adapter, d))
+}
+
+/// Whether `d` says that the agent is signed in. An adapter may not know: for the agents agentloft installs that is no yes;
+/// for another plugin's it is, or no tab of it could ever be shared.
+fn is_signed_in(adapter: &PluginId, d: &Detected) -> bool {
+    d.signed_in.unwrap_or_else(|| crate::agents::install::of_plugin(adapter).is_none())
+}
+
+/// Follows run `run` of `id`, which no guest sees yet: they do if its own `check` allows it, and else never. An agent that is
+/// not signed in is asked about until it is or the run ends, for the person's windows alone: they show it as ready as soon as
+/// it is. Only the adapter's yes or no is read, never the screen.
+pub async fn follow_sign_in(
+    state: std::sync::Weak<State>,
+    adapter: Adapter,
+    id: agentloft_protocol::TerminalId,
+    run: u32,
+    check: RunCheck,
+) {
+    let Ok((after, mut said)) = check.0.await else { return };
+    if may_be_shown(adapter.id(), after, said.as_ref()) {
+        let Some(s) = state.upgrade() else { return };
+        s.records.show_run(id, run, true);
+    }
+    for n in 1.. {
+        if said.is_some_and(|d| is_signed_in(adapter.id(), &d)) {
+            return;
+        }
+        tokio::time::sleep(if n < SIGN_IN_SOON { SIGN_IN_EVERY } else { SIGN_IN_EVERY * 12 }).await;
+        let Some(s) = state.upgrade() else { return };
+        if !s.terminal(id).is_some_and(|l| l.run == run && l.exited().is_none()) {
+            return;
+        }
+        // One check for all the tabs that wait: a plugin may start only so many programs a minute, and a start needs one.
+        said = ask_quietly(&s, &adapter, SIGN_IN_EVERY).await;
+    }
 }
 
 /// Refreshes every adapter that is on somewhere, side by side.
@@ -181,7 +286,7 @@ pub async fn serve(state: std::sync::Weak<State>) {
     let Some(mut asked) = state.upgrade().and_then(|s| s.detect.asked.lock().ok()?.take()) else { return };
     if let Some(s) = state.upgrade() {
         recheck_when_ready(&s);
-        tokio::spawn(async move { refresh_all(&s).await });
+        tokio::spawn(async move { tokio::join!(crate::agents::install::look(&s), refresh_all(&s)) });
     }
     while let Some(id) = asked.recv().await {
         let Some(s) = state.upgrade() else { return };
@@ -291,6 +396,22 @@ mod tests {
             note: None,
             unusable: None,
         }
+    }
+
+    /// A yes counts for a run when it came before anybody can have signed in on its screen; no answer is no yes.
+    #[test]
+    fn a_run_shows_only_by_a_yes_that_is_not_its_own_doing() {
+        let (bundled, other) = (PluginId("agentloft.claude".into()), PluginId("some.agent".into()));
+        let said = |signed_in| Some(Detected { signed_in, ..detected() });
+        let shows = |plugin, after, said: Option<Detected>| may_be_shown(plugin, after, said.as_ref());
+        let late = SIGN_IN_TAKES;
+        assert!(shows(&bundled, Duration::ZERO, said(Some(true))), "signed in as it began");
+        assert!(!shows(&bundled, late, said(Some(true))), "signed in since, for all that is known");
+        assert!(!shows(&bundled, Duration::ZERO, said(Some(false))));
+        assert!(!shows(&bundled, Duration::ZERO, None), "it failed, or did not answer");
+        assert!(!shows(&bundled, Duration::ZERO, said(None)), "not known");
+        assert!(shows(&other, Duration::ZERO, said(None)), "or no tab of it could ever be shared");
+        assert!(!shows(&other, late, said(None)));
     }
 
     #[test]

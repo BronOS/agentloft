@@ -9,7 +9,7 @@ use agentloft_protocol::{PluginId, WireError};
 use super::hub::Deps;
 use super::ports::{Hosts, PluginRecords, Registry, not_built};
 use super::procs::children::Children;
-use super::procs::env::{BaseEnv, LOGIN_SHELL_WAIT, login_path};
+use super::procs::env::{BaseEnv, LOGIN_SHELL_WAIT, login_path, own_bin};
 use super::record::PluginRecord;
 use crate::auth::AgentTokens;
 
@@ -21,8 +21,8 @@ pub struct Work {
     children: Option<Arc<Children>>,
     /// The run tokens a program's `AGENTLOFT_TOKEN` comes from; none: no program starts.
     tokens: Option<Arc<AgentTokens>>,
-    /// What every program's environment starts from, read once (the login shell's PATH).
-    base: tokio::sync::OnceCell<BaseEnv>,
+    /// What every program's environment starts from, kept once read (the login shell's PATH).
+    base: tokio::sync::Mutex<Option<Arc<BaseEnv>>>,
     /// A test daemon's PATH in place of the login shell's, so a test never finds the person's own programs.
     login_path: Option<std::ffi::OsString>,
 }
@@ -61,7 +61,7 @@ impl Work {
             timers: Some(timers),
             children,
             tokens: Some(deps.tokens.clone()),
-            base: tokio::sync::OnceCell::new(),
+            base: tokio::sync::Mutex::default(),
             login_path: deps.knobs.login_path.clone().map(Into::into),
         })
     }
@@ -78,7 +78,7 @@ impl Work {
             timers: None,
             children: None,
             tokens: None,
-            base: tokio::sync::OnceCell::new(),
+            base: tokio::sync::Mutex::default(),
             login_path: None,
         }
     }
@@ -123,7 +123,7 @@ impl Work {
             data: Some(data),
             children: Some(children),
             tokens: Some(tokens),
-            base: tokio::sync::OnceCell::new_with(Some(base)),
+            base: tokio::sync::Mutex::new(Some(Arc::new(base))),
             ..Work::empty()
         }
     }
@@ -138,25 +138,41 @@ impl Work {
     }
 
     /// What every program's environment starts from: the daemon's passed variables and the login shell's PATH (the
-    /// daemon's own when the shell fails), read once.
-    pub async fn base_env(&self) -> &BaseEnv {
+    /// daemon's own when the shell fails), and that with `~/.local/bin` for the agents. Kept once read.
+    pub async fn base_env(&self) -> Arc<BaseEnv> {
+        let mut kept = self.base.lock().await;
+        if let Some(base) = kept.as_ref() {
+            return base.clone();
+        }
+        kept.insert(self.read_base_env().await.0).clone()
+    }
+
+    /// [`Work::base_env`], the login shell asked again: an installer may have changed what it sets. A shell that does not
+    /// answer changes nothing.
+    pub async fn base_env_again(&self) -> Arc<BaseEnv> {
+        let (fresh, said) = self.read_base_env().await;
+        kept_or(&mut *self.base.lock().await, fresh, said)
+    }
+
+    /// And whether the PATH in it is the login shell's word, not the daemon's own for want of it.
+    async fn read_base_env(&self) -> (Arc<BaseEnv>, bool) {
         let knob = self.login_path.clone();
-        self.base
-            .get_or_init(|| async {
-                tokio::task::spawn_blocking(move || {
-                    let vars: Vec<_> = std::env::vars_os().collect();
-                    let own_path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-                    let probe = BaseEnv::new(vars.clone(), own_path.clone());
-                    let path = base_path(knob, || {
-                        let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
-                        login_path(&shell, &probe.passed, LOGIN_SHELL_WAIT).unwrap_or(own_path)
-                    });
-                    BaseEnv::new(vars, path)
+        let read = tokio::task::spawn_blocking(move || {
+            let vars: Vec<_> = std::env::vars_os().collect();
+            let own_path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+            let probe = BaseEnv::new(vars.clone(), own_path.clone());
+            let mut said = true;
+            let path = base_path(knob, || {
+                let shell = std::env::var_os("SHELL").map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
+                login_path(&shell, &probe.passed, LOGIN_SHELL_WAIT).unwrap_or_else(|| {
+                    said = false;
+                    own_path
                 })
-                .await
-                .unwrap_or_else(|_| BaseEnv::new(Vec::new(), "/usr/bin:/bin".into()))
-            })
-            .await
+            });
+            (BaseEnv::new(vars, path).and_last(own_bin()), said)
+        });
+        let (base, said) = read.await.unwrap_or_else(|_| (BaseEnv::new(Vec::new(), "/usr/bin:/bin".into()), false));
+        (Arc::new(base), said)
     }
 
     /// Every installed plugin's record.
@@ -165,8 +181,27 @@ impl Work {
     }
 }
 
+/// The base environment from now on: `fresh`, unless the shell did not say its PATH and one is kept already.
+fn kept_or(kept: &mut Option<Arc<BaseEnv>>, fresh: Arc<BaseEnv>, said: bool) -> Arc<BaseEnv> {
+    match kept {
+        Some(old) if !said => old.clone(),
+        _ => kept.insert(fresh).clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A login shell that is slow this once does not take away the PATH it said before.
+    #[test]
+    fn a_shell_that_does_not_answer_changes_no_path() {
+        let env = |path: &str| std::sync::Arc::new(super::BaseEnv::new(Vec::new(), path.into()));
+        let mut kept = None;
+        assert_eq!(super::kept_or(&mut kept, env("/daemon"), false).path, "/daemon", "better than none");
+        assert_eq!(super::kept_or(&mut kept, env("/shell"), true).path, "/shell");
+        assert_eq!(super::kept_or(&mut kept, env("/daemon"), false).path, "/shell");
+        assert_eq!(kept.unwrap().path, "/shell");
+    }
+
     /// A test daemon's `loginPath` is the programs' PATH, and the login shell (whose profile may put the person's own
     /// `claude` first) is not asked.
     #[test]

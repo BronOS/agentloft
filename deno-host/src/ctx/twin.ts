@@ -44,7 +44,9 @@ export const projectState: Same<Plain<P.ProjectState>, W.ProjectSummary> = true;
 export const terminalInfo: Same<Plain<P.TerminalInfo>, W.TerminalSummary> = true;
 export const storeKey: Same<Plain<P.StoreKey>, W.StorageKey> = true;
 export const oauthFailure: Same<P.OAuthFailure, W.OAuthReason> = true;
-export const agentKind: Same<Plain<P.AgentKind>, W.AgentInfo> = true;
+// How agentloft installs an agent is the person's: core takes it out before a plugin hears of the agent.
+type OwnersOfAgent = "installer" | "found" | "installing" | "pathLine" | "advice";
+export const agentKind: Same<Plain<P.AgentKind>, Omit<W.AgentInfo, OwnersOfAgent>> = true;
 export const agentInfo: Same<Plain<P.AgentInfo>, W.AgentSummary> = true;
 export const agentStatus: Same<P.AgentStatus, W.AgentStatus> = true;
 export const agentState: Same<P.AgentState, W.AgentState> = true;

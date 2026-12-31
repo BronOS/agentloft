@@ -173,7 +173,8 @@ mod tests {
     fn core_params(name: &str) -> Option<serde_json::Value> {
         use serde_json::json;
         Some(match name {
-            "agents.check" => json!({}),
+            "agents.check" | "agents.notNow" => json!({}),
+            "agents.install" => json!({"project": "p1", "agents": ["claude"], "cols": 80, "rows": 24}),
             "agents.sendText" | "agents.itemText" => json!({"placement": 1}),
             "agents.send" => json!({"terminal": 1, "text": "x"}),
             "agents.cancel" => json!({"send": "s1"}),

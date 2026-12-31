@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installing an agent — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* A computer with no coding agent yet: the question in the empty project, the maker's own command shown before it runs, the
+   install in an ordinary tab, and a hint beside the agent's own sign-in. The window around it is main.html's, made small. The grey
+   panel is the mock-up's own: its states, and what happens outside the app. */
+body { overflow: hidden; }
+.review > * { flex: none; }
+.stage { height: calc(100vh - var(--review-h)); display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 310px); background: var(--al-bg-bar); }
+.app { min-width: 0; min-height: 0; display: grid; container: app / inline-size; background: var(--al-bg-bar); }
+[data-phone] .app { width: 390px; max-width: 100%; justify-self: center; box-shadow: 0 0 0 1px var(--al-border-strong); }
+.grow { flex: 1; }
+code { font: 12px/1.5 var(--al-font-mono); font-variant-ligatures: none; }
+
+/* ── The window ── */
+.win { min-height: 0; display: grid; grid-template-rows: var(--al-bar-h) minmax(0, 1fr); }
+.titlerow { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; min-width: 0; }
+.proj { gap: 7px; min-width: 0; padding: 0 8px; border: 0; background: none; font-weight: 650; }
+.proj .pd { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--al-project-blue); }
+.proj .far { display: inline-flex; align-items: center; gap: 5px; color: var(--al-fg-muted); font-weight: 500; }
+.proj svg { width: 14px; height: 14px; color: var(--al-fg-subtle); }
+.centre { margin: 0 8px 8px; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: clip; border: 1px solid var(--al-border); border-radius: var(--al-radius-l); background: var(--al-term-bg); box-shadow: 0 1px 2px var(--al-shadow); }
+.tabline { flex: none; display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px; border-bottom: 1px solid var(--al-border); background: var(--al-bg); }
+.tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 3px 0; }
+.tab { flex: none; display: flex; align-items: center; height: 28px; border-radius: var(--al-radius-s); color: var(--al-fg-muted); }
+.tab button { height: 28px; border: 0; background: none; color: inherit; font-size: var(--al-text-m); }
+.tab [role='tab'] { gap: 7px; padding: 0 10px 0 4px; }
+.tab .x { width: 22px; height: 22px; margin-left: 3px; padding: 0; color: var(--al-fg-subtle); } .tab .x svg { width: 12px; height: 12px; }
+.tab:hover { background: color-mix(in srgb, var(--al-fg) 6%, transparent); }
+.tab:has([aria-selected='true']) { background: var(--al-surface-3); color: var(--al-fg); box-shadow: inset 0 0 0 1px var(--al-border-strong); }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.body > .al-empty { margin: auto; }
+
+/* ── The question. It is the empty project's own content, so it covers nothing. ── */
+.ask { width: min(580px, 100%); margin: auto; padding: 28px 24px 32px; }
+.ask h1 { font-size: var(--al-text-xl); line-height: 1.25; text-wrap: balance; }
+.ask > p { margin: 6px 0 18px; color: var(--al-fg-muted); font-size: 13.5px; line-height: 1.5; }
+.picks { margin: 0; padding: 0; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-surface-1); }
+.pick + .pick { border-top: 1px solid var(--al-border); }
+.pick > label { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; }
+.pick > label:hover { background: color-mix(in srgb, var(--al-fg) 3%, transparent); }
+.pick:first-of-type > label { border-radius: 9px 9px 0 0; } .pick:last-of-type > label { border-radius: 0 0 9px 9px; }
+.pick input { width: 17px; height: 17px; }
+.pick b { display: block; font-size: var(--al-text-l); font-weight: 600; } .pick small { color: var(--al-fg-muted); font-size: 12px; }
+.al-am.lg { width: 32px; height: 32px; border-radius: 8px; font-size: 15px; }
+.pick .plan { padding: 0 14px 14px 43px; }
+
+/* The maker's command, exactly, and where it puts the program. */
+.plan { display: grid; gap: 6px; font-size: 12.5px; line-height: 1.5; color: var(--al-fg-muted); }
+.plan p { margin: 0; } .plan p code { color: var(--al-fg); }
+.cmd { display: flex; align-items: flex-start; gap: 6px; padding: 5px 5px 5px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); }
+.cmd code { flex: 1; min-width: 0; padding: 3px 0; font-size: 12.5px; line-height: 19px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.cmd button { flex: none; }
+.maker { display: grid; gap: 8px; margin: 14px 0 0; color: var(--al-fg-muted); font-size: 12.5px; line-height: 1.5; }
+.maker p { margin: 0; }
+.maker summary { width: fit-content; cursor: pointer; border-radius: 3px; }
+.maker ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; } .maker li b { font-weight: 600; color: var(--al-fg); }
+.ends { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.ends .al-help { flex: 1 1 200px; font-size: 12px; color: var(--al-fg-muted); }
+
+/* ── A tab: agentloft's words above, the program's own below. ── */
+.strips { flex: none; display: grid; gap: 6px; padding: 8px 8px 0; }
+.strips .al-notice { background: var(--al-bg); }
+.strips .al-st { margin: 5px 4px 0; }
+.al-notice-text { line-height: 1.5; } .al-notice-text > span { max-width: 78ch; }
+.al-notice ol { margin: 3px 0 2px; padding-left: 20px; display: grid; gap: 3px; color: var(--al-fg-muted); max-width: 78ch; } .al-notice ol b { color: var(--al-fg); }
+.al-notice .cmd { margin-top: 6px; max-width: 480px; }
+.al-notice > .hide { flex: none; margin: -3px -5px 0 0; }
+.term { flex: 1 0 auto; min-height: 160px; margin: 0; padding: 12px 14px 20px; color: var(--al-term-fg); background: var(--al-term-bg); font: 13px/1.5 var(--al-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.term:focus-visible { outline-offset: -2px; }
+.term .dim { color: var(--al-term-dim); } .term .ok { color: var(--al-term-green); } .term .err { color: var(--al-term-red); } .term .p { color: var(--al-term-blue); } .term b { font-weight: 700; }
+.term button { display: inline; height: auto; padding: 0; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; cursor: pointer; }
+.term button:hover { background: color-mix(in srgb, var(--al-term-fg) 10%, transparent); }
+.term .url { color: var(--al-term-blue); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+
+/* ── The + menu, the dialogs ── */
+.al-mi .al-hint { display: inline-flex; align-items: center; gap: 5px; } .al-mi .al-hint svg { width: 13px; height: 13px; }
+.al-mi.need .al-am { opacity: .6; } .al-mi.need .al-hint { color: var(--al-fg); font-weight: 500; } .al-mi.need .al-hint svg { color: var(--al-accent); }
+.al-am.more { background: none; border: 1px dashed var(--al-border-strong); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+dialog .maker { margin: 0; } dialog p { margin: 0; line-height: 1.5; } [data-phone] dialog.al-dialog { width: 358px !important; }
+
+/* ── Settings › Agents ── */
+.settings { min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); background: var(--al-bg); }
+.nav { display: flex; flex-direction: column; min-height: 0; padding-top: 6px; background: var(--al-bg-bar); border-right: 1px solid var(--al-border); }
+.nav .back { margin: 2px 10px 8px; justify-content: flex-start; height: 30px; }
+.nav ul { list-style: none; margin: 0; padding: 0 8px; overflow: auto; }
+.nav li button { width: 100%; justify-content: flex-start; height: 30px; padding: 0 10px; border: 0; background: none; color: var(--al-fg-muted); font-weight: 400; }
+.nav li button[aria-current] { color: var(--al-fg); background: var(--al-surface-2); box-shadow: 0 0 0 1px var(--al-border); font-weight: 500; }
+.nav li .al-st { margin-left: auto; }
+.content { overflow: auto; padding: 26px 28px 60px; } .content > * { max-width: 720px; margin-inline: auto; }
+.phead { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; } .phead h1 { font-size: var(--al-text-xl); } .phead p { margin: 3px 0 0; color: var(--al-fg-muted); font-size: 12px; }
+.ag + .ag { border-top: 1px solid var(--al-border); }
+.ag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; }
+.ag-row .t { flex: 1 1 200px; display: grid; gap: 2px; } .ag-row b { font-weight: 600; } .ag-row small { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.ag-on { display: inline-flex; align-items: center; gap: 6px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.ag-fix { padding: 0 14px 14px 58px; }
+
+/* ── The mock-up's own panel ── */
+.mock { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid light-dark(#b5b5ba, #2a2a2d); background: light-dark(#dcdcdf, #1b1b1d); color: light-dark(#333, #ccc); font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; }
+.mock nav { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 12px; }
+.mock h2 { padding: 10px 8px 3px; font-size: 12px; color: light-dark(#555, #a0a0a0); }
+.mock nav button { display: block; width: 100%; height: auto; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; white-space: normal; }
+.mock nav button[aria-current] { background: light-dark(#fff, #3d3d41); font-weight: 600; }
+.mock .how { flex: none; max-height: 46%; overflow: auto; padding: 11px 14px 13px; border-bottom: 1px solid light-dark(#b5b5ba, #2a2a2d); background: light-dark(#fff8dc, #2c2817); color: light-dark(#333, #ddd); }
+.mock .how p { margin: 0; } .mock .how div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mock .how button { height: auto; min-height: 26px; padding: 4px 9px; font: inherit; font-weight: 600; white-space: normal; text-align: left; color: light-dark(#222, #eee); background: light-dark(#fff, #45401f); border-color: light-dark(#b9ad78, #6d6535); }
+
+@container app (max-width: 620px) {
+  .wide { display: none !important; }
+  .ask { padding: 20px 14px 28px; } .pick .plan { padding-left: 14px; }
+  .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .nav { border: 0; } .nav ul { display: flex; padding-bottom: 8px; } .nav li button { width: auto; white-space: nowrap; }
+  .content { padding: 18px 12px 40px; } .ag-fix { padding-left: 14px; } .phead { display: grid; }
+}
+@media (max-width: 860px) { .stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 32vh); } .mock { border: 0; border-top: 1px solid light-dark(#b5b5ba, #2a2a2d); } .mock .how { max-height: 60%; } }
+@media (pointer: coarse) { .ask .ends button, .al-notice-actions button { height: 40px; padding-inline: 16px; } .cmd button { height: 32px; } .tab .x { width: 28px; height: 28px; } }
+@media (forced-colors: active) { .tab:has([aria-selected='true']), .mock nav button[aria-current], .nav li button[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="stage">
+  <div class="app" id="app"></div>
+  <aside class="mock" aria-label="States of the mock-up (not part of the app)"><div class="how" id="how"></div><nav id="states" aria-label="States"></nav></aside>
+</div>
+<div id="layer"></div>
+<div class="al-sr" id="told" role="status" aria-live="polite"></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, wireMenu, makeMenu, mi, dialog, toast, reviewStrip, params } = UI
+const $ = (id) => document.getElementById(id)
+
+// ── What is known of each agent. In the app this comes from its adapter's manifest, so a third agent needs no words of core's. ──
+const A = {
+  claude: { name: 'Claude Code', bin: 'claude', by: 'by Anthropic', account: 'You sign in with your Claude account.', from: 'claude.ai',
+    cmd: 'curl -fsSL https://claude.ai/install.sh | bash',
+    out: ['Setting up Claude Code...', '', ['ok', '✔ Claude Code successfully installed!'], '', '  Version: 2.1.0', '  Location: ~/.local/bin/claude'],
+    may: [] },
+  codex: { name: 'Codex', bin: 'codex', by: 'by OpenAI', account: 'You sign in with your ChatGPT account.', from: 'chatgpt.com',
+    cmd: 'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
+    out: ['==> Installing Codex CLI', '==> Downloading Codex CLI', '==> Checking the SHA-256 of the download', '==> Adding ~/.local/bin to your PATH in ~/.profile', '', ['ok', 'Codex CLI 0.150.0 installed successfully.']],
+    may: ['Reads your ~/.codex/auth.json (linked), ~/.codex/plugins (linked) and ~/.codex/config.toml (copied)', 'Lets its agents run aloft room without asking you, outside their own sandbox'] },
+}
+const IDS = Object.keys(A)
+const WHY = {
+  nonet: { code: 0, term: (a) => [['err', `curl: (6) Could not resolve host: ${A[a].from}`]], say: (a) => `${W().The} could not reach ${A[a].from}. Check that ${W().the} has internet access, then try again.` },
+  nocurl: { code: 0, term: () => [['err', 'bash: line 1: curl: command not found']], say: () => `${W().The} has no curl, the program that downloads the installer. Install curl with the command below. It asks for the administrator password of ${W().the}. Then try again.`, cmd: 'sudo apt install curl' },
+  full: { code: 1, term: () => ['Setting up...', ['err', 'write error: No space left on device']], say: () => `The disk with your home folder is full. Make some room on ${W().the}, then try again.` },
+  memory: { code: 137, term: (a) => [`Setting up ${A[a].name}...`, ['err', 'Killed']], say: () => `${W().The} ran out of memory, and the system stopped the installer. It needs about 512 MB of free memory. Stop something on ${W().the}, or give it more memory, then try again.` },
+}
+const W = () => (S.where === 'mac' ? { the: 'this Mac', The: 'This Mac', far: false } : { the: 'studio', The: 'studio', far: true })
+
+// ── State ──
+let S, timer = 0
+const blank = () => ({ where: S?.where ?? (params.get('where') === 'mac' ? 'mac' : 'studio'), view: 'main', project: true, guest: false, later: false, picked: [], next: [], tabs: [], sel: null, dlg: null, hid: {},
+  ag: { claude: { st: 'missing' }, codex: { st: 'missing' } } })
+const tell = (s) => { $('told').textContent = ''; setTimeout(() => ($('told').textContent = s), 30) }
+const stop = () => { clearTimeout(timer); timer = 0 }
+const later = (ms, fn) => { stop(); timer = setTimeout(fn, ms) }
+const tabOf = (a) => S.tabs.find((t) => t.agent === a)
+const here = () => S.tabs.find((t) => t.id === S.sel)
+const running = () => IDS.find((a) => ['installing', 'done'].includes(S.ag[a].st))
+const missing = () => IDS.filter((a) => ['missing', 'next'].includes(S.ag[a].st))
+const names = (l) => l.map((a) => A[a].name).join(' and ')
+
+function putTab(a, show) {
+  if (!tabOf(a)) S.tabs.push({ id: `t-${a}`, agent: a })
+  if (show || !here()) S.sel = `t-${a}`
+}
+/** Starts what was picked: the first now, the others after it, each in a tab of its own. */
+function install(list) {
+  closeDialogs(); S.view = 'main'; S.picked = []; S.later = false
+  if (running()) { S.next.push(...list.filter((a) => !S.next.includes(a))); for (const a of S.next) S.ag[a] = { st: 'next' }; toast(`${names(list)} is next, after ${A[running()].name}`); return draw() }
+  const [a, ...rest] = list
+  S.next = [...new Set([...rest, ...S.next.filter((x) => x !== a)])]; for (const x of S.next) S.ag[x] = { st: 'next' }
+  run(a, true); draw(); $('term')?.focus({ preventScroll: true })
+}
+function run(a, show) {
+  S.ag[a] = { st: 'installing', n: 0 }; putTab(a, show)
+  tell(`Installing ${A[a].name} on ${W().the}`)
+  const line = () => { const g = S.ag[a]; if (g.st !== 'installing') return; if (++g.n > A[a].out.length) return ended(a); if (here()?.agent === a && S.view === 'main') paintTerm(); later(420, line) }
+  later(700, line)
+}
+/** The installer ended and the program is there: said for a moment, then the agent takes the tab's place. */
+function ended(a) {
+  S.ag[a] = { st: 'done' }; tell(`${A[a].name} is installed`); draw()
+  later(1600, () => opens(a))
+}
+function opens(a) {
+  stop(); S.ag[a] = { st: 'signin', step: 'method' }; tell(`${A[a].name} asks you to sign in`)
+  const n = S.next.shift(); if (n) run(n, false)
+  draw()
+}
+function failed(a, why) { stop(); S.ag[a] = { st: 'failed', why }; tell(why === 'lost' ? `${A[a].name} was not found after its install` : `${A[a].name} was not installed`); draw() }
+function step(a, s) { S.ag[a] = s === 'ready' ? { st: 'ready' } : { st: 'signin', step: s }; if (s === 'ready') tell(`${A[a].name} is signed in`); draw() }
+function closeTab(t) {
+  const a = t.agent, g = a && S.ag[a]
+  const go = () => {
+    if (g?.st === 'installing') { stop(); S.ag[a] = { st: 'missing' }; for (const x of S.next) S.ag[x] = { st: 'missing' }; S.next = [] } else if (g?.st === 'failed') { S.ag[a] = { st: 'missing' }; for (const x of S.next) S.ag[x] = { st: 'missing' }; S.next = [] }
+    const i = S.tabs.indexOf(t); S.tabs.splice(i, 1); if (S.sel === t.id) S.sel = (S.tabs[i] ?? S.tabs[i - 1])?.id ?? null; draw()
+  }
+  if (g?.st !== 'installing') return go()
+  ask({ title: `Stop installing ${A[a].name}?`, body: [h('p', {}, 'Closing this tab stops the installer. You can install it again at any time.')], foot: (d) => [h('button', { type: 'button', autofocus: true, onclick: () => d.close() }, 'Keep it open'), h('button', { type: 'button', class: 'al-danger al-primary', onclick: () => { d.close(); go() } }, 'Close and stop')] })
+}
+
+// ── Parts ──
+const btn = (label, onclick, cls, k) => h('button', { type: 'button', class: cls, onclick, 'data-k': k ?? label }, label)
+function copyBox(cmd, what) {
+  return h('div', { class: 'cmd' }, h('code', {}, cmd), h('button', { type: 'button', class: 'al-small al-ghost', 'aria-label': `Copy ${what}`, 'data-k': `copy ${what}`, onclick: async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(cmd) } catch { /* a page without the right to it */ } b.textContent = 'Copied'; tell('Copied'); setTimeout(() => (b.textContent = 'Copy'), 1500) } }, 'Copy'))
+}
+/** Before anything runs: the maker's own command, exactly, and where the program goes. */
+const plan = (a) => h('div', { class: 'plan' }, h('p', {}, `This command runs on ${W().the}:`), copyBox(A[a].cmd, `the command for ${A[a].name}`), h('p', {}, 'It puts the program into your home folder: ', h('code', {}, `~/.local/bin/${A[a].bin}`)))
+const maker = (l) => h('div', { class: 'maker' },
+  h('p', {}, l.length > 1 ? 'These are the makers’ own installers and programs, not agentloft’s. They run one after the other, each in its own tab, so you see all they do.' : `This is the maker’s own installer and program, not agentloft’s. It runs in a tab, so you see all it does.`, ' No administrator password is needed.'),
+  h('details', {}, h('summary', { 'data-k': 'may' }, `Install also approves agentloft’s plugin for ${names(l)}`), h('ul', {}, l.flatMap((a) => [h('li', {}, h('b', {}, `Starts ${A[a].bin} as you, with settings it chooses.`), ' A program it starts can do anything you can.'), ...A[a].may.map((x) => h('li', {}, x))]), h('li', {}, 'See your agents, what they are doing and their latest replies'))))
+function note({ tone, ic, busy, title, text, list, cmd, acts = [], hide }) {
+  return h('div', { class: 'al-notice', 'data-tone': tone }, busy ? h('span', { class: 'al-st', 'data-st': 'busy', 'aria-hidden': 'true' }) : icon(ic ?? { warn: 'warn', error: 'warn', ok: 'check', info: 'info' }[tone]),
+    h('div', { class: 'al-notice-text' }, h('b', {}, title), text ? h('span', {}, text) : null, list ? h('ol', {}, list.map((x) => h('li', {}, x))) : null, cmd ? copyBox(cmd, 'the command') : null,
+      acts.length ? h('div', { class: 'al-notice-actions' }, acts.map(([l, f, p]) => btn(l, f, `al-small${p ? ' al-primary' : ''}`))) : null),
+    hide ? h('button', { type: 'button', class: 'al-ghost al-small al-icon hide', 'aria-label': `Hide: ${title}`, 'data-k': `hide ${title}`, onclick: hide }, icon('close')) : null)
+}
+
+// ── The question ──
+function question() {
+  const p = S.picked, all = p.length === IDS.length
+  return h('form', { class: 'ask', 'aria-labelledby': 'q', onsubmit: (e) => { e.preventDefault(); if (p.length) install(IDS.filter((a) => p.includes(a))) } },
+    h('h1', { id: 'q' }, `Which agents do you want on ${W().the}?`),
+    h('p', {}, `agentloft runs coding agents in its tabs. ${W().The} has none yet.`),
+    h('div', { class: 'picks', role: 'group', 'aria-labelledby': 'q' }, IDS.map((a) => h('div', { class: 'pick' },
+      h('label', {}, h('input', { type: 'checkbox', name: 'agent', value: a, 'aria-label': A[a].name, 'aria-describedby': `d-${a}`, checked: p.includes(a), 'data-k': `pick ${a}`, onchange: (e) => { S.picked = e.target.checked ? [...p, a] : p.filter((x) => x !== a); draw() } }),
+        h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, UI.M.agents[a].glyph), h('span', {}, h('b', {}, A[a].name), h('small', { id: `d-${a}` }, `${A[a].by}. ${A[a].account}`))),
+      p.includes(a) ? plan(a) : null))),
+    p.length ? maker(IDS.filter((a) => p.includes(a))) : null,
+    h('div', { class: 'ends' }, p.length ? null : h('span', { class: 'al-help', id: 'why' }, 'Pick one or both. You see the exact command before it runs.'),
+      btn('Not now', () => { S.later = true; draw(); tell('You can install an agent later from the + menu or in Settings, Agents') }),
+      h('button', { type: 'submit', class: 'al-primary', disabled: !p.length, 'aria-describedby': p.length ? null : 'why', 'data-k': 'install' }, all ? 'Install both' : p.length ? `Install ${A[p[0]].name}` : 'Install')))
+}
+const empty = (title, text, ...b) => h('div', { class: 'al-empty' }, h('b', {}, title), h('span', {}, text), ...b)
+function shell() { const id = `sh${Date.now()}`; S.tabs.push({ id }); S.sel = id; draw(); $('term')?.focus() }
+
+// ── A tab's own content ──
+function strips(t) {
+  const a = t.agent; if (!a) return null
+  const g = S.ag[a], N = A[a].name, nx = S.next.length ? names(S.next) : null, out = []
+  if (g.st === 'installing') out.push(note({ tone: 'info', busy: true, title: `Installing ${N} on ${W().the}`, text: `Its own installer runs below. When it ends, ${N} opens here by itself.${nx ? ` ${nx} is next, in a tab of its own.` : ''}` }))
+  if (g.st === 'done') out.push(note({ tone: 'ok', title: `${N} is installed`, text: 'agentloft found it in ~/.local/bin. You need not change your PATH. It opens here now.' }))
+  if (g.st === 'failed') {
+    const w = WHY[g.why], skip = nx ? [[`Install ${nx} instead`, () => { S.ag[a] = { st: 'missing' }; S.tabs = S.tabs.filter((x) => x !== t); S.sel = null; install([...S.next]) }]] : []
+    out.push(g.why === 'lost'
+      ? note({ tone: 'warn', title: `The installer ended, but ${N} was not found`, text: `agentloft looked in your PATH and in ~/.local/bin. The installer’s words below may name another folder: add that folder to your PATH. agentloft goes on looking while this tab is open.`, acts: [['Open a shell', shell], ['Install again', () => again(a)], ...skip] })
+      : note({ tone: 'error', title: `${N} was not installed`, text: `${w.say(a)}${nx ? ` ${nx} has not started yet.` : ''}`, cmd: w.cmd, acts: [['Try again', () => again(a), true], ...skip] }))
+  }
+  if (g.st === 'signin' && !S.hid[a]) out.push(note({ tone: 'info', ic: 'key', title: `Sign in to ${N}, on its own screen below`, list: hint(a), text: null, hide: () => { S.hid[a] = true; draw(); $('term').focus() } }))
+  if (g.st === 'ready' && a === 'codex' && W().far && !S.hid.bwrap) out.push(note({ tone: 'info', title: 'Advice: install bubblewrap on studio', text: 'Codex runs its commands in a sandbox, and on Linux that works best with the package bubblewrap. Codex starts without it too. The command asks for the administrator password of studio.', cmd: 'sudo apt install bubblewrap', hide: () => { S.hid.bwrap = true; draw(); $('term').focus() } }))
+  return out.length ? h('div', { class: 'strips' }, out) : null
+}
+const again = (a) => install([a, ...S.next])
+function hint(a) {
+  const b = (s) => h('b', {}, s), mine = document.body.hasAttribute('data-phone') ? 'in the browser of this phone' : 'in the browser of your own computer', end = 'agentloft keeps no password and no key.'
+  if (a === 'claude') return W().far ? ['Choose your kind of account.', ['It shows a link. Open it ', b(mine), ' and sign in there.'], ['That page may show a code. Copy it and paste it below. ', end]] : ['Choose your kind of account.', ['Your browser opens. Sign in there, then come back to this tab. ', end]]
+  return W().far ? [['In ChatGPT’s ', b('security settings'), ', allow device code login. You do this once; in a company’s workspace, its administrator does.'], ['Below, choose ', b('Sign in with Device Code'), '.'], ['It shows a link and a code. Open the link ', b(mine), ' and type the code there. ', end]] : [['Below, choose ', b('Sign in with ChatGPT'), '.'], ['Your browser opens. Sign in there, then come back to this tab. ', end]]
+}
+const say = (l) => l.map((x) => (Array.isArray(x) ? h('span', { class: x[0] }, x[1]) : x)).flatMap((x) => [x, '\n'])
+const cur = () => h('span', { class: 'al-cursor', 'aria-hidden': 'true' })
+const key = (label, f, cls) => h('button', { type: 'button', class: cls, onclick: f, 'data-k': `term ${label}` }, label)
+function screen(t) {
+  const a = t.agent
+  if (!a) return [h('span', { class: 'ok' }, W().far ? 'you@studio' : 'you@mac'), ':', h('span', { class: 'p' }, '~/harbor-api'), '$ ', cur()]
+  const g = S.ag[a], cmd = [h('span', { class: 'dim' }, `$ ${A[a].cmd}`), '\n\n']
+  if (g.st === 'installing') return [...cmd, ...say(A[a].out.slice(0, g.n ?? 0)), cur()]
+  if (g.st === 'done') return [...cmd, ...say(A[a].out)]
+  if (g.st === 'failed') return [...cmd, ...say(g.why === 'lost' ? [...A[a].out.slice(0, 3), ['dim', `  Location: /opt/tools/${A[a].bin}`]] : WHY[g.why].term(a))]
+  const far = W().far
+  if (a === 'claude') {
+    if (g.step === 'method') return [h('b', {}, 'Welcome to Claude Code'), '\n\nSelect login method:\n\n', key('❯ 1. Claude account with subscription', () => step(a, 'link'), 'p'), '\n', key('  2. Anthropic Console account', () => step(a, 'link')), '\n', key('  3. 3rd-party platform', () => toast('Its own steps, as in any terminal')), '\n\n', h('span', { class: 'dim' }, 'Enter to choose')]
+    if (g.step === 'link') return far ? ['Browser didn’t open? Use the url below to sign in ', h('span', { class: 'dim' }, '(c to copy)'), '\n\n', key('https://claude.ai/oauth/authorize?code=true&client_id=example&response_type=code&scope=user%3Ainference&state=example', () => toast('It opens in your own browser'), 'url'), '\n\nPaste code here if prompted > ', cur()] : ['Opening browser to sign in…']
+    if (g.step === 'ok') return [h('span', { class: 'ok' }, 'Login successful.'), ' ', key('Press Enter to continue…', () => step(a, 'ready'))]
+    return [h('b', {}, 'Claude Code'), h('span', { class: 'dim' }, '  ~/harbor-api'), '\n\n', h('span', { class: 'p' }, '> '), cur(), '\n\n', h('span', { class: 'dim' }, '? for shortcuts')]
+  }
+  if (g.step === 'method') return [h('b', {}, 'Welcome to Codex'), '\n\n', key(`${far ? ' ' : '>'} 1. Sign in with ChatGPT`, () => (far ? toast('On studio this opens a page that only studio can reach. Esc goes back.') : step(a, 'link')), far ? null : 'p'), '\n', key(`${far ? '>' : ' '} 2. Sign in with Device Code`, () => step(a, 'link'), far ? 'p' : null), '\n', key('  3. Provide your own API key', () => toast('Its own steps, as in any terminal')), '\n\n', h('span', { class: 'dim' }, 'Press Enter to continue')]
+  if (g.step === 'link') return far ? ['Finish signing in via your browser\n\n1. Open this link in your browser and sign in\n   ', key('https://auth.openai.com/codex/device', () => toast('It opens in your own browser'), 'url'), '\n\n2. Enter this one-time code ', h('span', { class: 'dim' }, '(expires in 15 minutes)'), '\n   ', h('b', { class: 'p' }, 'EXAM-PLE01'), '\n\n', h('span', { class: 'dim' }, 'Device codes are a common phishing target. Never share this code.')] : ['Finish signing in via your browser…']
+  if (g.step === 'ok') return [h('span', { class: 'ok' }, '✓ Signed in with your ChatGPT account'), '\n\n', key('Press Enter to continue', () => step(a, 'ready'))]
+  return [h('b', {}, '>_ OpenAI Codex'), h('span', { class: 'dim' }, '  ~/harbor-api'), '\n\n', h('span', { class: 'p' }, '› '), cur()]
+}
+function paintTerm() { const t = here(); if (t && $('term')) $('term').replaceChildren(...screen(t).flat()) }
+/** Enter in the terminal does what the agent's own screen waits for. */
+function enter(e) { if (e.key !== 'Enter' || e.target !== e.currentTarget) return; const g = S.ag[here()?.agent]; if (g?.st !== 'signin') return; e.preventDefault(); if (g.step === 'method') step(here().agent, 'link'); else if (g.step === 'ok') step(here().agent, 'ready') }
+
+// ── Dialogs ──
+function ask({ title, body, foot, wide = 480 }) {
+  const d = dialog({ id: `d${Date.now()}`, title, body, foot: [], wide, onclose: () => { d.remove(); if (S.dlg === d) { S.dlg = null; draw() } } })
+  d.querySelector('.al-dialog-foot').append(...[foot(d)].flat()); d.setAttribute('closedby', 'any'); d.showModal(); return d
+}
+const closeDialogs = () => { S.dlg = null; for (const d of document.querySelectorAll('dialog[open]')) d.close() }
+function installDialog(a) {
+  S.dlg = ask({ title: `Install ${A[a].name} on ${W().the}?`, body: [plan(a), maker([a])], foot: (d) => [h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'), h('button', { type: 'button', class: 'al-primary', autofocus: true, onclick: () => install([a]) }, `Install ${A[a].name}`)] })
+  S.dlg.kind = 'dialog'; marks()
+}
+function startDialog(pick) {
+  const box = h('div', { style: { display: 'grid', gap: '14px' } }), sel = h('select', { id: 'sa', autofocus: true, onchange: () => fill() }, IDS.map((a) => h('option', { value: a, selected: a === pick }, `${A[a].name}${{ missing: ' (not installed)', next: ' (not installed)', installing: ' (installing)', signin: ' (not signed in)' }[S.ag[a].st] ?? ''}`)))
+  const d = S.dlg = ask({ title: 'Start an agent', wide: 460, body: [h('div', { class: 'al-field' }, h('label', { for: 'sa' }, 'Agent'), sel), box], foot: () => [] })
+  const foot = d.querySelector('.al-dialog-foot')
+  function fill() {
+    const a = sel.value, no = S.ag[a].st === 'missing', busy = ['installing', 'next', 'failed', 'done'].includes(S.ag[a].st)
+    box.replaceChildren(...(no ? [h('p', {}, `${A[a].name} is not installed on ${W().the} yet. You can install it from here.`), plan(a), maker([a])] : busy ? [h('p', {}, `${A[a].name} is being installed.`)] : [h('div', { class: 'two' }, ['Model', 'Effort'].map((l) => h('div', { class: 'al-field' }, h('label', { for: `s${l}` }, l), h('select', { id: `s${l}` }, h('option', {}, 'Default'))))), h('p', { class: 'al-help' }, `Default is what ${A[a].name}’s own settings say.`)]))
+    foot.replaceChildren(h('button', { type: 'button', onclick: () => d.close() }, 'Cancel'), h('button', { type: 'button', class: 'al-primary', onclick: () => (no ? install([a]) : (d.close(), show(a))) }, no ? `Install ${A[a].name}` : busy ? 'Show its tab' : 'Start'))
+  }
+  d.kind = 'start'; fill(); marks()
+}
+/** The agent's tab, opened when it is not there. */
+function show(a) { closeDialogs(); S.view = 'main'; const g = S.ag[a]; if (g.st !== 'next') putTab(a, true); draw(); $('term')?.focus({ preventScroll: true }) }
+/** An agent chosen in the + menu: it starts, or its way out opens. */
+const choose = (a) => (S.ag[a].st === 'missing' ? installDialog(a) : S.ag[a].st === 'next' ? toast(`${A[a].name} is next, after ${A[running()]?.name ?? 'the other'}`) : show(a))
+
+// ── The window ──
+function menus(layer) {
+  const agentRow = (a) => { const st = S.ag[a].st, need = st === 'missing'
+    const hintOf = { missing: [icon('download'), 'Install…'], next: 'installs next', installing: 'installing…', done: 'installing…', failed: 'not installed', signin: [icon('warn'), 'not signed in'], ready: '' }[st]
+    return mi({ class: `al-mi${need ? ' need' : ''}`, 'aria-label': need ? `${A[a].name}, not installed. Install…` : null, onclick: () => choose(a) }, agentMark(a), h('span', { class: 'al-lbl' }, A[a].name), h('span', { class: 'al-hint' }, hintOf)) }
+  const plus = $('plus'), proj = $('proj')
+  if (plus) { const m = makeMenu('m-plus', 'New tab', [h('div', { class: 'al-menu-cap' }, 'Agents'), IDS.map(agentRow), mi({ onclick: () => startDialog(missing()[0] ?? 'claude') }, h('span', { class: 'al-am more', 'aria-hidden': 'true' }, '…'), h('span', { class: 'al-lbl' }, 'Agent and model…')), h('div', { class: 'al-menu-cap' }, 'Terminal'), mi({ onclick: shell }, icon('term'), h('span', { class: 'al-lbl' }, 'Shell')), mi({ onclick: () => toast('As today') }, icon('term'), h('span', { class: 'al-lbl' }, 'Command…')), h('hr'), mi({ onclick: () => toast('As today') }, icon('pen'), h('span', { class: 'al-lbl' }, 'Edit this menu…'))]); layer.append(m); wireMenu(plus, m) }
+  if (proj && !S.guest) { const m = makeMenu('m-proj', 'Project', [h('div', { class: 'al-menu-cap' }, W().far ? 'Projects on studio' : 'Projects'), S.project ? mi({ 'aria-current': 'true' }, 'harbor-api') : null, mi({ onclick: () => { S.project = true; draw() } }, icon('folder'), 'Open a folder…'), h('hr'), mi({ onclick: () => { S.view = 'settings'; draw() } }, icon('gear'), 'Settings…')]); layer.append(m); wireMenu(proj, m) }
+}
+function drawMain() {
+  const t = here(), none = missing().length === IDS.length
+  const tabs = S.guest ? [] : S.tabs
+  const tabEl = (x) => { const a = x.agent, g = a && S.ag[a], inst = a && ['installing', 'done', 'failed'].includes(g.st)
+    const st = !a ? 'waiting' : { installing: 'busy', done: 'busy', failed: 'exited', signin: 'needs-you', ready: 'waiting' }[g.st], name = !a ? 'Shell' : inst ? `Install ${A[a].name}` : A[a].name
+    return h('div', { class: 'tab', role: 'presentation' }, h('button', { type: 'button', class: 'x', 'aria-label': `Close ${name}`, 'data-k': `x ${x.id}`, onclick: () => closeTab(x) }, icon('close')),
+      h('button', { type: 'button', role: 'tab', id: x.id, 'aria-selected': String(x.id === S.sel), 'aria-controls': 'panel', tabindex: x.id === S.sel ? 0 : -1, 'data-k': x.id, onclick: () => { S.sel = x.id; draw() } }, status(st), inst ? icon('term') : agentMark(a ?? 'shell'), name)) }
+  const arrows = (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!d || e.target.role !== 'tab') return; const n = S.tabs[S.tabs.findIndex((x) => x.id === S.sel) + d]; if (n) { S.sel = n.id; draw(); $(n.id).focus() } }
+  const body = S.guest ? empty('No tabs in this project', 'The host has not shared a tab yet.')
+    : !S.project ? empty('No project open', 'Open a folder to start.', btn('Open a project', () => { S.project = true; draw() }, 'al-primary'))
+    : !t ? (none && !S.later ? question() : empty('No tabs in this project', 'Start a shell or a command.', btn('New shell', shell, 'al-primary'), none ? btn('Install an agent…', () => { S.later = false; draw() }, 'al-ghost') : null))
+    : [strips(t), h('pre', { class: 'term', id: 'term', tabindex: '0', role: 'group', 'aria-label': `Terminal: ${t.agent ? A[t.agent].name : 'Shell'}`, 'data-k': 'term', onkeydown: enter }, screen(t))]
+  return h('div', { class: 'win' },
+    h('header', { class: 'titlerow' }, h('button', { type: 'button', class: 'proj', id: 'proj', 'data-k': 'proj', disabled: S.guest || null, 'aria-label': `Project: ${S.project ? 'harbor-api' : 'none open'}${W().far ? ' on studio' : ''}` }, W().far && !S.guest ? h('span', { class: 'far' }, icon('server'), 'studio') : null, S.project ? [h('span', { class: 'pd', 'aria-hidden': 'true' }), 'harbor-api'] : 'No project', S.guest ? null : icon('chev')), h('span', { class: 'grow' }), S.guest ? h('span', { class: 'al-chip' }, icon('eye'), 'You are a guest') : h('button', { type: 'button', class: 'al-ghost wide', onclick: () => toast('As today') }, icon('users'), 'Share')),
+    h('main', { class: 'centre', 'aria-label': 'Tabs' },
+      h('div', { class: 'tabline' }, tabs.length ? h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Tabs', onkeydown: arrows }, tabs.map(tabEl)) : null, S.guest || !S.project ? null : h('button', { type: 'button', class: 'al-ghost al-icon', id: 'plus', 'data-k': 'plus', 'aria-label': 'New tab', title: 'New tab' }, icon('plus'))),
+      h('div', { class: 'body', id: 'panel', role: t && !S.guest ? 'tabpanel' : null, 'aria-labelledby': t && !S.guest ? t.id : null }, body)))
+}
+function drawSettings() {
+  const held = IDS.filter((a) => S.ag[a].st === 'signin')
+  const row = (a) => {
+    const g = S.ag[a], N = A[a].name
+    const [words, tone, line] = { missing: ['Not installed', 'info', `Not on ${W().the} yet`], next: ['Installs next', 'info', `After ${A[running()]?.name ?? 'the other agent'}`], installing: ['Installing…', 'info', 'Its installer runs in a tab'], done: ['Installing…', 'info', 'Its installer runs in a tab'], failed: ['Not installed', 'warn', 'Its installer did not end well'], signin: ['Not signed in', 'warn', 'Installed in ~/.local/bin'], ready: ['Ready', 'ok', 'Installed in ~/.local/bin, signed in'] }[g.st]
+    const fix = g.st === 'missing' ? note({ tone: 'info', ic: 'download', title: `${N} is not installed on ${W().the}`, text: 'Install it with its maker’s own command. You see the command first.', acts: [['Install…', () => installDialog(a)]] })
+      : g.st === 'failed' ? note({ tone: 'warn', title: `${N} was not installed`, text: g.why === 'lost' ? 'The installer ended, but agentloft does not find the program. Its tab says what to do.' : WHY[g.why].say(a), acts: [['Show the tab', () => show(a)], ['Try again', () => again(a)]] })
+      : ['installing', 'done'].includes(g.st) ? note({ tone: 'info', busy: true, title: `Installing ${N}`, text: 'When it ends, the agent opens in that tab and asks you to sign in.', acts: [['Show the tab', () => show(a)]] })
+      : g.st === 'signin' ? note({ tone: 'warn', title: `${N} is not signed in`, text: 'Start it, and it asks you to sign in in its own tab. agentloft keeps no key for it.', acts: [[`Start ${N} to sign in`, () => show(a)]] })
+      : g.st === 'ready' && a === 'codex' && W().far ? note({ tone: 'info', title: 'Advice: install bubblewrap on studio', text: 'Codex’s sandbox works best with it on Linux. The command asks for the administrator password of studio.', cmd: 'sudo apt install bubblewrap' }) : null
+    return h('article', { class: 'ag', 'aria-label': N }, h('div', { class: 'ag-row' }, h('span', { class: 'al-am lg', 'aria-hidden': 'true' }, UI.M.agents[a].glyph), h('div', { class: 't' }, h('b', {}, N), h('small', {}, line), h('small', {}, `${N} plugin 1.0.0, bundled with agentloft`)),
+      h('span', { class: 'al-chip', 'data-tone': tone }, ['installing', 'done'].includes(g.st) ? h('span', { class: 'al-st', 'data-st': 'busy' }) : tone === 'ok' ? h('span', { class: 'al-st', 'data-st': 'waiting' }) : icon(tone === 'warn' ? 'warn' : 'info'), words),
+      ['ready', 'signin'].includes(g.st) ? h('label', { class: 'ag-on' }, h('input', { type: 'checkbox', switch: true, role: 'switch', checked: true, 'aria-label': `${N}: on in harbor-api` }), 'On here') : null), fix ? h('div', { class: 'ag-fix' }, fix) : null)
+  }
+  return h('div', { class: 'settings' },
+    h('nav', { class: 'nav', 'aria-label': 'Settings' }, h('button', { type: 'button', class: 'al-ghost back', 'data-k': 'back', onclick: () => { S.view = 'main'; draw() } }, icon('back'), 'harbor-api'), h('ul', {}, ['Appearance', 'Keyboard', 'New tab menu', 'Agents', 'Plugins', 'Browser', 'Files'].map((x) => h('li', {}, h('button', { type: 'button', 'aria-current': x === 'Agents' ? 'page' : null, onclick: () => x !== 'Agents' && toast('As today') }, x, x === 'Agents' && held.length ? status('needs-you') : null))))),
+    h('main', { class: 'content' }, h('div', { class: 'phead' }, h('div', { class: 'grow' }, h('h1', {}, 'Agents'), h('p', {}, 'Each agent comes from a plugin, its adapter. It runs with its own settings and sign-in.')), btn('Get more agents', () => toast('As today'))), h('div', { class: 'al-set-card' }, IDS.map(row)), h('p', { class: 'al-help', style: { marginTop: '8px' } }, `agentloft looks for each agent by itself: at the start, and as soon as an install ends.`)))
+}
+function draw() {
+  const k = document.activeElement?.dataset?.k
+  $('layer').replaceChildren(); $('app').replaceChildren(S.view === 'settings' ? drawSettings() : drawMain()); menus($('layer'))
+  if (k) document.querySelector(`#app [data-k="${CSS.escape(k)}"]`)?.focus({ preventScroll: true })
+  marks()
+}
+
+// ── The mock-up's own panel: states, why each is so, and what happens outside the app. ──
+const at = (over) => { S = Object.assign(blank(), over); for (const [a, g] of Object.entries(over.ag ?? {})) if (g.st !== 'missing' && g.st !== 'next' && !over.notab) putTab(a, a === over.on || !S.sel); if (over.on) S.sel = `t-${over.on}` }
+const M_ = { st: 'missing' }, R = { st: 'ready' }, bad = (why) => ({ ag: { claude: { st: 'failed', why }, codex: M_ } })
+const STATES = {
+  ready: ['The first time', 'studio is ready, no project yet', { project: false }, 'agentloft was just installed on studio. An install needs a tab, and a tab needs a project. So the question waits until a folder is open.'],
+  ask: ['The first time', 'Nothing installed: the question', {}, 'It takes the place of “No tabs in this project”. It covers nothing. Where an agent is found, nobody ever sees it.'],
+  pick: ['The first time', 'Both picked: the exact commands', { picked: IDS }, 'The command shows as soon as an agent is picked, so there is no second step. Install is the one click.'],
+  later: ['The first time', 'Not now', { later: true }, 'Kept for this computer, for all its projects. The way back is here, in the + menu and in Settings.'],
+  run: ['Installing', 'Installing', { ag: { claude: { st: 'installing', n: 2 }, codex: { st: 'next' } }, next: ['codex'] }, 'An ordinary tab. The ✕ asks before it stops an install.', [['It ends well', () => ended('claude')], ['No internet', () => failed('claude', 'nonet')], ['It ends, but nothing is found', () => failed('claude', 'lost')]]],
+  done: ['Installing', 'Done', { ag: { claude: { st: 'done' }, codex: { st: 'next' } }, next: ['codex'] }, 'Shown for a moment. Then the agent takes the place of this tab. A tab whose install failed stays.', [['The agent opens', () => opens(IDS.find((a) => S.ag[a].st === 'done'))]]],
+  two: ['Installing', 'The first asks, the second installs', { ag: { claude: { st: 'signin', step: 'method' }, codex: { st: 'installing', n: 2 } }, on: 'claude' }, 'One after the other: two at once can use up a small server’s memory. The second tab opens behind and takes no keys.', [['Codex ends well', () => ended('codex')]]],
+  claude: ['Signing in', 'Claude Code asks', { ag: { claude: { st: 'signin', step: 'method' }, codex: M_ } }, 'The agent’s own screen, in its own words. agentloft’s hint is above it and goes when you are signed in. Press Enter in the terminal, or click a line.'],
+  link: ['Signing in', 'Claude Code: link and code', { ag: { claude: { st: 'signin', step: 'link' }, codex: M_ } }, 'The link opens in the browser of the computer in front of you.', [['You sign in and paste the code', () => step('claude', 'ok')]]],
+  codex: ['Signing in', 'Codex asks', { ag: { claude: M_, codex: { st: 'signin', step: 'method' } } }, 'The setting in ChatGPT comes first in the hint: without it the device code is refused.'],
+  code: ['Signing in', 'Codex: device code', { ag: { claude: M_, codex: { st: 'signin', step: 'link' } } }, 'The code belongs to Codex. agentloft does not read it.', [['You type the code in your browser', () => step('codex', 'ok')]]],
+  advice: ['Signing in', 'Codex signed in, with advice', { ag: { claude: M_, codex: R } }, 'Only on Linux, only when bubblewrap is missing, and only after the sign-in. It holds nothing back; ✕ hides it for good.'],
+  in: ['Signing in', 'Signed in', { ag: { claude: R, codex: M_ } }, 'Nothing of the install is left.'],
+  nonet: ['Something is wrong', 'No internet', bad('nonet'), 'The pipe ends with code 0 here, as if all went well. So agentloft must look for the program, and then for the reason itself: curl, the address, the disk.'],
+  nocurl: ['Something is wrong', 'No curl', bad('nocurl'), 'Also code 0. The command fits the system: apt, dnf, and so on.'],
+  full: ['Something is wrong', 'A full disk', bad('full'), 'The installer’s own words stay in the tab.'],
+  memory: ['Something is wrong', 'Not enough memory', bad('memory'), 'Code 137: the system stopped it. Usual on a small server.'],
+  lost: ['Something is wrong', 'Installed, but not found', bad('lost'), 'agentloft looks in the PATH and in ~/.local/bin.', [['It is found', () => ended('claude')]]],
+  one: ['One is there already', 'An empty project: no question', { ag: { claude: R, codex: M_ }, notab: true }, 'As today. Open the + menu for the missing one.'],
+  menu: ['One is there already', 'The + menu', { ag: { claude: R, codex: M_ }, notab: true }, '“Install…” in place of a warning: a missing agent is not a fault.', [], () => { $('m-plus').showPopover(); $('m-plus').querySelector('.need')?.focus() }],
+  dialog: ['One is there already', 'Install, from the + menu', { ag: { claude: R, codex: M_ }, notab: true }, 'The same command and the same words as the first time. Settings opens it too.', [], () => installDialog('codex')],
+  start: ['One is there already', 'Start an agent', { ag: { claude: R, codex: M_ }, notab: true }, 'Install takes the place of Start, in the same dialog.', [], () => startDialog('codex')],
+  settings: ['One is there already', 'Settings › Agents', { ag: { claude: R, codex: M_ }, notab: true, view: 'settings' }, 'Also for people who chose “Not now”. No “Check again” for a missing agent: agentloft looks by itself.'],
+  phone: ['Who looks', 'You, from a phone', { picked: ['claude'] }, 'The same question and the same Install: it is your own device. Links open on the phone.'],
+  guest: ['Who looks', 'A guest', { guest: true }, 'A guest sees no question, no install tab and no sign-in.'],
+}
+let clicked = null, byState = false
+function which() {
+  if (S.guest) return 'guest'
+  if (S.dlg) return S.dlg.kind
+  if (S.view === 'settings') return 'settings'
+  if (!S.project) return 'ready'
+  const t = here(), a = t?.agent, g = a && S.ag[a]
+  if (t && !a) return null
+  if (!a) return missing().length < IDS.length ? (clicked === 'menu' ? 'menu' : 'one') : S.later ? 'later' : document.body.hasAttribute('data-phone') ? 'phone' : S.picked.length ? 'pick' : 'ask'
+  if (g.st === 'failed') return g.why
+  if (g.st === 'signin' && IDS.some((x) => x !== a && S.ag[x].st === 'installing')) return 'two'
+  if (g.st === 'signin') return g.step === 'method' ? a : a === 'claude' ? 'link' : 'code'
+  return { installing: 'run', done: 'done', ready: a === 'codex' && W().far && !S.hid.bwrap ? 'advice' : 'in' }[g.st]
+}
+function marks() {
+  const id = which(), s = STATES[id], a = here()?.agent
+  for (const b of document.querySelectorAll('#states button')) b.dataset.s === id ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')
+  const acts = !s?.[4] || (S.ag[a]?.step === 'ok') ? [] : s[4]
+  // While an install runs by itself its ends are for the agent whose tab is shown.
+  const forA = id === 'run' && a ? [['It ends well', () => ended(a)], ['No internet', () => failed(a, 'nonet')], ['It ends, but nothing is found', () => failed(a, 'lost')]] : id === 'lost' ? [['It is found', () => ended(a)]] : acts
+  $('how').replaceChildren(h('p', {}, s?.[3] ?? 'An ordinary shell. The + menu has the agents.'), forA.length ? h('div', {}, forA.map(([l, f]) => h('button', { type: 'button', onclick: f }, l))) : '')
+  if (id) history.replaceState(null, '', `#${id}`)
+}
+function go(id) {
+  stop(); clicked = id; for (const d of document.querySelectorAll('dialog')) { d.close(); d.remove() }
+  const [, , over, , , then] = STATES[id]
+  if (id === 'phone') { if (!$('ph').checked) byState = true; phone(true) } else if (byState) { byState = false; phone(false) }
+  // A Mac always has curl, and Codex needs no bubblewrap there.
+  if (['nocurl', 'advice'].includes(id) && S.where === 'mac') { S.where = 'studio'; document.querySelector('.rv-seg input[value=studio]').checked = true }
+  at(structuredClone(over)); draw(); then?.()
+}
+function phone(on) { document.body.toggleAttribute('data-phone', on); const c = $('ph'); if (c) c.checked = on }
+const seg = (name, opts, now, on) => h('fieldset', { class: 'rv-seg', onchange: (e) => on(e.target.value) }, h('legend', { class: 'al-sr' }, name), opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === now }), l)))
+S = blank()
+$('review').replaceWith(reviewStrip({ page: 'Installing an agent', extra: [
+  seg('Computer', [['studio', 'A server, studio'], ['mac', 'This Mac']], S.where, (v) => { S.where = v; go(clicked ?? 'ask') }),
+  h('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, h('input', { type: 'checkbox', id: 'ph', onchange: (e) => { phone(e.target.checked); draw() } }), 'Phone')] }))
+let last = ''
+$('states').append(...Object.entries(STATES).flatMap(([id, [g, l]]) => { const head = g === last ? [] : [h('h2', {}, g)]; last = g; return [...head, h('button', { type: 'button', 'data-s': id, onclick: () => go(id) }, l)] }))
+if (params.get('phone') === '1') phone(true)
+const first = location.hash.slice(1); go(STATES[first] ? first : 'ready')
+</script>
+</body>
+</html>

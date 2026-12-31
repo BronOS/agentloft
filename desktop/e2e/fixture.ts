@@ -6,7 +6,7 @@ import { _electron as electron, type ElectronApplication, type Page } from '@pla
 import { Client } from '@agentloft/sdk/client.ts'
 import { connect } from 'node:net'
 import WebSocket from 'ws'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -95,6 +95,27 @@ export async function freePort(): Promise<number> {
       s.close(() => ok(port))
     })
   })
+}
+
+/** The system's own folders, where no agent CLI is installed. */
+const SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
+
+/** Makes the sandbox a computer with no coding agent; answers the daemon's flags for it. An install runs the stand-in for the
+ * makers' installers (`testkit/stand-in-installer`), which puts the stand-in agent, signed out, into the sandbox's home: never a
+ * real installer, `claude` or `codex`. */
+export function noAgents(sb: Sandbox): string[] {
+  sb.env.PATH = SYSTEM_PATH
+  for (const name of ['claude', 'codex'])
+    if (spawnSync('/bin/sh', ['-c', `command -v ${name}`], { env: { PATH: SYSTEM_PATH } }).status === 0) throw new Error(`${name} is in the system's folders`)
+  const standIn = join(BIN.daemon, '..', 'stand-in-agent')
+  if (!existsSync(standIn)) throw new Error('build the stand-in agent first: cargo build -p stand-in-agent')
+  const bundled = join(repo, 'bundled')
+  const program = join(sb.dir, 'installer')
+  writeFileSync(program, `#!/bin/sh\nexec '${join(repo, 'testkit/stand-in-installer/install.sh')}' "$1" '${standIn}' '${join(sb.dir, 'stand-in')}' '${bundled}/agentloft.'"$1"/test/fixtures\n`)
+  chmodSync(program, 0o755)
+  const there = join(sb.dir, 'there')
+  writeFileSync(there, '')
+  return ['--plugin-test', JSON.stringify({ loginPath: SYSTEM_PATH, bundledRoots: [bundled], installer: { program, url: `file://${there}`, pauseMs: 700 } })]
 }
 
 /** A daemon on the sandbox's data; it ends with the test (its stdin closes). `args` adds flags (`--plugin-test`). */

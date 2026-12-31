@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use agentloft_protocol::{
-    AgentState, AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList,
+    AgentInfo, AgentState, AgentSummary, AgentsListResult, CallFrom, ErrorCode, HostAgentsKinds, HostAgentsList,
     HostAgentsListResult, HostAgentsOpen, HostAgentsWatch, HostTerminalsOpenResult, LayoutItem, ListSignal, MoveTo,
     Opener, ProjectId, SubResult, TabKind, Target, TerminalPlace, WireError, reason,
 };
@@ -214,9 +214,13 @@ pub fn register(r: &mut Router<State>) {
     r.add::<HostAgentsKinds>(|s, caller, _| {
         host_of(&caller.identity).map_err(HandlerError)?;
         // What a plugin can start: a bundled agent not approved yet is the person's to approve, from the + menu.
-        let agents =
-            crate::agents::detect::list(s).into_iter().filter(|a| a.state != AgentState::NotApproved).collect();
-        Ok(AgentsListResult { agents })
+        // How agentloft installs an agent, and that it does now, is the person's.
+        let agents = crate::agents::detect::list(s)
+            .into_iter()
+            .filter(|a| a.state != AgentState::NotApproved)
+            .map(|a| AgentInfo { installer: None, found: None, installing: None, path_line: None, advice: None, ..a })
+            .collect();
+        Ok(AgentsListResult { agents, not_now: false })
     });
     r.add::<HostAgentsList>(|s, caller, p| {
         let key = host_of(&caller.identity).map_err(HandlerError)?;

@@ -1143,6 +1143,11 @@ export interface Agents {
 export interface Detected {
   readonly installed: boolean
   readonly version?: string
+  /**
+   * Whether the person is signed in to it. What a signed-out agent shows is theirs alone, so a guest sees its tab once the
+   * answer for that very run says `true`, or has no `signedIn`: leave it out only when your agent has no sign-in, or shows
+   * nothing private in it.
+   */
   readonly signedIn?: boolean
   readonly models: readonly AgentModel[]
   readonly efforts: readonly AgentChoice[]

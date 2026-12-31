@@ -8,6 +8,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { copyText, KindMark, Notice } from '../ui/kit.tsx'
+import { ownersAlone } from '../main/tabs.ts'
 import { toast } from '../ui/toast.tsx'
 import { LocalLinkNotice } from './AllowClient.tsx'
 import { isLocalLink, useNetwork } from './network.ts'
@@ -41,7 +42,9 @@ export function InviteDialog({
   onClose: () => void
 }) {
   // No guest sees a file opened in a terminal program, invited to that tab or not.
-  const tabs = all.filter((t) => !t.file)
+  const tabs = all.filter((t) => !ownersAlone(t))
+  // Nor an agent whose run was not known to be signed in as it began. Such a tab looks like any other, so it is named here.
+  const hidden = all.filter((t) => t.signIn).map((t) => `“${t.title}”`)
   const { session } = useApp()
   const [network] = useNetwork()
   const id = useId()
@@ -218,6 +221,14 @@ export function InviteDialog({
               A guest sees what the shared tabs show, their scrollback included. Terminals in a panel or an overlay, and files
               opened in a terminal program, are never shared.
             </span>
+            {hidden.length === 1 ? (
+              <span className="al-help">{hidden[0]} is not shown to guests: its screen may hold a sign-in. Run it again to share it.</span>
+            ) : hidden.length ? (
+              <span className="al-help">
+                {hidden.slice(0, -1).join(', ')} and {hidden.at(-1)} are not shown to guests: their screens may hold a sign-in. Run them again to
+                share them.
+              </span>
+            ) : null}
           </div>
           <div className="al-field">
             <label htmlFor={`${id}-exp`}>Link expires</label>

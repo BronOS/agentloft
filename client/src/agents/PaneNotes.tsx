@@ -1,14 +1,36 @@
 // The notices above one agent's terminal, over the session: the daemon's reason and queue, and what each button
-// does. The owner's only: a guest is told no reason and sees no queue.
+// does; and above an installer's, how it goes. The owner's only: a guest is told no reason and sees no queue.
 
 import type { Methods, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useState, type ReactNode } from 'react'
 import { useApp, why } from '../context.ts'
 import { navigate } from '../router.ts'
 import { toast } from '../ui/toast.tsx'
 import { AgentNotes, type QueuedText } from './AgentNotes.tsx'
+import { useAgents } from '../main/agents.ts'
+import { lazyPart } from '../ui/lazyPart.tsx'
+import { saidOf } from './install/state.ts'
+
+const Strips = lazyPart(
+  () => import('./install/Strips.tsx').then((m) => m.Strips),
+  () => null,
+)
 
 export function PaneNotes({ tab, project }: { tab: TabInfo; project: string }): ReactNode {
+  const said = saidOf(tab, useAgents())
+  return (
+    <>
+      <Notes tab={tab} project={project} />
+      {said ? (
+        <Suspense fallback={null}>
+          <Strips key={tab.terminal} tab={tab} said={said} />
+        </Suspense>
+      ) : null}
+    </>
+  )
+}
+
+function Notes({ tab, project }: { tab: TabInfo; project: string }): ReactNode {
   const { session, model, guest } = useApp()
   const a = tab.agent
   const queued = guest ? 0 : (a?.queued ?? 0)

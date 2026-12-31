@@ -23,7 +23,11 @@ export function AgentEntryRow({
   onSelect: () => void
 }): ReactNode {
   return (
-    <MenuItem className={ready.held ? 'ag-held' : undefined} onSelect={onSelect}>
+    <MenuItem
+      className={ready.way === 'install' ? 'ag-held ag-need' : ready.held ? 'ag-held' : undefined}
+      {...(ready.way === 'install' ? { 'aria-label': `${label}, not installed. Install…` } : {})}
+      onSelect={onSelect}
+    >
       <AgentMark glyph={glyph} />
       <span className="al-lbl">{label}</span>
       {ready.fresh ? <span className="al-chip ag-new">New</span> : null}

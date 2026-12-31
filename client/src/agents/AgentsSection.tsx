@@ -12,14 +12,19 @@ import { toast } from '../ui/toast.tsx'
 import { AgentsPage, type AgentRow } from './AgentsPage.tsx'
 import { statusFromWire } from './status.ts'
 import { TurnOffDialog, type DroppedTexts, type RunningAgent } from './TurnOffDialog.tsx'
+import { inFront, isMissing } from './install/state.ts'
+import { useInstall } from './install/useInstall.ts'
+import { reason, useComputer } from './install/words.ts'
 import { useAgentStart } from './useAgentStart.tsx'
 
 export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus?: string }): ReactNode {
   const { session, model } = useApp()
   const agents = useAgents()
   const start = useAgentStart(from)
+  const computer = useComputer() ?? { the: 'this computer', The: 'This computer', far: false }
   const [off, setOff] = useState<{ agent: AgentInfo; running: RunningAgent[]; queued: DroppedTexts[] } | null>(null)
   const project = from ?? model.projects.find((p) => p.open) ?? null
+  const installs = useInstall(project)
 
   const call = <M extends keyof Methods>(method: M, params: Methods[M]['params']) =>
     session.call(method, params).catch((e: unknown) => {
@@ -54,6 +59,17 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
       version: a.version ?? null,
       note: a.note ?? null,
       models: a.models.filter((m) => m.id !== 'default').length,
+      install: a.installing
+        ? {
+            state: a.installing.state === 'installed' ? 'running' : a.installing.state,
+            after: inFront(agents)?.label ?? null,
+            why: reason(a, computer, 'in its tab'),
+          }
+        : a.installer && isMissing(a)
+          ? { state: 'missing', after: null, why: '' }
+          : null,
+      advice: a.advice ?? null,
+      pathLine: a.pathLine ?? null,
       plugin: { id: a.plugin, version: p?.version ?? '', bundled: !p || p.source.kind === 'bundled', by: p?.author ?? null },
     }
   })
@@ -63,6 +79,7 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
       <AgentsPage
         project={project?.name ?? ''}
         agents={rows}
+        computer={computer.the}
         {...(focus ? { focus } : {})}
         acts={{
           check: (id) => void call('agents.check', { agent: id }).catch(() => {}),
@@ -87,6 +104,18 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
                 ).catch((e: unknown) => toast(`The tab was not shown: ${why(e)}`, { error: true })),
               () => {},
             )
+          },
+          install: (id) => {
+            const a = find(id)
+            if (a) start.install(a)
+          },
+          again: (id) => {
+            const a = find(id)
+            if (a) void installs.install([a])
+          },
+          showInstall: (id) => {
+            const a = find(id)
+            if (a) installs.show(a)
           },
           showLog: (id) => {
             const a = find(id)
@@ -127,7 +156,8 @@ export function AgentsSection({ from, focus }: { from: ProjectInfo | null; focus
 /** The Agents page's mark in the Settings list: a dot when an agent cannot start as it is, its reasons as its title. */
 export function AgentsTail(): ReactNode {
   const agents = useAgents()
-  const held = (agents ?? []).filter((a) => a.state === 'notInstalled' || a.state === 'notSignedIn' || a.state === 'failed')
+  // One agentloft can install is no fault while it is not there: its row offers it.
+  const held = (agents ?? []).filter((a) => !a.installing && !(a.installer && isMissing(a))).filter((a) => a.state === 'notInstalled' || a.state === 'notSignedIn' || a.state === 'failed')
   if (!held.length) return null
   const words = { notInstalled: 'not installed', notSignedIn: 'not signed in', failed: 'its check failed' } as const
   const title = held.map((a) => `${a.label}: ${words[a.state as keyof typeof words]}`).join('; ')

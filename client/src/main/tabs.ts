@@ -16,6 +16,7 @@ export function tabStatus(t: TabInfo): { st: StatusName; label: string } | null 
   switch (t.state.kind) {
     case 'running':
     case 'resuming': {
+      if (t.install) return { st: 'busy', label: 'installing' }
       if (!t.agent) return null
       const st = statusFromWire(t.agent.status)
       return { st, label: t.agent.why === 'resuming' ? 'resuming' : STATUS_WORDS[st] }
@@ -59,6 +60,10 @@ export function asksBeforeClose(t: TabInfo, project: ProjectInfo | null, setting
       return runningSomething(t)
   }
 }
+
+/** A tab no guest is ever shown, whatever the project shares: a file in a terminal program, an installer's, and an agent's
+ * whose run shows a sign-in. The daemon's rule (`TabInfo::private`); the window only says so. */
+export const ownersAlone = (t: TabInfo): boolean => !!t.file || !!t.install || !!t.signIn
 
 export function openProjects(m: Model): ProjectInfo[] {
   return m.projects.filter((p) => p.open)

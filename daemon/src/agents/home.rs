@@ -3,7 +3,9 @@
 //! the skills subpath, each by a temporary name then a rename) and keeps everything else the CLI wrote, so a session
 //! resumes. The home goes when its tab closes; homes of tabs no longer kept are swept at the daemon's start.
 //!
-//! A link points at the person's own file; a missing one is skipped, never left dangling. A copy reads the person's
+//! A link points at the person's own file; a missing one is skipped, never left dangling, but for the file a bundled
+//! adapter's agent keeps its sign-in in (`install::Known::sign_in_file`): a first sign-in goes through it to the person's
+//! own folder. A copy reads the person's
 //! file (following their links) byte for byte, a regular file of at most 1 MiB; isolated, nothing is copied. An
 //! adapter's file never replaces a linked name; on a copied `.toml` it is merged as TOML (its values win, the
 //! person's comments stay), on any other copy it is appended; any other name is created. Before that, a copied
@@ -265,7 +267,8 @@ pub fn build(
     let mut copied: Vec<(&str, Vec<u8>, String)> = Vec::new();
     for p in &decl.link {
         let name = name_of(p);
-        match source(home_dir, p).filter(|s| fs::metadata(s).is_ok()) {
+        let there = source(home_dir, p).filter(|s| fs::metadata(s).is_ok());
+        match there.or_else(|| super::install::sign_in_link(adapter, p, home_dir)) {
             Some(src) => replace(&home, name, |t| std::os::unix::fs::symlink(&src, t)).map_err(io_err)?,
             None => {
                 eprintln!("agentloft: {p} is missing: the agent's home has no {name}");

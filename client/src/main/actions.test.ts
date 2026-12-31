@@ -244,7 +244,7 @@ const said = (reason: string, code: ErrorCode = 'refused') => refusalWords(new P
 
 describe('why an agent did not open', () => {
   it('each reason the daemon gives says what to do, whatever code carries it', () => {
-    expect(said('agentNotInstalled')).toBe('The agent is not installed on this computer. Settings › Agents says how to install it.')
+    expect(said('agentNotInstalled')).toBe('The agent is not installed on this computer. Install it from the + menu or in Settings › Agents.')
     expect(said('agentNotApproved', 'failed')).toBe('Its plugin is not approved yet: choose the agent in the + menu to review it.')
     expect(said('agentOff')).toBe('Its plugin is off in this project. Turn it on in Settings › Agents.')
     expect(said('adapterFailed')).toBe('Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.')

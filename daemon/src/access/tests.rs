@@ -20,13 +20,13 @@ fn terminal(id: u32, project: &str) -> Resolved {
 
 /// A terminal somewhere else than the main area, or opened by someone else than the local shell.
 fn placed(id: u32, project: &str, place: Place, opener: Identity) -> Resolved {
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place, file: false }
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place, private: false }
 }
 
 /// The person's program for a file, in a terminal in the main area.
 fn file_terminal(id: u32, project: &str) -> Resolved {
     let opener = Identity::LocalShell;
-    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place: Place::Main, file: true }
+    Resolved::Terminal { id: TerminalId(id), project: p(project), opener, place: Place::Main, private: true }
 }
 
 /// An agent the owner started: it may reach out of its terminal.
@@ -301,6 +301,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
         | Capability::CommandRun
         | Capability::AgentsSend
         | Capability::AgentHook => vec![On::Nothing],
+        Capability::AgentsInstall => vec![On::Nothing, On::Project],
         Capability::PluginRead | Capability::PluginInstall => vec![On::Nothing, On::Plugin],
         Capability::PluginManage => vec![On::Plugin, On::Project],
         Capability::ViewUse => vec![On::View, On::Project],
@@ -328,8 +329,9 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
     }
     let plugin_only = PLUGIN_ONLY.contains(&cap) || AGENT_ONLY.contains(&cap);
     match who {
-        // A room is run from a window: an agent's program can be the local shell, never a device.
-        Grant::LocalShell => !plugin_only && cap != Capability::RoomManage,
+        // A room is run from a window, and an installer started from one: an agent's program can be the local shell,
+        // never a device.
+        Grant::LocalShell => !plugin_only && cap != Capability::RoomManage && cap != Capability::AgentsInstall,
         Grant::Owner { trusted: true } => !plugin_only && cap != Capability::SecretsMove,
         Grant::Owner { trusted: false } => {
             !plugin_only
@@ -341,7 +343,7 @@ fn oracle(who: &Grant, cap: Capability, target: &Resolved) -> bool {
             Capability::Connected => true,
             Capability::ProjectRead => target_project == Some(project),
             Capability::TerminalRead => {
-                let a_file_s = matches!(target, Resolved::Terminal { file: true, .. });
+                let a_file_s = matches!(target, Resolved::Terminal { private: true, .. });
                 target_project == Some(project)
                     && id.is_some_and(|id| scope.contains(id))
                     && place == Some(Place::Main)
@@ -528,12 +530,12 @@ fn any_target() -> impl Strategy<Value = Resolved> {
         Just(Resolved::None),
         prop_oneof![Just("p1"), Just("p2"), Just("p3")].prop_map(project),
         (1u32..6, prop_oneof![Just("p1"), Just("p2")], place, opener, any::<bool>()).prop_map(
-            |(t, proj, place, opener, file)| Resolved::Terminal {
+            |(t, proj, place, opener, private)| Resolved::Terminal {
                 id: TerminalId(t),
                 project: p(proj),
                 opener,
                 place,
-                file
+                private
             }
         ),
         prop_oneof![Just("a"), Just("b"), Just("c")].prop_map(|id| Resolved::Plugin(pid(id))),
@@ -730,6 +732,43 @@ fn a_file_opened_in_a_terminal_program_is_never_a_guest_s() {
     assert!(!shown_to_guests(&placed(1, "p1", Place::Panel, Identity::LocalShell)));
 }
 
+/// An installer's tab, and an agent's whose run shows a sign-in, are the owner's alone, whatever a guest's scope: not the
+/// screen, nor that there is one (ADR 0082).
+#[test]
+fn an_installer_and_a_sign_in_are_never_a_guest_s() {
+    let agent = || agentloft_protocol::AgentId("claude".into());
+    let private = [
+        TabInfo { install: Some(agent()), ..tab(1, "p1") },
+        TabInfo { sign_in: true, agent: Some(crate::agents::unclaimed(&agent())), ..tab(1, "p1") },
+    ];
+    for scope in [Scope::All, only(&[1])] {
+        let who = guest("p1", scope);
+        for tab in &private {
+            assert!(tab.private());
+            assert_eq!(TerminalChanged::view(&who, tab), None);
+            let ProjectLayout { project, rev, layout, .. } = layout("p1", &[1]);
+            let shown = LayoutChanged::view(&who, &LayoutChangedData { project, rev, layout, tabs: vec![tab.clone()] });
+            let shown = shown.unwrap();
+            assert!(shown.tabs.is_empty() && shown.layout.main.is_empty(), "{shown:?}");
+        }
+    }
+}
+
+/// An installer is started, and the question put off, by an owner's device alone: not by the local shell, which an agent's
+/// own program can reach, nor by an agent, a guest or a plugin.
+#[test]
+fn only_an_owner_s_device_installs() {
+    for target in [Resolved::None, project("p1")] {
+        for trusted in [true, false] {
+            assert!(allows(&Grant::Owner { trusted }, Capability::AgentsInstall, &target));
+        }
+        let agent = Grant::agent(TerminalId(1), p("p1"), false, &Identity::LocalShell);
+        for who in [Grant::LocalShell, guest("p1", Scope::All), agent] {
+            assert!(!allows(&who, Capability::AgentsInstall, &target), "{who:?}");
+        }
+    }
+}
+
 // ---- projections ------------------------------------------------------------------------------------------------
 
 const FOLDER: &str = "/Users/someone/secret-folder";
@@ -751,6 +790,8 @@ fn tab(id: u32, project: &str) -> TabInfo {
         }),
         agent: None,
         file: None,
+        install: None,
+        sign_in: false,
         guest_title: format!("tab {id}"),
     }
 }
@@ -773,6 +814,8 @@ fn a_guest_never_sees_a_program_s_title() {
     let record = |title: Option<&str>| TerminalRecord {
         cwd: None,
         file: None,
+        install: None,
+        sign_in: false,
         id: TerminalId(1),
         project: p("p1"),
         launch: Launch::Shell,

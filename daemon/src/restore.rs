@@ -1,6 +1,7 @@
 //! Bringing tabs back after a daemon restart: shells reopen fresh in their folder, commands come back stopped with
 //! "Run again" (a command may not be safe to repeat), and a tab whose project folder is gone stays, marked so. The
-//! main area and the panels come back so; an overlay's program does not (the overlay key opens a new one).
+//! main area and the panels come back so; an overlay's program does not (the overlay key opens a new one), nor an agent's
+//! installer (ADR 0082).
 
 use std::sync::Arc;
 
@@ -25,19 +26,21 @@ pub struct RestoreReport {
 impl State {
     /// Brings the stored tabs back after a daemon start, before it listens: shells start fresh in their project's
     /// folder (at most [`RESTORE_AT_ONCE`] at a time), commands wait stopped for "Run again", and a tab whose project
-    /// folder is gone is shown as such. Overlay terminals are removed, rows and all; nothing else is written.
+    /// folder is gone is shown as such. Overlay and installer terminals are removed, rows and all; nothing else is written.
     pub async fn restore(self: &Arc<Self>) -> RestoreReport {
         let mut report = RestoreReport::default();
         let gate = Arc::new(Semaphore::new(RESTORE_AT_ONCE));
         let mut starting = Vec::new();
         for record in self.model.terminal_records() {
+            // An installer does not outlive its daemon: its tab would show nothing, and its agent is asked for again.
+            let installer = record.install.is_some();
             let overlay = self
                 .layouts
                 .layout(&record.project)
                 .is_some_and(|(_, l)| crate::layout::place_of(&l, record.id) == Some(crate::layout::Place::Overlay));
-            if overlay {
+            if overlay || installer {
                 if let Err(e) = self.records.remove_terminal(record.id) {
-                    eprintln!("restore: overlay terminal {} not removed: {e:?}", record.id.0);
+                    eprintln!("restore: terminal {} not removed: {e:?}", record.id.0);
                 } else {
                     self.desk.leave(record.id, "its tab closed");
                 }

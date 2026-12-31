@@ -345,6 +345,8 @@ export interface CloseOne {
   title: string
   row: ReactNode
   stops: string | null
+  /** The agent whose installer closing it would stop. */
+  installs?: string
 }
 
 /** The row and words for a terminal tab; `inShell`: what runs in a shell's, '' when it has no name. */
@@ -353,6 +355,7 @@ export function closeOneTab(tab: TabInfo, inShell?: string): CloseOne {
   const stops = runningSomething(tab) ? `${label(tab)} is` : inShell !== undefined ? `${inShell || 'Something'} in ${label(tab)} is` : null
   return {
     title: tab.title,
+    ...(tab.install && tab.state.kind === 'running' ? { installs: tab.title.replace(/^Install /, '') } : {}),
     row: (
       <>
         <TabMarks tab={tab} />
@@ -374,6 +377,27 @@ export function CloseTab({ what, onCancel, onClose }: { what: CloseOne | null; o
     setNever(false)
     onCancel()
   }
+  if (what?.installs)
+    return (
+      <Dialog
+        open
+        onClose={cancel}
+        title={`Stop installing ${what.installs}?`}
+        width={480}
+        foot={
+          <>
+            <button type="button" data-autofocus onClick={cancel}>
+              Keep it open
+            </button>
+            <button type="button" className="al-danger al-primary" onClick={() => onClose(false)}>
+              Close and stop
+            </button>
+          </>
+        }
+      >
+        Closing this tab stops the installer. You can install it again at any time.
+      </Dialog>
+    )
   return (
     <Dialog
       open={what !== null}

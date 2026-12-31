@@ -143,7 +143,8 @@ one-time link). No caller is anonymous.
   guest's call is answered is refused, so a guest's act never reaches the plugin's own grants through a timer. The
   cause is cooperative: a hostile plugin can drop it and then acts as itself, within its approved grants (ADR 0024).
 - **Agent:** its own terminal and project; never `access.*` or `plugin.install` (a prompt-injected agent must not
-  reconfigure access or install code). `agent.hook` is an agent's alone, about its own terminal. An isolated agent (a
+  reconfigure access or install code). `agent.hook` is an agent's alone, about its own terminal. Installing a coding
+  agent is an owner device's alone, and an installer's tab and a sign-in are never a guest's (ADR 0082). An isolated agent (a
   guest's work, or an unknown origin) gets no overlay and no frame edit, and its plugin commands carry the guest's
   cause for the terminal's life (ADR 0034).
 
@@ -285,8 +286,8 @@ There is no setup call: core builds the skill folders and the adapter's home, an
 claim (adapter, agent, model, effort), the origin (ADR 0034), `isolated`, the session id and the run in the store, never
 the adapter's argv or env, and checks every launch: argv[0] in the adapter's approved `run`, caps on argv and env, the
 env names a plugin's programs may not set, and the three `--dangerously-…` flags of Claude and Codex refused anywhere.
-Core adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`, as for every terminal it starts), the home's
-variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, `agentloft.reply` (the latest reply's button
+Core adds PATH (`<data>/bin` first, holding only the daemon's own `aloft`, and `~/.local/bin` last, as for every terminal it
+starts), the home's variable and the token. Bundled: `agentloft.claude` and `agentloft.codex`, `agentloft.reply` (the latest reply's button
 and overlay), and `agentloft.agents` (`aloft agent` `list`, `open`, `send` and `wait`: an agent starts, prompts and
 waits for the other agents of its project, its sends signed with its tab's name), each approved the first time it is
 used.

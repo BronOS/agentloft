@@ -562,7 +562,7 @@ mod tests {
                     project: ProjectId("p1".into()),
                     opener: Identity::LocalShell,
                     place: crate::access::Place::Main,
-                    file: false,
+                    private: false,
                 }),
                 Target::None => Some(Resolved::None),
                 _ => None,
@@ -598,7 +598,7 @@ mod tests {
                         project: ProjectId("p1".into()),
                         opener: Identity::LocalShell,
                         place: crate::access::Place::Main,
-                        file: false,
+                        private: false,
                     }),
                     _ => None,
                 }
@@ -615,6 +615,8 @@ mod tests {
             frame: None,
             agent: None,
             file: None,
+            install: None,
+            sign_in: false,
             guest_title: title.into(),
         };
         let list = |tabs: Vec<TabInfo>| {
@@ -1031,7 +1033,7 @@ mod tests {
                     _ => return None,
                 };
                 let place = crate::access::Place::Overlay;
-                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place, file: false })
+                Some(Resolved::Terminal { id: *id, project: ProjectId("p1".into()), opener, place, private: false })
             }
         }
         let outbox = |who: Identity| Outbox::new(who, Arc::new(Frames), Limits::default());

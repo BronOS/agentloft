@@ -202,6 +202,18 @@ pub struct TerminalRecord {
     pub cwd: Option<std::path::PathBuf>,
     /// The file it runs the person's command for. Its path is stored; the rest only tells the windows that are open.
     pub file: Option<TabFile>,
+    /// The agent whose installer it runs (ADR 0082); its command is `launch`.
+    pub install: Option<AgentId>,
+    /// What its agent's run showed may be a sign-in: from its start until a check made for that very run says that it is
+    /// signed in, and for good when the person signed in on its screen. Kept across a restart of the daemon.
+    pub sign_in: bool,
+}
+
+impl TerminalRecord {
+    /// The owner's alone, whatever a guest's scope ([`TabInfo::private`]).
+    pub fn private(&self) -> bool {
+        self.file.is_some() || self.install.is_some() || self.sign_in
+    }
 }
 
 /// An agent tab's record beside its terminal: the claim, whose work started it and its last run. Never the adapter's
@@ -278,7 +290,7 @@ pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
     if let Some(file) = &record.file {
         return file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
     }
-    if let Some(t) = program.filter(|t| !t.is_empty()) {
+    if let Some(t) = program.filter(|t| !t.is_empty() && record.install.is_none()) {
         return t.clone();
     }
     default_title(record)
@@ -289,6 +301,9 @@ pub fn tab_title(record: &TerminalRecord, program: Option<&String>) -> String {
 fn default_title(record: &TerminalRecord) -> String {
     if let Some(agent) = &record.agent {
         return agent.0.clone();
+    }
+    if let Some(agent) = &record.install {
+        return format!("Install {}", crate::agents::install::known(agent).map_or(agent.0.as_str(), |k| k.label));
     }
     match &record.launch {
         Launch::Shell => "Shell".into(),
@@ -326,6 +341,8 @@ pub fn tab_info(record: &TerminalRecord, program: Option<&String>, (run, state):
         frame: record.frame.clone(),
         agent: record.agent.as_ref().map(crate::agents::unclaimed),
         file: record.file.clone(),
+        install: record.install.clone(),
+        sign_in: record.sign_in,
         guest_title,
     }
 }
@@ -354,6 +371,8 @@ pub struct NewTerminal {
     pub cwd: Option<std::path::PathBuf>,
     /// The file its command runs for: a terminal that runs the same command for it already is answered instead.
     pub file: Option<TabFile>,
+    /// The agent whose installer it runs.
+    pub install: Option<AgentId>,
 }
 
 impl NewTerminal {
@@ -370,6 +389,7 @@ impl NewTerminal {
             agent: None,
             cwd: None,
             file: None,
+            install: None,
         }
     }
 
@@ -684,6 +704,34 @@ pub trait Records: Send + Sync {
     /// [`Records::create_terminal`] for an agent's tab: its record and its agent row in one step.
     fn create_agent_terminal(&self, _new: NewTerminal, _row: AgentRow) -> Result<Created, LayoutError> {
         Err(DomainError::Invalid("agents are not kept here".into()).into())
+    }
+    /// An installer's tab becomes its agent's: the same terminal, its launch and its agent row in one commit. Refused
+    /// for any other tab.
+    fn become_agent(&self, _id: TerminalId, _launch: Launch, _title: &str, _row: AgentRow) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
+    /// A new run of an agent's tab, before its program starts: its row, and that no guest sees the tab until
+    /// [`Records::show_run`], in one commit. Guests who watch are cut, and the change is told when `tell` (never of a tab
+    /// not announced yet). An error: nothing has changed, and nothing may start.
+    fn begin_run(&self, _id: TerminalId, _row: AgentRow, _tell: bool) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
+    /// Guests may see run `run` of an agent's tab: it shows no sign-in. Nothing when the tab has another run by now.
+    fn show_run(&self, _id: TerminalId, _run: u32, _tell: bool) {}
+    /// The program of `agent` that did not answer after its install, as [`Records::set_broken`] kept it.
+    fn broken(&self, _agent: &str) -> Option<String> {
+        None
+    }
+    /// Keeps which program that is, or that none is.
+    fn set_broken(&self, _agent: &str, _stamp: Option<&str>) -> Result<(), DomainError> {
+        Ok(())
+    }
+    /// "Not now" to the question which agents the person wants, kept for this computer.
+    fn not_now(&self) -> bool {
+        false
+    }
+    fn set_not_now(&self, _on: bool) -> Result<(), DomainError> {
+        Ok(())
     }
     /// Keeps that the person typed in an agent's tab; nothing for another tab, or a second time.
     fn agent_typed(&self, _id: TerminalId) -> Result<(), DomainError> {

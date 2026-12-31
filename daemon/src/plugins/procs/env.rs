@@ -82,8 +82,27 @@ pub(crate) fn check_names(plugin: &BTreeMap<String, String>) -> Result<(), EnvRe
 pub struct BaseEnv {
     /// The daemon's own variables that a child may see.
     pub passed: Vec<(OsString, OsString)>,
-    /// The login shell's PATH (else the daemon's).
+    /// The login shell's PATH (else the daemon's): what a terminal outside agentloft finds programs on, and a plugin.
     pub path: OsString,
+    /// The same with [`own_bin`] at its end: where the agents' programs are looked for, and what their tabs have.
+    pub agents_path: OsString,
+}
+
+/// Where the makers' installers put an agent's program, from the home folder. A fresh system's shell does not look there.
+pub const OWN_BIN: &str = ".local/bin";
+
+/// The person's own folder for programs.
+pub fn own_bin() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(OWN_BIN))
+}
+
+/// `path` with `dir` at its end, unless it is there already: what the person's shell finds first stays first.
+pub fn last_on(path: &std::ffi::OsStr, dir: &Path) -> OsString {
+    if std::env::split_paths(path).any(|p| p == dir) {
+        return path.to_owned();
+    }
+    let all = std::env::split_paths(path).filter(|p| !p.as_os_str().is_empty()).chain([dir.to_path_buf()]);
+    std::env::join_paths(all).unwrap_or_else(|_| path.to_owned())
 }
 
 impl BaseEnv {
@@ -93,7 +112,20 @@ impl BaseEnv {
             .into_iter()
             .filter(|(k, _)| k.to_str().is_some_and(|k| PASSED.contains(&k) || k.starts_with("LC_")))
             .collect();
-        BaseEnv { passed, path }
+        BaseEnv { passed, agents_path: path.clone(), path }
+    }
+
+    /// With `dir` at the end of the agents' PATH.
+    pub fn and_last(mut self, dir: Option<PathBuf>) -> BaseEnv {
+        if let Some(dir) = dir {
+            self.agents_path = last_on(&self.path, &dir);
+        }
+        self
+    }
+
+    /// The same, whose programs are found on the agents' PATH: for the bundled adapters alone.
+    pub fn for_agents(&self) -> BaseEnv {
+        BaseEnv { path: self.agents_path.clone(), ..self.clone() }
     }
 }
 

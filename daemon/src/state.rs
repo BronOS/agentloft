@@ -157,6 +157,8 @@ pub struct State {
     pub desk: Arc<crate::rooms::desk::Desk>,
     /// The adapters' checks running now, and the last that failed.
     pub detect: crate::agents::detect::Checks,
+    /// The agents being installed, and which are on this computer.
+    pub installs: crate::agents::install::Installs,
     /// The agents' resumed runs, for the offer of a new session.
     pub resumes: Arc<crate::agents::start::Resumes>,
     spawner: Spawner,
@@ -445,6 +447,7 @@ impl State {
             desk: Arc::new(crate::rooms::desk::Desk::new(rooms_too, gate.clone(), clock_too)),
             gate,
             detect: Default::default(),
+            installs: Default::default(),
             resumes: Arc::default(),
             spawner,
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -592,7 +595,7 @@ impl State {
         if self.spawner.backend.is_none() {
             return Err("no pty backend in this build".into());
         }
-        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd, file };
+        let new = NewTerminal { project, launch, title, frame_title, by, at, entry, agent, cwd, file, install: None };
         for attempt in 0..2 {
             let record = match self.records.create_terminal(new.clone())? {
                 Created::New(record) => record,
@@ -765,6 +768,7 @@ impl State {
             agent: None,
             cwd: None,
             file: None,
+            install: None,
         };
         let record = match self.records.create_terminal(new).map_err(|e| format!("{e:?}"))? {
             Created::New(record) => record,
@@ -780,6 +784,69 @@ impl State {
         }
         self.records.opened(id);
         Ok(id)
+    }
+
+    /// Opens a tab of core's own (an agent's installer) and starts its command; nothing of it stays when that fails.
+    pub(crate) fn open_new(
+        &self,
+        new: NewTerminal,
+        size: (u16, u16),
+        colours: Colours,
+    ) -> Result<TerminalId, HandlerError> {
+        let dir = self.model.project(&new.project).ok_or("no such project")?.folder;
+        if !dir.is_dir() {
+            return Err(format!("the folder {} is not a directory", dir.display()).into());
+        }
+        let record = self.records.create_terminal(new)?.record().ok_or("not a new tab")?;
+        let started = self.spawn(&record, dir, (size, colours), 1, &|| true).and_then(|live| self.register(live));
+        if let Err(e) = started {
+            let _ = self.records.remove_terminal(record.id);
+            return Err(e.into());
+        }
+        self.records.opened(record.id);
+        Ok(record.id)
+    }
+
+    /// The person's login shell, as a shell tab starts it.
+    pub(crate) fn login_shell(&self) -> String {
+        crate::terminal::pty::login_shell(&(self.spawner.env)())
+    }
+
+    /// The person's home folder.
+    pub(crate) fn home(&self) -> Option<PathBuf> {
+        let env = (self.spawner.env)();
+        let home = env.iter().find(|(n, _)| n == "HOME").map(|(_, v)| PathBuf::from(v))?;
+        (home.is_absolute() && home.is_dir()).then_some(home)
+    }
+
+    /// The person's PATH without what depends on the folder a program starts in.
+    fn path_of_no_folder(&self) -> String {
+        let env = (self.spawner.env)();
+        crate::agents::bin::without_relative(env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str()))
+    }
+
+    /// What the daemon itself starts around an install: a terminal's PATH, without the folders that depend on where one is.
+    pub(crate) fn install_env(&self) -> Vec<(String, String)> {
+        let mut env = (self.spawner.env)();
+        env.retain(|(n, _)| n != "PATH");
+        env.push(("PATH".into(), self.path_of_no_folder()));
+        self.with_our_path(env)
+    }
+
+    /// `env` with the PATH every program in a terminal has: the daemon's own `aloft` before any other, and `~/.local/bin` at
+    /// its end, where the makers' installers put an agent and a fresh system's shell does not look.
+    fn with_our_path(&self, mut env: Vec<(String, String)>) -> Vec<(String, String)> {
+        let Ok(data) = self.plugins.work.data_dir() else { return env };
+        let of = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let own =
+            of("HOME").filter(|h| h.starts_with('/')).map(|h| format!("{h}/{}", crate::plugins::procs::env::OWN_BIN));
+        let mut path = crate::agents::bin::first_on(of("PATH").as_deref(), &crate::agents::bin::dir(data));
+        if let Some(own) = own.filter(|own| !path.split(':').any(|d| d == own)) {
+            path = format!("{path}:{own}");
+        }
+        env.retain(|(n, _)| n != "PATH");
+        env.push(("PATH".into(), path));
+        env
     }
 
     /// Starts a process for the tab, with its agent token, as run `run`, if `may` says so once all that has to be looked
@@ -803,12 +870,18 @@ impl State {
         let mut extra = Vec::new();
         // The person's command for a file runs in every project: no project's folder may supply its program.
         if tab.file.is_some() {
-            let env = (self.spawner.env)();
-            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
-            let path = crate::agents::bin::without_relative(path);
+            let path = self.path_of_no_folder();
             crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir, &path)?;
             extra.push(("PATH".to_string(), path));
         }
+        // A maker's installer is the person's too, not the project's: it starts at home.
+        let dir = match tab.install {
+            Some(_) => {
+                extra.push(("PATH".to_string(), self.path_of_no_folder()));
+                self.home().ok_or("there is no home folder to install into")?
+            }
+            None => dir,
+        };
         if !may() {
             return Err(NOT_ANY_MORE.into());
         }
@@ -835,12 +908,7 @@ impl State {
             env.retain(|(n, _)| n != &name);
             env.push((name, value));
         }
-        // The daemon's own `aloft` before any other, for shells and agents alike.
-        if let Ok(data) = self.plugins.work.data_dir() {
-            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.clone());
-            env.retain(|(n, _)| n != "PATH");
-            env.push(("PATH".into(), crate::agents::bin::first_on(path.as_deref(), &crate::agents::bin::dir(data))));
-        }
+        env = self.with_our_path(env);
         env.retain(|(n, _)| n != "AGENTLOFT_TOKEN");
         let token = self.agent_tokens.mint(id, run).map_err(|e| format!("cannot start: {e}"))?;
         if !token.is_empty() {
@@ -938,16 +1006,19 @@ impl State {
                     Some(crate::layout::Place::Panel | crate::layout::Place::Overlay)
                 )
             });
-            let wanted = docked || {
-                let snapshot = model.snapshot(status.as_ref(), &mut || 0);
-                let kind = snapshot.tabs.iter().find(|t| t.terminal == id).map(|t| t.kind);
-                match (snapshot.settings, kind) {
-                    (Some(settings), Some(kind)) => {
-                        closes_on_exit(settings.close_on_exit, kind, live.exited().unwrap_or(None))
+            let snapshot = model.snapshot(status.as_ref(), &mut || 0);
+            let tab = snapshot.tabs.iter().find(|t| t.terminal == id);
+            // An installer's tab stays whatever the setting says: its agent takes it, or it says what went wrong.
+            let installer = tab.is_some_and(|t| t.install.is_some());
+            let wanted = !installer
+                && (docked || {
+                    match (snapshot.settings, tab.map(|t| t.kind)) {
+                        (Some(settings), Some(kind)) => {
+                            closes_on_exit(settings.close_on_exit, kind, live.exited().unwrap_or(None))
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                }
-            };
+                });
             // Only while this run is the tab's current one. Read under the lock `close_all` sets its flag under: a run killed by the
             // daemon's exit keeps its tab, to be restored. The close is claimed there too, so a Run again from now
             // on starts nothing, and a person's close that claimed it first is left to finish.
@@ -1584,7 +1655,7 @@ mod tests {
         let place = crate::access::Place::Main;
         assert_eq!(
             s.resolve(&Target::Terminal(id)),
-            Some(Resolved::Terminal { id, project: p1(), opener, place, file: false })
+            Some(Resolved::Terminal { id, project: p1(), opener, place, private: false })
         );
     }
 

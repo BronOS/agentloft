@@ -4,7 +4,7 @@ import { AgentsPage, type AgentRow, type AgentsActs } from './AgentsPage.tsx'
 
 afterEach(cleanup)
 
-const acts = (): AgentsActs => ({ check: vi.fn(), setOn: vi.fn(), approve: vi.fn(), startToSignIn: vi.fn(), showLog: vi.fn(), pluginPage: vi.fn(), discover: vi.fn() })
+const acts = (): AgentsActs => ({ check: vi.fn(), setOn: vi.fn(), approve: vi.fn(), startToSignIn: vi.fn(), install: vi.fn(), again: vi.fn(), showInstall: vi.fn(), showLog: vi.fn(), pluginPage: vi.fn(), discover: vi.fn() })
 const row = (over: Partial<AgentRow> = {}): AgentRow => ({
   id: 'claude',
   label: 'Claude Code',
@@ -102,5 +102,29 @@ describe('Settings › Agents', () => {
     render(<AgentsPage project="harbor-api" agents={[]} acts={a} />)
     fireEvent.click(screen.getByRole('button', { name: 'Get more agents' }))
     expect(a.discover).toHaveBeenCalled()
+  })
+})
+
+const missing = (install: NonNullable<AgentRow['install']>) => row({ state: 'notApproved', on: false, version: null, install })
+describe('an agent agentloft can install', () => {
+  it('is offered, not marked as a fault, with nothing to check', () => {
+    const a = acts()
+    render(<AgentsPage project="harbor" computer="studio" agents={[missing({ state: 'missing', after: null, why: '' })]} acts={a} />)
+    expect(screen.getByText('Not on studio yet')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Install…' }))
+    expect(a.install).toHaveBeenCalledWith('claude')
+  })
+
+  it('says how its install goes, and leads to its tab', () => {
+    const a = acts()
+    const r = render(<AgentsPage project="harbor" computer="studio" agents={[missing({ state: 'next', after: 'Codex', why: '' })]} acts={a} />)
+    expect(screen.getByText('After Codex')).toBeTruthy()
+    r.rerender(<AgentsPage project="harbor" computer="studio" agents={[missing({ state: 'failed', after: null, why: 'No curl.' })]} acts={a} />)
+    expect(screen.getByText('No curl.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(a.showInstall).toHaveBeenCalledWith('claude')
+    expect(a.again).toHaveBeenCalledWith('claude')
   })
 })

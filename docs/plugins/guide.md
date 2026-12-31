@@ -943,7 +943,10 @@ export default definePlugin({
 
 - **`detect`** (10 s) says whether the CLI is installed and signed in, its version, and the models, efforts and named
   `modes` to offer (a plugin may ask for a mode, `code` for Claude Code's Code Mode); `unusable: '<words>'` marks it failed with your words (a flag it needs is missing). Core keeps the answer and
-  asks again at daemon start, on enable, on a settings save and on "Check again"; a start never waits for it. "Default"
+  asks again at daemon start, on enable, on a settings save, on "Check again" and beside every start of the agent; a start
+  never waits for it. A guest sees the agent's tab once the answer for that run says `signedIn: true`, or has no `signedIn`:
+  what a signed-out CLI shows is the person's alone. An answer that fails or takes more than three seconds hides that run
+  from guests for good, so keep `detect` quick. "Default"
   comes first in every list by itself, and a start may name only what your last answer listed.
 - **`launch` and `resume`** (10 s) return the command line: `argv` (program first, one of your `run` entries), and
   optionally `env`, `sessionId`, `title`, `homeFiles` and `quietUntilPrompt`. The input names the project, folder,

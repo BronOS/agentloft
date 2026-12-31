@@ -43,6 +43,11 @@ impl Backends {
     fn kinds(&self) -> Vec<String> {
         self.inner.calls.lock().unwrap().iter().map(|c| kind_of(&c.what)).collect()
     }
+
+    /// The same without the check that goes with every start.
+    fn starts(&self) -> Vec<String> {
+        self.kinds().into_iter().filter(|k| k != "agent.detect").collect()
+    }
 }
 
 impl Hosts for Backends {
@@ -374,7 +379,7 @@ async fn a_failed_launch_leaves_no_tab() {
     r.hosts.inner.reply("agent.launch", Err(WireError::new(agentloft_protocol::ErrorCode::Refused, "no such CLI")));
     let refused = start(&r, AgentOrigin::Owner, open(&r.p, None, None)).await;
     assert!(matches!(refused, Err(Refused::Adapter(_))), "{refused:?}");
-    assert_eq!(r.hosts.kinds(), ["agent.launch"], "an owner's work asks no trust");
+    assert_eq!(r.hosts.starts(), ["agent.launch"], "an owner's work asks no trust");
     let CallPayload::AgentLaunch(input) = r.hosts.inner.calls.lock().unwrap()[0].what.clone() else { panic!() };
     assert!(!input.isolated);
     assert_eq!((input.model, input.effort), (None, None));
@@ -556,7 +561,7 @@ async fn an_agent_open_answers_through_its_adapter() {
     };
     let refused = tokio::time::timeout(Duration::from_secs(10), future).await.unwrap().0.unwrap_err();
     assert!(refused.message.contains("not installed"), "{refused:?}");
-    assert_eq!(r.hosts.kinds(), ["agent.launch"]);
+    assert_eq!(r.hosts.starts(), ["agent.launch"]);
     no_tab_left(&r);
     let shell =
         router.handle(&r.state, &caller, "terminal.open", open(serde_json::json!({"kind": "shell"})), Ask::default());
@@ -844,13 +849,36 @@ pub(crate) fn kept_row(origin: AgentOrigin, session: Option<&str>, run: u32, lea
     }
 }
 
-/// A tab an earlier daemon left: its record as it kept it.
+/// A tab an earlier daemon left: its record as it kept it, after a run that was signed in.
 pub(crate) fn kept_tab(r: &Rig, row: AgentRow) -> TerminalId {
     let launch = Launch::Agent { agent: row.agent.clone(), model: row.model.clone(), effort: None };
     match r.d.create_agent_terminal(NewTerminal::tab(&r.p, launch, None, &Identity::LocalShell), row) {
-        Ok(crate::ports::Created::New(t)) => t.id,
+        Ok(crate::ports::Created::New(t)) => {
+            assert!(t.sign_in, "until its run is known to be signed in");
+            let run = r.d.agent_row(t.id).unwrap().run;
+            r.d.show_run(t.id, run + 1, false);
+            assert!(r.state.tab(t.id).unwrap().sign_in, "another run's word is not this one's");
+            r.d.show_run(t.id, run, false);
+            t.id
+        }
         other => panic!("{other:?}"),
     }
+}
+
+/// That no guest may see a run is kept with the run, before its program starts: a store that refuses starts nothing.
+#[tokio::test]
+async fn a_run_that_cannot_be_kept_private_does_not_start() {
+    let r = rig(false, Backends::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 4, None));
+    let refuse = "CREATE TEMP TRIGGER t BEFORE UPDATE OF sign_in ON terminals BEGIN SELECT RAISE(ABORT, 'full'); END";
+    r.d.store().write(|tx| tx.execute_batch(refuse)).unwrap();
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 5"]})));
+    let adapter = adapter_for(&r.state, &AgentId(AGENT.into()), &r.p).unwrap();
+    let (row, size) = (r.d.agent_row(id).unwrap(), ((80, 24), Default::default()));
+    let started = start_run(&r.state, &adapter, id, &r.p, r.folder.path(), row, None, size, 5, None).await;
+    assert!(matches!(started, Err(Refused::Unavailable(_))), "{started:?}");
+    assert!(r.log.spawns().is_empty());
+    assert_eq!(r.d.agent_row(id).unwrap().run, 4, "the tab is as its last run left it");
 }
 
 fn why(r: &Rig, id: TerminalId) -> (agentloft_protocol::TabState, Option<agentloft_protocol::AgentNote>) {
@@ -882,7 +910,7 @@ async fn run_numbers_continue_after_a_restart() {
     assert_eq!(report.resuming, 1);
     assert_eq!(why(&r, id), (agentloft_protocol::TabState::Resuming, Some(agentloft_protocol::AgentNote::Resuming)));
     tokio::time::timeout(Duration::from_secs(10), after_listen(r.state.clone())).await.unwrap();
-    assert_eq!(r.hosts.kinds(), ["agent.resume"]);
+    assert_eq!(r.hosts.starts(), ["agent.resume"]);
     let CallPayload::AgentResume(input) = r.hosts.inner.calls.lock().unwrap()[0].what.clone() else { panic!() };
     assert_eq!((input.session_id.as_str(), input.launch.model, input.launch.terminal), ("s-1", None, id));
     let tab = r.state.tab(id).unwrap();
@@ -922,7 +950,7 @@ async fn a_failed_resume_is_stopped_and_fresh_starts_anew() {
     r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh"], "sessionId": "s-2"})));
     let run = run_again(&r.state, id, true, None).await.expect("a new session");
     assert_eq!(run, 2);
-    assert_eq!(r.hosts.kinds(), ["agent.resume", "agent.launch"]);
+    assert_eq!(r.hosts.starts(), ["agent.resume", "agent.launch"]);
     assert_eq!(r.d.agent_row(id).unwrap().session, SessionId::parse("s-2"));
     assert_eq!(r.state.tab(id).unwrap().state, S::Running);
 }

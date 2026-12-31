@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use agentloft_protocol::{AgentId, GuestAccess, GuestId, PluginId, SessionId, TerminalId};
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use serde_json::{Value, json};
 
 use super::SqlDomains;
@@ -260,6 +260,40 @@ impl SqlDomains {
         Ok(())
     }
 
+    /// "Not now" was the answer to which agents the person wants (`meta.agents_not_now`).
+    pub(crate) fn agents_not_now(&self) -> bool {
+        let sql = "SELECT 1 FROM meta WHERE key = 'agents_not_now'";
+        self.store.read(|c| c.prepare(sql)?.exists([])).unwrap_or(false)
+    }
+
+    pub(crate) fn put_agents_not_now(&self, on: bool) -> Result<(), DomainError> {
+        self.store.transact(|tx| {
+            match on {
+                true => tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('agents_not_now', '1')", [])?,
+                false => tx.execute("DELETE FROM meta WHERE key = 'agents_not_now'", [])?,
+            };
+            Ok::<_, DomainError>(())
+        })
+    }
+
+    /// The program of `agent` that did not answer after its install (`meta.agent_broken.<agent>`).
+    pub(crate) fn agent_broken(&self, agent: &str) -> Option<String> {
+        let sql = "SELECT value FROM meta WHERE key = ?1";
+        let key = format!("agent_broken.{agent}");
+        self.store.read(|c| c.query_row(sql, [key], |r| r.get(0)).optional()).ok().flatten()
+    }
+
+    pub(crate) fn put_agent_broken(&self, agent: &str, stamp: Option<&str>) -> Result<(), DomainError> {
+        let key = format!("agent_broken.{agent}");
+        self.store.transact(|tx| {
+            match stamp {
+                Some(s) => tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, s])?,
+                None => tx.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+            };
+            Ok::<_, DomainError>(())
+        })
+    }
+
     /// Tab `id`'s agent row, if it is an agent's.
     pub(crate) fn agent_row_of(&self, id: TerminalId) -> Option<AgentRow> {
         self.read().agents.get(&id).cloned()
@@ -267,18 +301,36 @@ impl SqlDomains {
 
     /// Replaces an agent tab's row: committed, then memory. Isolation never goes once set (sticky for the tab's
     /// life). Refused for a tab that is not an agent's.
-    pub(crate) fn put_agent_row(&self, id: TerminalId, mut row: AgentRow) -> Result<(), DomainError> {
+    pub(crate) fn put_agent_row(&self, id: TerminalId, row: AgentRow) -> Result<(), DomainError> {
         let _emit = self.emitting();
+        self.put_row(id, row, false)
+    }
+
+    /// A guest's list says whether it sees tab `id`: the whole layout, then the ones who watch it. Under the emit mutex.
+    pub(super) fn tell_guests_view(&self, project: &agentloft_protocol::ProjectId, id: TerminalId) {
+        self.send_layout(project);
+        self.send_tab(id);
+    }
+
+    /// Replaces tab `id`'s row; `private`: and hides the tab from guests, in the same commit. Under the emit mutex.
+    pub(super) fn put_row(&self, id: TerminalId, mut row: AgentRow, private: bool) -> Result<(), DomainError> {
         let before = self.read().agents.get(&id).cloned().ok_or(DomainError::NotFound)?;
         row.isolated |= before.isolated;
         row.typed |= before.typed;
         let row = row.fail_closed();
         self.store.transact(|tx| {
             save(tx, id, &row)?;
+            if private {
+                tx.execute("UPDATE terminals SET sign_in = 1 WHERE id = ?1", [id.0])?;
+            }
             Ok::<_, DomainError>(())
         })?;
-        if let Some(slot) = self.write().agents.get_mut(&id) {
+        let mut m = self.write();
+        if let Some(slot) = m.agents.get_mut(&id) {
             *slot = row;
+        }
+        if private && let Some(record) = m.terminals.iter_mut().find(|t| t.id == id) {
+            record.sign_in = true;
         }
         Ok(())
     }

@@ -324,7 +324,7 @@ pub async fn prepare(
     let checked = checks::launch(reply, &grant).map_err(|r| Refused::Adapter(r.to_string()))?;
     let (session, files) = (checked.session, checked.home_files);
     let mut env: Vec<(String, String)> = checked.env.into_iter().collect();
-    env.push(("PATH".into(), state.plugins.work.base_env().await.path.to_string_lossy().into_owned()));
+    env.push(("PATH".into(), state.plugins.work.base_env().await.agents_path.to_string_lossy().into_owned()));
     if let Some(decl) = adapter.decl.home.clone() {
         let person =
             std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| Refused::Unavailable("no HOME".into()))?;
@@ -518,6 +518,7 @@ pub async fn open_as(
         agent: Some(row.agent.clone()),
         cwd,
         file: None,
+        install: None,
     };
     let record = match state.records.create_agent_terminal(new.clone(), row.clone()) {
         Ok(crate::ports::Created::New(record)) => record,
@@ -594,13 +595,27 @@ pub async fn start_run(
     if let Some(s) = prepared.session {
         row.session = Some(s);
     }
-    state.records.put_agent(id, row.clone()).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
+    // Signed out, it starts with its sign-in, whatever its adapter said before: no guest sees this run, from before its first
+    // word, until a check made for it says that it is signed in (ADR 0082). Kept with the run, or it does not start.
+    let was = state.tab(id).is_some_and(|t| t.sign_in);
+    let told = given_up.is_none();
+    state.records.begin_run(id, row.clone(), told).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
+    // Nothing new was shown: the tab is as the last run left it.
+    let undo = || {
+        if !was {
+            state.records.show_run(id, run, told);
+        }
+    };
     state.resumes.forget(id);
     // Its first hook may come before `started_with` below.
     let _starting = state.agents.starting(id, run);
+    let check = detect::RunCheck::begin(state, adapter);
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
-        .map_err(Refused::Unavailable)?;
+        .map_err(|e| {
+            undo();
+            Refused::Unavailable(e)
+        })?;
     row.leader = leader_of(&live);
     // The leader is kept before the run's exit is watched (`register`): the watch forgets it when the run exits, so a
     // run that ends at once never leaves it behind.
@@ -617,8 +632,11 @@ pub async fn start_run(
             state.agents.ended(id, run);
         }
         state.records.run_exited(id, run);
+        undo();
         return Err(Refused::Unavailable(e));
     }
+    // Only now: until this run took the tab, a guest would have seen the last one.
+    tokio::spawn(detect::follow_sign_in(Arc::downgrade(state), adapter.clone(), id, run, check));
     Ok(())
 }
 

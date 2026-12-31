@@ -364,7 +364,7 @@ test('the latest reply, and a newer one waiting', async ({ context, page }) => {
   await page.goto(`${d.url}/p/${project}/t/${t}`)
   await page.getByRole('main').locator('.xterm').hover()
   await page.getByRole('main').getByRole('button', { name: 'Latest reply' }).click()
-  const overlay = dialog(/Latest reply/)
+  const overlay = replyOverlay
   await expect(overlay(page)).toBeVisible()
   await built(page, 'reply', overlay)
   await mock(page, 'reply', 'main.html?open=reply', overlay)

@@ -21,7 +21,11 @@ export type Launch = { "kind": "shell" } | { "kind": "command", argv: Array<stri
 
 export type Zone = "left" | "right" | "bottom";
 
-export type AgentsListResult = { agents: Array<AgentInfo>, };
+export type AgentsListResult = { agents: Array<AgentInfo>, 
+/**
+ * The person answered "Not now" to the question which agents they want on this computer. An install takes it back.
+ */
+notNow?: boolean, };
 
 export type CoreIcon = "check" | "play" | "refresh" | "external" | "pen" | "search" | "trash" | "info" | "bubble" | "files" | "filePlus" | "folderPlus" | "eye" | "list" | "gear" | "spark" | "term" | "mail";
 
@@ -149,9 +153,82 @@ isolated: boolean,
  */
 replies: boolean, 
 /**
+ * How agentloft installs it on this computer; absent for an agent it has no installer for.
+ */
+installer?: AgentInstaller, 
+/**
+ * Whether its program is on this computer, by a look alone (nothing is run); absent until agentloft looked, and
+ * for an agent it has no installer for.
+ */
+found?: boolean, 
+/**
+ * Its install, from the person's press until the agent opens or its tab is closed.
+ */
+installing?: AgentInstall, 
+/**
+ * A line that adds its program's folder to the PATH of the person's shell, for terminals outside agentloft; absent
+ * when that shell finds it. Shown to copy, never run.
+ */
+pathLine?: string, 
+/**
+ * A system package that makes it work better and is missing here, and the command that installs it: shown to copy,
+ * never run.
+ */
+advice?: AgentAdvice, 
+/**
  * Every list starts with "Default" (id `default`), which passes nothing to the agent.
  */
 models: Array<AgentModel>, efforts: Array<Choice>, };
+
+export type AgentInstaller = { 
+/**
+ * Who makes it: "Anthropic".
+ */
+by: string, 
+/**
+ * The account it asks for: "You sign in with your Claude account."
+ */
+account: string, 
+/**
+ * The maker's command, exactly as it runs.
+ */
+command: string, 
+/**
+ * The program's name.
+ */
+program: string, 
+/**
+ * Where the program goes, from the home folder: "~/.local/bin/claude".
+ */
+to: string, };
+
+export type InstallState = "next" | "running" | "installed" | "failed";
+
+export type InstallTrouble = "unreachable" | "declined" | "noCurl" | "diskFull" | "noMemory" | "notFound" | "broken" | "other";
+
+export type AgentInstall = { state: InstallState, 
+/**
+ * The tab its installer runs in, or ran in; absent while it is next.
+ */
+terminal?: TerminalId, trouble?: InstallTrouble, 
+/**
+ * The site the installer comes from: "claude.ai".
+ */
+from: string, 
+/**
+ * It runs for a long time already (ten minutes): it may have stopped, or the way to it is slow. It is never ended.
+ */
+slow?: boolean, 
+/**
+ * A command that helps with the trouble (it installs curl): shown to copy, never run.
+ */
+help?: string, };
+
+export type AgentAdvice = { 
+/**
+ * "bubblewrap".
+ */
+package: string, command: string, };
 
 export type AgentStatus = "starting" | "busy" | "waiting" | "needsYou" | "exited" | "unknown";
 

@@ -14,6 +14,7 @@ use crate::router::ConnectionId;
 pub mod bin;
 pub mod home;
 pub mod hook;
+pub mod install;
 pub mod reply;
 pub mod skills;
 mod status;

@@ -47,6 +47,9 @@
 .al-mi.ag-held .al-hint { display: inline-flex; align-items: center; gap: 4px; color: var(--al-fg-muted); }
 .al-mi.ag-held .al-hint svg { width: 12px; height: 12px; color: var(--al-status-needs-you); }
 .al-mi.ag-held .al-hint[data-icon='power'] svg { color: var(--al-fg-subtle); }
+/* Not on this computer yet: no fault, an offer. */
+.al-mi.ag-need .al-hint { color: var(--al-fg); font-weight: 500; }
+.al-mi.ag-need .al-hint svg { width: 13px; height: 13px; color: var(--al-accent); }
 .al-chip.ag-new { height: 18px; padding: 0 6px; margin-left: 6px; font-size: 11px; color: var(--al-fg); background: var(--al-accent-soft); border-color: transparent; }
 
 /* Settings › Agents. */
