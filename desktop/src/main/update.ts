@@ -30,6 +30,9 @@ export function outdated(own: string | null, running: string | null): boolean {
   return own !== running && (compare(own, running) ?? -1) >= 0
 }
 
+/** Whether this names a release: a build from a checkout does not. */
+export const isRelease = (release: string | undefined): release is string => release !== undefined && numbers(release) !== null
+
 /** Whether a server runs an older version than this app is. Another build of the same version is as good: the packages for
  * servers are built apart from the app. */
 export const older = (own: string | null, there: string | null): boolean => (compare(own, there) ?? 0) > 0

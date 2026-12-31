@@ -213,6 +213,49 @@ test('an update never goes to another agentloft than the one the app signed in t
   assert.deepEqual(r.versions(), ['0.0.9-old'])
 })
 
+test('an update sends nothing to a server that does not say it is the one, on an older release', async (t) => {
+  const M = 'Linux x86_64 glibc 2.35 systemd'
+  const has = (v: string) => `aloftTunnel has ${v} ${M}`
+  const other = SAID.replace(ID, 'c3'.repeat(16))
+  const go = async (...lines: string[]) => {
+    const r = rig(t)
+    const ssh = (...said: string[]) => r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nprintf '%s\\n' ${said.map((l) => `'${l}'`).join(' ')}\nread -r n h && echo "$n" >> "${r.at('sent')}"\nexec cat >/dev/null\n`)
+    ssh(has('0.0.9-old'), SAID)
+    const { tun, origin, got } = await through(t, r, {})
+    assert.ok('port' in got)
+    ssh(...lines)
+    const told: Progress[] = []
+    const i = installing({
+      spec: { to: 'box', auth: 'auto' },
+      own: '0.1.0-test',
+      update: { was: '0.0.9', comes: '0.1.0' },
+      tell: (p) => told.push(p),
+      ask: async () => 'yes',
+      packages: { has: async () => true, here: async () => null, download: async () => ({ failed: 'it was downloaded' }) },
+    })
+    const said = await tun.update(origin, { ask: async () => null, signal: new AbortController().signal, installer: i.installer })
+    assert.equal(existsSync(r.at('sent')), false, 'nothing sent')
+    assert.ok(tun.isUp(origin))
+    assert.equal(tun.has(origin)?.release, lines.includes(SAID) ? readHas(lines[0]!) : '0.0.9-old', 'what another says is not this one’s')
+    return { text: 'text' in said ? said.text : 'done', began: told.length > 0 }
+  }
+  const readHas = (l: string) => { const x = readTold(l); return x?.kind === 'has' ? x.has.release : undefined }
+  const old = `aloftTunnel old ${M}`
+  assert.deepEqual(await go(has('0.0.9-old'), SAID, old), { text: 'This computer needs the internet for it once; box does not. Nothing was changed there.', began: true }, 'the right one gets that far')
+  for (const [lines, why] of [
+    [[`aloftTunnel missing ${M}`], /^box has no agentloft any more/],
+    [[has('0.0.9-old'), old], /^The agentloft on box is older than this app/],
+    [[has('0.0.9-old'), other, old], /^box leads to another agentloft/],
+    [[has('none'), SAID, old], /^The agentloft on box is not a release/],
+    [[has('7-x'), SAID, old], /^The agentloft on box is not a release/],
+    [[has('0.2.0-new'), SAID, old], /^done$/],
+  ] as [string[], RegExp][]) {
+    const got = await go(...lines)
+    assert.match(got.text, why)
+    assert.equal(got.began, false, String(why))
+  }
+})
+
 test('nothing stays behind of an install that did not finish', { skip: !linux }, async (t) => {
   const r = rig(t)
   const last = (out: string) => readTold(out.trim().split('\n').at(-1)!)
@@ -256,9 +299,9 @@ test('what a server says of itself is read strictly, and decides the package', (
   assert.equal(installWrong('copy', 'head: write error: No space left on device', box).title, 'box has no room for it')
 })
 
-/** An `ssh` that runs the server's command here. */
+/** An `ssh` that runs the server's command here, unless the rig has one of its own. */
 async function through(t: TestContext, r: ReturnType<typeof rig>, installer: Partial<Installer>, before?: { origin: string; install: string }) {
-  r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nfor c; do :; done\nexec sh -c "$c"\n`)
+  if (!existsSync(r.at('ssh'))) r.put(r.at('ssh'), `#!/bin/sh\ncase " $* " in *" -G "*) exit 0;; esac\nfor c; do :; done\nexec sh -c "$c"\n`)
   const tun = tunnels({ ssh: r.at('ssh'), aloft: '/bin/false', env: r.env, changed: () => {}, answerMs: 1500 })
   const origin = before?.origin ?? `http://box.localhost:${21_000 + Math.floor(Math.random() * 8000)}`
   t.after(() => tun.stop(origin))

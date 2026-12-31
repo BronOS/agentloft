@@ -228,7 +228,9 @@ export function tunnels(d: TunnelDeps) {
     let stopped = false
     let asked = false
     let bare: Bare | null = null
-    /** What runs there now, as it says itself before an update. */
+    /** What this connection's server says it has. */
+    let has: Has | null = null
+    /** Before an update: the agentloft that runs there, once it has said that it is the one this app signed in to. */
     let before: Up | null = null
     let sent = false
     /** The server has all of the package. */
@@ -283,7 +285,8 @@ export function tunnels(d: TunnelDeps) {
       const install = async (b: Bare, to: NodeJS.WritableStream) => {
         bare = b
         clearTimeout(slow)
-        if (!o.installer) return giveUp(saidWrong(b.old ? 'old' : 'missing', spec))
+        // A name may lead to another computer by now: an update goes nowhere but onto the agentloft it is for.
+        if (!o.installer || (o.update && !before)) return giveUp(saidWrong(b.old ? 'old' : 'missing', spec))
         const p = await o.installer.offer(b, gone.signal)
         if (stopped) return
         if (p === 'current') return done(before ?? saidWrong('old', spec))
@@ -382,9 +385,9 @@ export function tunnels(d: TunnelDeps) {
           for (const line of lines) {
             const said = readSaid(`${line}\n`)
             if (said && o.update && !sent && !('error' in said)) {
-              // Never onto another one than this app knows.
-              if (t.install !== undefined && said.install !== t.install) return giveUp(anotherOne(spec))
+              if (said.install !== t.install) return giveUp(anotherOne(spec))
               before = said
+              t.has = has
               continue
             }
             // While it installs, the server's end answers only after that.
@@ -396,9 +399,13 @@ export function tunnels(d: TunnelDeps) {
               return done(said)
             }
             const told = readTold(line)
-            if (told?.kind === 'has') t.has = told.has
+            if (told?.kind === 'has') {
+              has = told.has
+              // An update's server is not known to be the right one yet.
+              if (!o.update || whole) t.has = has
+            }
             // Each only where it belongs: a login script prints what it likes.
-            if (told?.kind === 'bare' && !bare) void install({ ...told.bare, ...(told.bare.old && t.has?.release ? { release: t.has.release } : {}) }, c.stdin!)
+            if (told?.kind === 'bare' && !bare) void install({ ...told.bare, ...(told.bare.old && has?.release ? { release: has.release } : {}) }, c.stdin!)
             if (!sent || !told) continue
             if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
             if (told.kind === 'copied' && given) {

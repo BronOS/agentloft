@@ -24,6 +24,39 @@ export function placeNow(w: Pick<BrowserWindow, 'getBounds' | 'getNormalBounds' 
   return { bounds: normal.width > 0 && normal.height > 0 ? normal : w.getBounds(), ...(filled ? { filled } : {}) }
 }
 
+/** When a project window is remembered: as it moves, changes size or fills the screen, and as it is asked to close. Not
+ * once it closes, nor while the app ends: the system takes a window out of full screen on its way, and the windows closed
+ * before it are gone from the list, though they come back at the next start.
+ *
+ * `note` keeps its place, `save` the list of open windows, `tell` tells the others. */
+export function follow(w: { on(event: never, cb: () => void): unknown }, d: { ending: () => boolean; hidden: () => boolean; note: () => void; save: () => void; tell: () => void }) {
+  let closes = false
+  const remember = () => {
+    if (closes || d.ending()) return
+    d.note()
+    d.save()
+  }
+  const changed = () => {
+    if (d.hidden()) return
+    remember()
+    d.tell()
+  }
+  for (const e of ['moved', 'resized', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) w.on(e as never, changed)
+  return {
+    changed,
+    /** It is asked to close: its last place, also where no move or resize was heard of. */
+    asked: remember,
+    /** Nothing holds it any more; or its page does after all. */
+    closes: (yes: boolean): void => void (closes = yes),
+    /** It is gone, and from the list too, unless the app ends. */
+    closed(): void {
+      if (d.ending() || d.hidden()) return
+      d.save()
+      d.tell()
+    },
+  }
+}
+
 const same = (a: Saved, b: Pick<Saved, 'project' | 'daemon'>): boolean => a.project === b.project && a.daemon === b.daemon
 
 /** The list with this place first. */

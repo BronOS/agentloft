@@ -30,7 +30,7 @@ import { tunnels, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
-import { placeFor, placeNow, places, type Places } from './places.ts'
+import { follow, placeFor, placeNow, places, type Places } from './places.ts'
 import { lastPress } from './presses.ts'
 import { openInSystem, reveal } from './shell.ts'
 import { nextToAsk, offerFor, older, outdated, replace, UPDATE, type Offer } from './update.ts'
@@ -141,7 +141,7 @@ function open(kind: WindowKind): BrowserWindow {
     holding(e, () => (givenUp.has(id) ? 1 : dialog.showMessageBoxSync(w, LOSE_TEXT)), () => {
       // The next close asks the page to save again, and a Quit that this stopped is over.
       goes = false
-      closes = false
+      place.closes(false)
       stay(id)
     })
   const w =
@@ -158,22 +158,23 @@ function open(kind: WindowKind): BrowserWindow {
     const r = wins.get(id)
     if (r) r.at = Date.now()
   })
-  /** It closes: what the system does to it on the way (it leaves full screen) says nothing of its place. */
-  let closes = false
-  const changed = () => {
-    if (kind.kind === 'project' && kind.hidden) return
-    if (!closes && !quitting && !stopping) notePlace(id)
-    broadcastWindows()
-    void saveWindows()
-    far.watch()
-  }
-  w.webContents.on('did-navigate-in-page', changed)
+  const place = follow(w, {
+    ending: () => quitting || stopping,
+    hidden: () => kind.kind === 'project' && kind.hidden === true,
+    note: () => notePlace(id),
+    save: () => void saveWindows(),
+    tell: () => {
+      broadcastWindows()
+      far.watch()
+    },
+  })
+  w.webContents.on('did-navigate-in-page', place.changed)
   w.webContents.on('did-navigate', () => {
     texts.gone(id)
     // Another page now: nothing said of the one before is about it.
     givenUp.delete(id)
     cameFrom.delete(id)
-    changed()
+    place.changed()
   })
   w.webContents.on('render-process-gone', (_e, d) => {
     texts.gone(id)
@@ -184,13 +185,9 @@ function open(kind: WindowKind): BrowserWindow {
   let goes = false
   let asking = false
   w.on('close', (e) => {
-    // Its last place, also where no move or resize was heard of. An app that ends has kept them all.
-    if (!quitting && !stopping) {
-      notePlace(id)
-      void saveWindows()
-    }
+    place.asked()
     // The app's own end has asked every page already.
-    if (goes || quitting || stopping || !texts.pages().includes(id)) return void (closes = true)
+    if (goes || quitting || stopping || !texts.pages().includes(id)) return place.closes(true)
     e.preventDefault()
     if (asking) return
     asking = true
@@ -200,12 +197,6 @@ function open(kind: WindowKind): BrowserWindow {
       if (yes && !w.isDestroyed()) w.close()
     })
   })
-  w.on('moved', changed)
-  w.on('resized', changed)
-  w.on('maximize', changed)
-  w.on('unmaximize', changed)
-  w.on('enter-full-screen', changed)
-  w.on('leave-full-screen', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
   w.on('enter-full-screen', () => w.webContents.send(EVENTS.fullScreen, true))
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
@@ -221,7 +212,7 @@ function open(kind: WindowKind): BrowserWindow {
       for (const r of wins.values()) r.window.destroy()
       return
     }
-    if (!stopping && !quitting) changed()
+    place.closed()
   })
   return w
 }

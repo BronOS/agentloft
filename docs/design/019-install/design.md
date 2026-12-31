@@ -31,10 +31,11 @@ A server on an older release that still works with this app (ADR 0080). `offerFo
    is there, which comes, and what restarts. The window loads meanwhile. "Later" closes the page; the app asks again at its
    next start. "Update…" in the list of daemons (Settings, and the app's own list) asks the same at any time.
 2. On a yes, a second `ssh` runs the same command, told to wait for a package whatever is there. It has no port of its own.
-   `aloft tunnel` there first says its installation's id: another than the one the app knows ends it. A server that has
-   this version by now ends it too, as done.
+   `aloft tunnel` there first says its installation's id. Without it, or with another than the one the app knows, or with
+   no release's version, nothing is sent. A server that has this version by now ends it too, as done.
 3. The steps are those of an install. The tunnel is not touched: the page reconnects through it when the new daemon
-   answers, and offers to load itself anew. If any step fails, the old version and the window go on.
+   answers, and offers to load itself anew. If the download or the copy fails, nothing there has changed; if
+   the new version does not start, the earlier one is started again, when it ran as the service.
 
 ## On this computer
 

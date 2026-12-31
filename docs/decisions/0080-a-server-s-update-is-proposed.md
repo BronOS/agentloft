@@ -16,8 +16,9 @@ stayed on its first version for good, with nothing in the app to change it.
 - **Once for each start of the app.** "Later" keeps nothing on disk: the app asks about this computer's daemon at each
   start as well, and a start is when a restart there disturbs least. By hand it is in the list of daemons at any time.
 - **The update has a connection of its own**, beside the tunnel. The window goes on while the package travels, and
-  whatever goes wrong, the tunnel to the old version is still there. It costs a password typed once more, for who uses one.
-- **It goes only to the installation the app signed in to**, which says its id again right before.
+  whatever goes wrong, the tunnel is still there. It costs a password typed once more, for who uses one.
+- **It goes only to the installation the app signed in to**, which says its id and an older release over that very
+  connection. A server that says neither (the name leads elsewhere by now, agentloft was removed) gets nothing.
 - **What cannot do what the app needs is still updated first** (`--needs N`, ADR 0051): without it there is no window.
 
 A daemon reached by its address cannot be updated from here: the app has no way to run anything there. The list says that it
@@ -29,5 +30,9 @@ is older when its protocol is.
 - **`aloft tunnel` says its version**: the servers there are now would not.
 
 ## Consequences
+When the new version does not start, `aloft service install --restart` starts the earlier one again, if that ran as the
+service. One that somebody started by hand was stopped first and stays stopped: how it was started, with which
+environment, is not known, and what an SSH session starts may end with it.
+
 A server that updates itself, or that another app has updated, is found current by the update's own connection, and nothing
 is sent. A version is never taken back: the store's migrations only go forward.

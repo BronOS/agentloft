@@ -40,7 +40,8 @@ If the server has no agentloft, the app offers to install it, and offers an upda
 - An update restarts agentloft there: programs in its tabs stop, your tabs come back and agents resume.
 - After you update the app, it asks whether to update the server too, when you have a window on it. "Later" is fine: the
   older one keeps working, and the app asks again when you next start it. To do it at any time, use Update… in
-  Settings › Daemons. If an update fails, the version that was there goes on.
+  Settings › Daemons. If the new version does not start, the one that was there is started again. The exception is an
+  agentloft you started there by hand, not as a service: it was stopped for the update, so start it again yourself.
 - An agentloft that you reach by a link, not over SSH, is updated on its own computer.
 - To remove it: `~/.local/share/agentloft/bin/aloft service uninstall` on the server.
 

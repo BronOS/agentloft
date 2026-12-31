@@ -4,7 +4,7 @@
 import type { Packages } from './packages.ts'
 import { hostOf, nameIn, PLATFORM_NAMES, platformOf, type SshSpec, type Wrong } from './ssh.ts'
 import type { Ask, Installer } from './tunnels.ts'
-import { older, type Offer } from './update.ts'
+import { isRelease, older, type Offer } from './update.ts'
 
 export type InstallStep = 'download' | 'copy' | 'start' | 'signin'
 
@@ -44,8 +44,11 @@ export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tel
 
   const installer: Installer = {
     async offer(bare, gone) {
-      // Somebody else has brought it meanwhile.
-      if (d.update && bare.release !== undefined && !older(d.own ?? null, bare.release)) return 'current'
+      if (d.update) {
+        if (!isRelease(bare.release)) return { text: `The agentloft on ${host} is not a release, so this app does not replace it. Nothing was changed there.`, asks: true }
+        // Somebody else has brought it meanwhile.
+        if (!older(d.own ?? null, bare.release)) return 'current'
+      }
       const platform = platformOf(bare, d.spec)
       if (typeof platform !== 'string') return platform
       const kind = PLATFORM_NAMES[platform]
