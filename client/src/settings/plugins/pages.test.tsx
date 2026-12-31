@@ -38,6 +38,8 @@ const projects = [{ id: 'p1' }, { id: 'p2' }]
 const envOf = (api: PluginApi) => ({ api, project, projects })
 const settle = () => act(async () => {})
 
+const newer = (id: string) => plugin({ id, name: id, update: { version: '0.9.0' } })
+
 describe('Installed', () => {
   it('a plugin’s switch turns it on or off in this project', async () => {
     const f = fakeApi()
@@ -70,6 +72,16 @@ describe('Installed', () => {
     await settle()
     expect(f.calls).toEqual([['stage', { kind: 'update', plugin: 'reviewer' }]])
     expect(screen.getByRole('heading', { name: 'Install Reviewer?' })).toBeTruthy()
+  })
+
+  it('Update all is offered from two updates on, and is then the one first button', () => {
+    const { rerender } = render(<Installed plugins={[newer('a'), plugin()]} env={envOf(fakeApi().api)} trusted />)
+    expect(screen.queryByRole('button', { name: 'Update all…' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Update…' }).className).toContain('al-primary')
+    rerender(<Installed plugins={[newer('a'), newer('b'), plugin()]} env={envOf(fakeApi().api)} trusted />)
+    expect(screen.getByText('2 plugins have an update')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Update all…' }).className).toContain('al-primary')
+    for (const b of screen.getAllByRole('button', { name: 'Update…' })) expect(b.className).not.toContain('al-primary')
   })
 
   it('Check for updates fetches the index, and says what it found', async () => {

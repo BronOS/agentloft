@@ -1,0 +1,196 @@
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeApi, PERMS, plugin, staged } from './fixtures.ts'
+import type { PluginApi, Staged } from './shapes.ts'
+import { UpdateAll } from './UpdateAll.tsx'
+import { KEEP, KEEP_MS, UpdateRound } from './updateAll.ts'
+
+beforeAll(() => {
+  // happy-dom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+})
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+const some = (...ids: string[]) => ids.map((id) => plugin({ id, name: id.toUpperCase(), version: '1.0.0', update: { version: '1.1.0' } }))
+
+/** A daemon that stages 1.1.0 of each plugin with a new stage id each time; `change` alters what it stages or fails it. */
+function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({}), over: Partial<PluginApi> = {}) {
+  const times = new Map<string, number>()
+  const open = new Map<string, string>()
+  const f = fakeApi({
+    stage: async (source) => {
+      const id = 'plugin' in source ? source.plugin : ''
+      const time = (times.get(id) ?? 0) + 1
+      times.set(id, time)
+      const more = change(id, time)
+      open.set(`${id}-${time}`, id)
+      return staged({
+        stage: `${id}-${time}`,
+        plugin: { id, name: id.toUpperCase(), version: '1.1.0' },
+        installed: { version: '1.0.0', source: { kind: 'bundled', path: '/x' } },
+        manifestHash: `hash-${id}`,
+        permissions: [],
+        kept: [],
+        ...more,
+      })
+    },
+    discard: async (stage) => void open.delete(stage),
+    approve: async ({ stage }) => {
+      const id = open.get(stage)
+      if (!id) throw new Error('no such stage: stage it again')
+      open.delete(stage)
+      return { plugin: plugin({ id, name: id.toUpperCase(), version: '1.1.0' }) }
+    },
+    ...over,
+  })
+  return { ...f, open, did: (name: string) => f.calls.filter((c) => c[0] === name).map((c) => c[1]) }
+}
+const refuse = (words: string): never => {
+  throw new Error(words)
+}
+
+describe('a round of updates', () => {
+  it('reads each, installs nothing before the yes, then approves each stage it showed', async () => {
+    const d = daemon()
+    const r = new UpdateRound(d.api, some('a', 'b', 'c'), null)
+    await r.read()
+    expect(r.step).toBe('ready')
+    expect(d.did('approve')).toEqual([])
+    await r.run()
+    expect(r.step).toBe('done')
+    expect(d.did('approve')).toEqual([{ stage: 'a-1' }, { stage: 'b-1' }, { stage: 'c-1' }])
+    expect(r.rows.map((x) => x.at)).toEqual(['updated', 'updated', 'updated'])
+  })
+
+  it('one that cannot be read and one that fails stop no other, and each says why', async () => {
+    const d = daemon((id) => (id === 'a' ? refuse('the tag is gone') : {}))
+    const { api } = d
+    const r = new UpdateRound({ ...api, approve: (p) => (p.stage === 'b-1' ? Promise.reject(new Error('the disk is full')) : api.approve(p)) }, some('a', 'b', 'c'), null)
+    await r.read()
+    expect(r.step).toBe('ready')
+    await r.run()
+    expect(r.rows.map((x) => [x.at, x.why])).toEqual([['cannot', 'the tag is gone'], ['not', 'the disk is full'], ['updated', undefined]])
+    expect(d.open.size).toBe(0)
+  })
+
+  it('in the desktop app the system is asked about each stage, and a no is no for that one alone', async () => {
+    const d = daemon()
+    const asked: unknown[] = []
+    const r = new UpdateRound(d.api, some('a', 'b'), async (what) => {
+      asked.push(what)
+      return what.stage === 'a-1' ? null : 'yes-b'
+    })
+    await r.read()
+    expect(asked).toEqual([])
+    await r.run()
+    expect(asked).toEqual([
+      { kind: 'install', stage: 'a-1', manifestHash: 'hash-a' },
+      { kind: 'install', stage: 'b-1', manifestHash: 'hash-b' },
+    ])
+    expect(d.did('approve')).toEqual([{ stage: 'b-1', approval: 'yes-b' }])
+    expect(r.rows.map((x) => [x.at, x.why])).toEqual([['not', 'You did not allow it.'], ['updated', undefined]])
+    expect(d.open.size).toBe(0)
+  })
+
+  it('keeps few stages open; the rest are fetched again, and only what the person saw is installed', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+    const other: Record<string, Partial<Staged>> = {
+      e: { manifestHash: 'another' },
+      f: { source: { kind: 'git', url: 'https://github.com/x/f', tag: 'v1.1.0', commit: 'moved' } },
+    }
+    const d = daemon((id, time) => (time === 2 ? (other[id] ?? {}) : {}))
+    const r = new UpdateRound(d.api, some(...ids), null)
+    await r.read()
+    expect(d.open.size).toBe(KEEP)
+    await r.run()
+    expect(r.rows.filter((x) => x.at === 'updated').map((x) => x.id)).toEqual(['a', 'b', 'c', 'd', 'g'])
+    expect(r.rows.find((x) => x.id === 'e')?.why).toMatch(/changed after you looked/)
+    expect(r.rows.find((x) => x.id === 'f')?.why).toMatch(/changed after you looked/)
+    expect(d.open.size).toBe(0)
+  })
+
+  it('a stage the daemon will have let go by now is fetched again', async () => {
+    let now = 0
+    const d = daemon()
+    const r = new UpdateRound(d.api, some('a', 'b'), null, () => now)
+    await r.read()
+    now = KEEP_MS
+    await r.run()
+    expect(d.did('approve')).toEqual([{ stage: 'a-2' }, { stage: 'b-2' }])
+  })
+
+  it('an older version, or data left from elsewhere, is left to its own dialog', async () => {
+    const d = daemon((id) => (id === 'a' ? { downgrade: true } : id === 'b' ? { oldData: { source: { kind: 'bundled', path: '/y' } } } : {}))
+    const r = new UpdateRound(d.api, some('a', 'b', 'c'), null)
+    await r.read()
+    await r.run()
+    expect(d.did('approve')).toEqual([{ stage: 'c-1' }])
+    expect(r.rows.map((x) => x.at)).toEqual(['cannot', 'cannot', 'updated'])
+  })
+
+  it('left while it reads, it lets every stage go, the ones that come later too', async () => {
+    const d = daemon()
+    const r = new UpdateRound(d.api, some('a', 'b', 'c'), null)
+    const reading = r.read()
+    r.leave()
+    await reading
+    expect(d.did('stage')).toHaveLength(2)
+    expect(d.open.size).toBe(0)
+  })
+})
+
+const wait = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+const button = () => screen.getByRole('button', { name: /^Update \d/ }) as HTMLButtonElement
+
+describe('Update all', () => {
+  it('shows versions and what is newly asked for, unfolded, before its button does anything', async () => {
+    const d = daemon((id) => (id === 'b' ? { permissions: [{ ...PERMS[0]!, new: true }], kept: [PERMS[1]!] } : id === 'c' ? refuse('no such tag') : {}))
+    let closed = 0
+    render(<UpdateAll plugins={some('a', 'b', 'c')} api={d.api} confirm={null} onClose={() => void closed++} />)
+    expect(button().disabled).toBe(true)
+    // The second that arms it starts when there is something to read, not when the dialog opens.
+    await wait()
+    fireEvent.click(button())
+    expect(button().disabled).toBe(true)
+    expect(screen.getByRole('heading', { name: 'Update 2 plugins?' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('B asks for more than you allowed before. The other asks for nothing new. Can’t be updated now: C.')
+    expect(screen.getAllByText('1.0.0 to 1.1.0')).toHaveLength(3)
+    const fresh = screen.getByText('New').closest('li')!
+    expect(fresh.textContent).toContain('Run gh as you, outside the sandbox')
+    expect(fresh.closest('details')).toBeNull()
+    expect(screen.getByText('no such tag')).toBeTruthy()
+    await wait(1000)
+    expect(d.did('approve')).toEqual([])
+    // The one that asks for more is the first to be seen.
+    expect(screen.getByRole('dialog', { hidden: true }).querySelector('.up-list b')!.textContent).toBe('B')
+    fireEvent.click(button())
+    await wait()
+    expect(d.did('approve')).toEqual([{ stage: 'b-1' }, { stage: 'a-1' }])
+    expect(screen.getByRole('status').textContent).toBe('2 plugins updated. Not updated: C.')
+    const rows = screen.getAllByRole('listitem')
+    expect(within(rows[0]!).getByText('Updated')).toBeTruthy()
+    expect(within(rows[2]!).getByText('Stays at 1.0.0')).toBeTruthy()
+    const last = screen.getAllByRole('button', { name: 'Close' }).at(-1)!
+    expect(document.activeElement).toBe(last)
+    fireEvent.click(last)
+    await wait()
+    expect(closed).toBe(1)
+  })
+
+  it('Not now lets the stages go', async () => {
+    const d = daemon()
+    render(<UpdateAll plugins={some('a', 'b')} api={d.api} confirm={null} onClose={cleanup} />)
+    await wait()
+    expect(d.open.size).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    await wait()
+    expect(d.did('discard')).toEqual(['a-1', 'b-1'])
+    expect(d.did('approve')).toEqual([])
+  })
+})

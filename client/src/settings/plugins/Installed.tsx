@@ -83,21 +83,38 @@ export function AddMenu({ open, trusted }: { open: ReturnType<typeof useFlows>['
   )
 }
 
-/** The installed plugins that the index has a newer version of. Update… fetches it and shows what is new before anything changes. */
+/** The installed plugins that the index has a newer version of. Update… fetches it and shows what is new before anything changes;
+ * with more than one, Update all… does so for them together. */
 export function Updates({ plugins, env, open }: { plugins: readonly PluginInfo[]; env: FlowEnv; open: ReturnType<typeof useFlows>['open'] }): ReactNode {
-  return plugins.map((p) =>
-    p.update ? (
-      <div key={p.id} className="pl-update">
-        <Notice
-          tone="info"
-          icon="download"
-          title={`Update ready: ${p.name} ${p.update.version}`}
-          actions={[{ label: 'Update…', primary: true, onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why) }]}
-        >
-          {`You have ${p.version}. You see what is new before it installs, and its data stays.`}
-        </Notice>
-      </div>
-    ) : null,
+  const ready = plugins.filter((p) => p.update)
+  const several = ready.length > 1
+  return (
+    <>
+      {several ? (
+        <div className="pl-update">
+          <Notice
+            tone="info"
+            icon="download"
+            title={`${ready.length} plugins have an update`}
+            actions={[{ label: 'Update all…', primary: true, onClick: () => open({ kind: 'updateAll', plugins: ready }) }]}
+          >
+            You see what is new in each before anything installs, and their data stays.
+          </Notice>
+        </div>
+      ) : null}
+      {ready.map((p) => (
+        <div key={p.id} className="pl-update">
+          <Notice
+            tone="info"
+            icon="download"
+            title={`Update ready: ${p.name} ${p.update!.version}`}
+            actions={[{ label: 'Update…', primary: !several, onClick: () => stageThen(env.api, open, { kind: 'update', plugin: p.id }, why) }]}
+          >
+            {`You have ${p.version}. You see what is new before it installs, and its data stays.`}
+          </Notice>
+        </div>
+      ))}
+    </>
   )
 }
 
