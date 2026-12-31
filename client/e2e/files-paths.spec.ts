@@ -8,8 +8,8 @@ import type { Page } from '@playwright/test'
 import type { ProjectId, StateSnapshot } from '@agentloft/sdk/protocol.gen.ts'
 import { startDaemon, type Daemon } from './fixture.ts'
 import { BUNDLED_ROOTS } from './goals/agent-helpers.ts'
-import { spot } from './goals/files-helpers.ts'
-import { expect, screen, test, typeLine } from './goals/helpers.ts'
+import { row, spot } from './goals/files-helpers.ts'
+import { BIN, expect, screen, test, typeLine } from './goals/helpers.ts'
 import { ctrlKeysEverywhere, freshProject, open, topTab } from './goals/layout-helpers.ts'
 import { signIn } from './pages.ts'
 
@@ -208,3 +208,58 @@ test('a file outside is asked about before it is shown, and again before it is c
   const [file] = ((await p.owner.call('state.sync', {})) as StateSnapshot).files.filter((f) => f.project === p.id)
   expect(file!.asks).toBeTruthy()
 })
+
+for (const way of ['the tree', 'a path in a terminal', 'aloft file open'] as const) {
+  for (const late of ['the close', 'its answer'] as const) {
+    test(`a file closed and opened again at once by ${way} is there with the keys, and all that is typed, with ${late} late`, async ({ page }) => {
+      const p = await project()
+      // What the slow connection does from the close on: a second for the close alone, which the open overtakes, or 400 ms for each answer.
+      let slow = false
+      await page.routeWebSocket('**/ws', (ws) => {
+        const server = ws.connectToServer()
+        ws.onMessage((m) => {
+          if (!m.toString().includes('"files.close"')) return server.send(m)
+          slow = true
+          if (late === 'the close') setTimeout(() => server.send(m), 1000)
+          else server.send(m)
+        })
+        server.onMessage((m) => void (slow && late === 'its answer' ? setTimeout(() => ws.send(m), 400) : ws.send(m)))
+      })
+      await at(page, p.id)
+      await row(page, 'src').click()
+      await topTab(page, 'lead').click()
+      await typeLine(page, "clear; printf 'see src/%s\\n' app.txt")
+      await click(page, 'src/app.txt', 'src/app.txt')
+      await expect(text(page)).toBeFocused()
+      if (way === 'aloft file open') {
+        // In the person's own shell: what they ask for there comes in front.
+        await open(p.owner, p.id, 'shell', { launch: { kind: 'shell' } })
+        await topTab(page, 'shell').click()
+        await page.getByRole('main').locator('.xterm').click()
+        await page.keyboard.type(`'${join(BIN, 'aloft')}' file open src/app.txt`)
+        await topTab(page, 'app.txt').click()
+        await expect(text(page)).toBeFocused()
+      }
+      await page.keyboard.type('before ')
+      await page.getByRole('button', { name: 'Close app.txt', exact: true }).click()
+      await expect.poll(() => slow).toBe(true)
+      if (way === 'the tree') await row(page, 'app.txt').dblclick()
+      else if (way === 'a path in a terminal') {
+        await back(page)
+        await click(page, 'src/app.txt', 'src/app.txt')
+      } else {
+        await topTab(page, 'shell').click()
+        await expect(page.getByRole('main').locator('textarea.xterm-helper-textarea')).toBeFocused()
+        await page.keyboard.press('Enter')
+      }
+      await expect(text(page)).toBeFocused()
+      await page.keyboard.type('after ', { delay: 30 })
+      await page.waitForTimeout(2000)
+      await expect(topTab(page, 'app.txt')).toHaveCount(1)
+      await expect(text(page)).toBeFocused()
+      await page.keyboard.type('end ')
+      const words = () => readFileSync(join(p.folder, 'src/app.txt'), 'utf8').split('line 1\n')[0]!.trim().split(' ').toSorted()
+      await expect.poll(words).toEqual(['after', 'before', 'end'])
+    })
+  }
+}

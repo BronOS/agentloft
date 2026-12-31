@@ -561,7 +561,13 @@ async fn a_pane_is_kept_placed_and_closed() {
     let (_, layout) = crate::ports::Layouts::layout(&*r.d, &r.p).unwrap();
     assert_eq!(layout.overlays.len(), 1);
     assert!(!r.d.file(other.id).unwrap().preview, "moved is kept");
-    r.call(&me, "files.close", keep(&other)).await.unwrap();
+    // Opened again since the person closed it: it stays.
+    let named = |f: &FileInfo| json!({"file": f.id.0, "generation": f.generation, "opens": f.opens});
+    let again = r.open(&me, "a.md").await.unwrap();
+    assert_eq!((again.id, again.opens), (other.id, other.opens + 1));
+    assert_eq!(why(r.call(&me, "files.close", named(&other)).await.unwrap_err()), changed);
+    assert!(r.d.file(other.id).is_some());
+    r.call(&me, "files.close", named(&again)).await.unwrap();
     assert!(r.d.file(other.id).is_none() && r.base.join("project/a.md").exists());
     let gone = r.call(&me, "files.close", keep(&other)).await.unwrap_err();
     assert_eq!(gone.code, ErrorCode::Refused);

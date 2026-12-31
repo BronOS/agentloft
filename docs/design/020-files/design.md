@@ -178,7 +178,9 @@ not saved is asked about, and the question itself says that drafts go. Before th
 once more: what was typed while the person answered for another window is in no other question.
 
 From the moment a person closes a file until it is gone, its page takes no keys: what is typed in that moment would be
-neither saved nor asked about. When the file stays after all, the page has them back.
+neither saved nor asked about. When the file stays after all, the page has them back. A close names how often the file was
+opened in its pane (`opens`), as the person saw it: opened again before the close gets to the daemon, by them, by an agent or in
+another window, the pane stays, and the close is refused. Opened after it, the file has a new pane.
 
 **The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes
 into a temporary file beside it, and the two change places in one step of the system; what came out is compared once
@@ -255,9 +257,11 @@ A project plugin with a backend, in the left panel. It uses `ctx.files`, which g
   for one click, and past that it asks. The plugin hears nothing of the file or of what opened it. The second half of
   a double click opens the same file, and so uses up no click: a browser may tell of fewer presses than there were.
   A press in a page just as the window moves the keys from it to an opened file is that page's still, and the keys go
-  back to it: for half a second, once, with the browser's word of the press and the pointer over the page. So it is while
+  back to it: for half a second, once, with the page's and the browser's word of the press and the pointer over the page. What the
+  page sends by itself is no press: the browser may speak of a key typed in the file. So it is while
   the file's own page is not drawn yet and its pane has the keys in its place. A page that has them again by itself is not
-  given them once more: the row that was pressed would lose them.
+  given them once more: the row that was pressed would lose them. All of it ends as soon as the person presses or types in
+  the window itself, or the window gives the keys to a terminal or anything else of its own.
 - `rename`: an open pane goes along, and so does what is typed in it. A tab with a file of the new name open refuses it
   (that file is gone from the disk, or the rename would be over it), so two tabs never have one file. A command's
   terminal keeps the path it was started with.

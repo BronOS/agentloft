@@ -678,6 +678,60 @@ describe('closing', () => {
     expect(p.held()).toBe(false)
   })
 
+  it('a file opened again meanwhile is typed in at once, and nothing of that is lost', async () => {
+    for (const when of ['while it is saved', 'once the close is sent'] as const) {
+      const w = world()
+      const p = await w.page()
+      let go = nothing
+      w.s.next.push(() => new Promise((r) => (go = r)))
+      p.type('mine')
+      const may = w.docs.closing({ file: 3, generation: 1 })!
+      await run()
+      if (when === 'once the close is sent') {
+        go()
+        expect(await may).toBe(true)
+      }
+      expect(p.held()).toBe(true)
+      w.setFiles({ 3: pane(3, 'a.md', { opens: 1 }) })
+      expect(p.held(), when).toBe(false)
+      p.type('mine and more')
+      go()
+      if (when === 'while it is saved') expect(await may).toBe('opened')
+      await run(SAVE_AFTER * 2)
+      expect(w.on(), when).toBe('mine and more')
+      expect(w.calls.some((c) => c.method === 'files.open')).toBe(false)
+    }
+  })
+
+  it('a close that failed gives the page back, and what is typed then opens the file again should it be gone', async () => {
+    const w = world()
+    const p = await w.page()
+    const may = w.docs.closing({ file: 3, generation: 1 })!
+    await run()
+    expect(await may).toBe(true)
+    w.docs.stays(3)
+    expect(p.held()).toBe(false)
+    p.type('mine')
+    // The answer was lost, not the close.
+    w.setFiles({})
+    await run(SAVE_AFTER * 2)
+    expect(w.calls.some((c) => c.method === 'files.open')).toBe(true)
+    expect(w.on()).toBe('mine')
+  })
+
+  it('closed once more, the first close gives nothing back', async () => {
+    const w = world()
+    const p = await w.page()
+    await Promise.all([w.docs.closing({ file: 3, generation: 1 })!, run()])
+    w.setFiles({ 3: pane(3, 'a.md', { opens: 1 }) })
+    await run(3000)
+    await Promise.all([w.docs.closing({ file: 3, generation: 1 })!, run()])
+    await run(3000)
+    expect(p.held()).toBe(true)
+    await run(3000)
+    expect(p.held()).toBe(false)
+  })
+
   it('that asks the person gives the page back', async () => {
     const w = world()
     const p = await w.page()

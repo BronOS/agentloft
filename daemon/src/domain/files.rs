@@ -40,6 +40,7 @@ pub(super) fn load(c: &Connection, known: &folders::Known) -> rusqlite::Result<B
             opened_by: r.get::<_, Option<u32>>(6)?.map(TerminalId),
             generation: r.get(7)?,
             // Not stored: it only tells the windows that are open.
+            opens: 0,
             agent_opens: 0,
             typed_in: None,
             asks,
@@ -238,7 +239,11 @@ impl FilePanes for SqlDomains {
                 let after = if opened_by.is_none() { raised(&before, open.id)? } else { before };
                 let agent_opens = open.agent_opens.saturating_add(agent);
                 let line = line.or(open.line);
-                (FileInfo { line, preview: open.preview && preview, agent_opens, typed_in, ..open.clone() }, after)
+                let opens = open.opens.wrapping_add(1);
+                (
+                    FileInfo { line, preview: open.preview && preview, opens, agent_opens, typed_in, ..open.clone() },
+                    after,
+                )
             } else if let Some(old) = here().find(|f| f.preview && preview) {
                 let generation = old.generation.wrapping_add(1);
                 (
@@ -251,6 +256,7 @@ impl FilePanes for SqlDomains {
                         preview,
                         opened_by,
                         generation,
+                        opens: 0,
                         agent_opens: agent,
                         typed_in,
                         asks,
@@ -280,6 +286,7 @@ impl FilePanes for SqlDomains {
                         preview,
                         opened_by,
                         generation: 1,
+                        opens: 0,
                         agent_opens: agent,
                         typed_in,
                         asks,
@@ -384,12 +391,15 @@ impl FilePanes for SqlDomains {
         Ok(self.store.write(|tx| change_rules(tx, change))?)
     }
 
-    fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {
+    fn close_file(&self, id: FileId, generation: u32, opens: Option<u32>) -> Result<(), DomainError> {
         let _emit = self.emitting();
         let (project, before) = {
             let m = self.read();
             let file = m.files.get(&id).ok_or(DomainError::NotFound)?;
             still(file, generation)?;
+            if opens.is_some_and(|n| n != file.opens) {
+                return Err(DomainError::Invalid("the file was opened again".into()));
+            }
             let project = file.project.clone();
             let before = m.layout_now(&project);
             (project, before)

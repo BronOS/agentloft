@@ -158,7 +158,11 @@ test('a click in the tree just as a double click’s file gets the keys opens th
     await page.mouse.click(next.x + 40, next.y + next.height / 2)
     await expect(text(page), `${ms} ms after`).toContainText('// run.log')
     await expect(page.getByText('It asked without a click from you')).toHaveCount(0)
-    for (const name of ['run.log', 'b.ts']) await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+    for (const name of ['run.log', 'b.ts']) {
+      await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+      // A file on its way out would be opened again as the same one, and then go.
+      await expect(topTab(page, name)).toHaveCount(0)
+    }
   }
 })
 
@@ -190,7 +194,11 @@ test('a press in the tree before a double click’s file gets the keys, let go o
     await expect(text(page), what).toContainText('// run.log')
     await expect.poll(() => tree(page).evaluate(() => document.hasFocus()), 'the keys are back in the tree').toBe(true)
     await expect(page.getByText('It asked without a click from you')).toHaveCount(0)
-    for (const name of ['run.log', 'b.ts']) await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+    for (const name of ['run.log', 'b.ts']) {
+      await page.getByRole('button', { name: `Close ${name}`, exact: true }).click()
+      // A file on its way out would be opened again as the same one, and then go.
+      await expect(topTab(page, name)).toHaveCount(0)
+    }
   }
 })
 

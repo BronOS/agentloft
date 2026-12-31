@@ -76,6 +76,7 @@ impl Rig {
             line: None,
             preview: false,
             opened_by: None,
+            opens: 0,
             agent_opens: 0,
             typed_in: None,
             asks: None,

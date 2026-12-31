@@ -371,6 +371,9 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
   to the system's save dialog, never opened (`desktop/test/downloads.test.ts`, `desktop/test/source.test.ts`).
 - A download ends with its window's connection and with its device, and a guest and an agent have none; a folder's `.zip`
   has no link, no `.git` and only plain names (`daemon/tests/files_download.rs`, `daemon/src/transfers/*_tests.rs`).
+- A file opened again before its close gets to the daemon stays open, and what is typed in it from then on is kept
+  (`a_file_opened_again_is_not_closed_by_the_close_before`, `daemon/src/domain/files_tests.rs`; `typed_text_survives_any_order`,
+  `client/src/files/documents.property.test.ts`; `client/e2e/files-paths.spec.ts`).
 - An upload writes over nothing without the person's Replace, also when the name appears meanwhile, puts nothing outside the
   project or in a `.git`, and leaves nothing half done when it is cancelled, cut off or its device revoked
   (`daemon/tests/files_upload.rs`, `daemon/src/transfers/upload_tests.rs`, `daemon/src/handlers/uploads_tests.rs`).

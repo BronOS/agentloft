@@ -53,8 +53,8 @@ impl crate::ports::FilePanes for Interrupted<dyn crate::ports::FilePanes> {
     fn open_file(&self, new: NewFile) -> Result<FileInfo, LayoutError> {
         self.0.open_file(new)
     }
-    fn close_file(&self, id: FileId, generation: u32) -> Result<(), DomainError> {
-        self.0.close_file(id, generation)
+    fn close_file(&self, id: FileId, generation: u32, opens: Option<u32>) -> Result<(), DomainError> {
+        self.0.close_file(id, generation, opens)
     }
     fn place_file(&self, id: FileId, generation: u32, place: FilePlace, by: Opener) -> Result<(), LayoutError> {
         self.0.place_file(id, generation, place, by)

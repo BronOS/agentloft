@@ -220,6 +220,18 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const takeKeys = () => {
     if (document.hasFocus() && (document.activeElement === null || document.activeElement === document.body)) v.focus()
   }
+  let asking = 0
+  /** WebKit refuses them to a text that has just come into sight, for longer than it takes to draw it: asked again until the
+   * text has them, for a second at most. */
+  const askForKeys = () => {
+    cancelAnimationFrame(asking)
+    const until = performance.now() + 1000
+    const ask = () => {
+      takeKeys()
+      if (!v.hasFocus && !signal.aborted && performance.now() < until) asking = requestAnimationFrame(ask)
+    }
+    ask()
+  }
 
   let there!: () => void
   let lost!: (e: unknown) => void
@@ -240,9 +252,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
     v.dispatch({ effects: [locked.reconfigure(lock(file.readOnly)), indent.reconfigure(indentUnit.of(indentOf(v.state.doc)))] })
     if (file.line !== undefined) goToLine(file.line)
     notes.ready()
-    takeKeys()
-    // Hidden until now, the text may not get them yet in WebKit: once more when it has been drawn.
-    requestAnimationFrame(() => requestAnimationFrame(() => signal.aborted || takeKeys()))
+    askForKeys()
     there()
     // The text is there without its colours, also when they cannot come.
     void languageOf(file.name, first)
@@ -291,7 +301,7 @@ export function createEditor(element: HTMLElement, options: EditorOptions): Edit
   const looks = new MutationObserver(() => v.dispatch({ effects: scheme.reconfigure(isDark()) }))
   looks.observe(root, { attributes: true, attributeFilter: ['data-scheme'] })
   for (const m of [forced, still]) m.addEventListener('change', () => v.dispatch({ effects: caret.reconfigure(carets(forced.matches, still.matches)) }), { signal })
-  addEventListener('focus', takeKeys, { signal })
+  addEventListener('focus', askForKeys, { signal })
 
   load().catch(failed)
 
