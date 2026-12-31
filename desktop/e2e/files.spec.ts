@@ -45,6 +45,8 @@ async function ready(far = false) {
     await first.evaluate((l) => void (window as unknown as { agentloftFirstRun: { connect(l: string): Promise<string | null> } }).agentloftFirstRun.connect(l), link)
   }
   const page = await windowAt(app, `${origin}/`)
+  // Elsewhere it signs in at `/open` first: gone from there before that is done, it is let in nowhere.
+  await page.waitForURL((url) => url.pathname !== '/open')
   await page.goto(`${origin}/p/${project}`)
   await expect(row(page, 'docs')).toBeVisible()
   const done = async () => {
