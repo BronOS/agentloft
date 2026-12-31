@@ -80,6 +80,24 @@ impl World {
     }
 }
 
+/// A close names what the person closed: opened again since, by whomever, the pane stays, with the same page in it.
+#[test]
+fn a_file_opened_again_is_not_closed_by_the_close_before() {
+    let w = world();
+    let file = w.keep("a.rs");
+    assert_eq!(file.opens, 0);
+    let again = w.d.open_file(NewFile { opened_by: Some(TerminalId(5)), ..w.ask("a.rs") }).unwrap();
+    assert_eq!((again.id, again.generation, again.opens), (file.id, file.generation, 1));
+    let rev = w.rev();
+    let late = w.d.close_file(file.id, file.generation, Some(file.opens));
+    assert!(matches!(late, Err(DomainError::Invalid(_))), "{late:?}");
+    assert_eq!((w.file(file.id), w.rev()), (again.clone(), rev));
+    w.d.close_file(again.id, again.generation, Some(again.opens)).unwrap();
+    assert!(w.d.file(file.id).is_none());
+    // The close first: the open after it has a pane of its own, which that close cannot mean.
+    assert_ne!(w.keep("a.rs").id, file.id);
+}
+
 /// The one preview changes in place: the same pane, in the same place of the layout, at a new generation each time.
 #[test]
 fn a_preview_changes_in_place() {
@@ -104,7 +122,7 @@ fn a_preview_changes_in_place() {
         let late = w.d.place_file(first.id, first.generation, place, Opener::Shell);
         assert!(matches!(late, Err(LayoutError::Domain(DomainError::Invalid(_)))), "{late:?}");
     }
-    assert!(matches!(w.d.close_file(first.id, first.generation), Err(DomainError::Invalid(_))));
+    assert!(matches!(w.d.close_file(first.id, first.generation, None), Err(DomainError::Invalid(_))));
     assert_eq!((w.file(first.id), w.rev()), (second.clone(), rev));
     // Kept: its generation stays, since it shows the same, and the next look gets a pane of its own.
     let kept = w.d.keep_file(second.id, second.generation).unwrap();
@@ -168,7 +186,7 @@ fn a_file_is_open_once() {
     let w = world();
     let look = w.look("a.rs");
     let line = w.d.open_file(NewFile { preview: true, line: Some(42), opener: pdf(), ..w.ask("a.rs") }).unwrap();
-    assert_eq!(line, FileInfo { line: Some(42), ..look.clone() }, "the same pane and opener, at the line");
+    assert_eq!(line, FileInfo { line: Some(42), opens: 1, ..look.clone() }, "the same pane and opener, at the line");
     assert_eq!(w.look("a.rs").line, Some(42), "no line asked for: it stays");
     // Opened to keep, it is kept, and looking at it again does not make it a preview.
     assert!(!w.keep("a.rs").preview);
@@ -285,7 +303,7 @@ fn a_project_has_at_most_32() {
     // One that needs no new pane still opens.
     assert_eq!(w.look("more.rs").id, look.id);
     assert_eq!(w.keep("1.rs").path, "1.rs");
-    w.d.close_file(look.id, w.file(look.id).generation).unwrap();
+    w.d.close_file(look.id, w.file(look.id).generation, None).unwrap();
     w.keep("last.rs");
 
     w.d.remove(&w.p).unwrap();
@@ -303,7 +321,7 @@ fn files_survive_a_restart() {
     w.look("c.rs");
     let look = w.look("d.rs");
     let closed = w.keep("closed.rs");
-    w.d.close_file(closed.id, closed.generation).unwrap();
+    w.d.close_file(closed.id, closed.generation, None).unwrap();
     let before = w.layout();
     // One outside the project asks, unless its folder is allowed.
     w.d.allow_folder(&w.p, Path::new("/srv/pdf"), false).unwrap();
@@ -313,7 +331,7 @@ fn files_survive_a_restart() {
     let w = w.restart();
     assert_eq!(w.d.file(asks.id).as_ref(), Some(&asks));
     assert_eq!(w.layout(), before_asks);
-    w.d.close_file(asks.id, asks.generation).unwrap();
+    w.d.close_file(asks.id, asks.generation, None).unwrap();
     // The count of an agent's opens is not stored.
     assert_eq!(w.d.files_of(&w.p), [FileInfo { agent_opens: 0, ..tab }, over, look.clone()]);
     assert_eq!(w.layout(), before);
@@ -364,7 +382,7 @@ fn a_failed_commit_changes_nothing() {
     assert!(w.d.open_file(NewFile { preview: true, ..w.ask("b.rs") }).is_err());
     assert!(w.d.place_file(look.id, look.generation, FilePlace::Overlay, Opener::Shell).is_err());
     assert!(w.d.keep_file(look.id, look.generation).is_err());
-    assert!(w.d.close_file(look.id, look.generation).is_err());
+    assert!(w.d.close_file(look.id, look.generation, None).is_err());
     let to = MoveTo::Dock { zone: agentloft_protocol::Zone::Right, before: None };
     assert!(w.d.change(&w.p, LayoutChange::Move { item: LayoutItem::File { file: look.id }, to }).is_err());
     w.d.store().fail_commits(false);
@@ -382,9 +400,9 @@ fn a_window_hears_of_the_file_before_its_place() {
     w.look("b.rs");
     assert_eq!(topics()[2..], ["files.pane"]);
     w.look("b.rs");
-    assert_eq!(topics().len(), 3, "nothing changed");
-    w.d.close_file(look.id, w.file(look.id).generation).unwrap();
-    assert_eq!(topics()[3..], ["layout.changed", "files.closed"]);
+    assert_eq!(topics()[3..], ["files.pane"], "opened again: a close names how often");
+    w.d.close_file(look.id, w.file(look.id).generation, None).unwrap();
+    assert_eq!(topics()[4..], ["layout.changed", "files.closed"]);
 }
 
 /// Through the real model: a guest of every tab learns that a file is open and nothing more, and a file that changes in

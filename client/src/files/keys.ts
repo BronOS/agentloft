@@ -35,7 +35,8 @@ export function focusFile(file: FileId): void {
 
 function give(file: FileId): void {
   const page = document.querySelector<HTMLIFrameElement>(`.vframe[data-file="${file}"]:not([hidden]) iframe:not([hidden])`)
-  if (page) return giveFrameFocus(page)
+  // One whose pane is closing is `inert`, and would be typed in all the same if it was given the keys.
+  if (page && !page.inert) return giveFrameFocus(page)
   const body = document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody, .file[data-file="${file}"] > .fwith > .fbody`)
   if (body) giveStandInFocus(body)
 }

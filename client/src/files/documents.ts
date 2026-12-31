@@ -153,6 +153,8 @@ export class Documents {
   #at = 0
   #pages = 0
   #model: unknown = null
+  /** The panes the person closes: until each is gone, or for as long as `SHUT`. */
+  readonly #closing = new Map<number, { generation: number; opens: number; stays(): void }>()
 
   constructor(session: Session, d: DocumentsDeps = {}) {
     this.#session = session
@@ -383,14 +385,26 @@ export class Documents {
 
   /** Before a pane closes: null when nothing is kept of its file, else whether all of it is on the disk now. When it is
    * not, the pane asks the person. From the first moment on nothing more can be typed in it, unless it stays: what the person
-   * typed later would be neither saved nor asked about. */
-  closing(pane: { file: number; generation: number }): Promise<boolean> | null {
+   * typed later would be neither saved nor asked about. 'opened': it stays, since the file was opened again meanwhile. */
+  closing(pane: { file: number; generation: number }): Promise<boolean | 'opened'> | null {
     const f = this.#session.getView().model?.files[pane.file]
     if (!f || f.generation !== pane.generation || !this.#docs.has(this.#key(f))) return null
     const pages = [...(this.#links.get(this.#key(f)) ?? [])]
     const hold = (on: boolean) => {
       for (const l of pages) if (!l.ended) l.page.hold(on)
     }
+    const mine = {
+      generation: f.generation,
+      opens: f.opens ?? 0,
+      stays: () => {
+        if (!closes()) return
+        this.#closing.delete(pane.file)
+        for (const l of pages) l.shut = 0
+        hold(false)
+      },
+    }
+    const closes = () => this.#closing.get(pane.file) === mine
+    this.#closing.set(pane.file, mine)
     hold(true)
     return (async () => {
       const until = Date.now() + CLOSING
@@ -402,20 +416,26 @@ export class Documents {
         const doc = this.#docs.get(this.#key(f))
         // oxlint-disable-next-line no-await-in-loop
         if (doc && unsaved(doc) && !doc.conflict) await within(this.#saveNow(doc), Math.max(0, until - Date.now()))
+        if (!closes()) return 'opened'
       }
       const doc = this.#docs.get(this.#key(f))
       if (doc && unsaved(doc)) {
-        hold(false)
+        mine.stays()
         doc.asking = true
         this.#changed(doc)
         return false
       }
       // What a page that did not answer has still to say was typed before: the file opens again for it.
       this.#shut(said)
-      // The daemon may not close it after all.
-      setTimeout(() => hold(false), SHUT)
+      // The daemon may not answer.
+      setTimeout(mine.stays, SHUT)
       return true
     })()
+  }
+
+  /** The pane was not closed after all: what its page says counts again, and it can be typed in. */
+  stays(file: number): void {
+    this.#closing.get(file)?.stays()
   }
 
   /** Before another opener shows the file: what its page holds is taken over, and saved where it can be. What cannot be
@@ -772,6 +792,11 @@ export class Documents {
     if (!model || (!one && this.#model === model)) return
     if (this.#model !== model) this.#follow(model)
     this.#model = model
+    // Opened again before the daemon heard of the close, which it refuses then.
+    for (const [file, c] of this.#closing) {
+      const f = model.files[file]
+      if (f?.generation === c.generation && (f.opens ?? 0) !== c.opens) c.stays()
+    }
     for (const doc of one ? [one] : this.#docs.values()) {
       if (!unsaved(doc) || this.#pane(doc)) continue
       if (this.#closed(doc.by)) this.#forget(doc)
@@ -945,6 +970,7 @@ export function documentsOf(session: Session): Documents {
   const docs = new Documents(session)
   all.set(session, docs)
   held.closing = (pane) => docs.closing(pane)
+  held.stays = (file) => docs.stays(file)
   held.settled = (project, path) => docs.settled(project, path)
   addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && void docs.leaving())
   addEventListener('pagehide', () => void docs.leaving())

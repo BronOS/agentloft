@@ -75,6 +75,11 @@ pub struct FileInfo {
     pub typed_in: Option<TerminalId>,
     /// Grows each time the pane shows another file or opener. What was meant for an earlier one is refused.
     pub generation: u32,
+    /// Grows each time the file is opened again in this pane, by anybody: `files.close` names what it closes by it. From 0
+    /// again after the daemon restarts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u32>")]
+    pub opens: u32,
     /// The file is outside the project, and the person has not said yet whether it may show files from this folder
     /// (`folders.allow`). Until then nothing of it is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -497,6 +502,11 @@ pub struct FilesCloseParams {
     pub file: FileId,
     /// As in `files.keep`: a click meant for one preview never closes the next.
     pub generation: u32,
+    /// The pane's `opens` as the person closed it: opened again since, it stays, and the close is refused (`changed`). Without it
+    /// the pane closes however often it was opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opens: Option<u32>,
 }
 
 pub struct FilesClose;

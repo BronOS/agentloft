@@ -493,24 +493,28 @@ export function createActions(d: ActionDeps): Actions {
     closeFile(file) {
       const at = pane(file)
       if (!at) return
+      // What the person closes is the file as it was opened by now: opened again before the daemon hears of it, by them or by an
+      // agent, it stays.
+      const opens = d.model().files[file]?.opens ?? 0
       const close = () => {
         filesClosing.add(file)
         // One pane of a split with the keys in it: once it is gone they are the shown terminal's. A file that is the tab
         // on show has its successor instead (Main.tsx), and an overlay's keys are the stack's.
         const shown = topOfFile(layout(), file) ? d.shown() : null
-        d.call('files.close', at).then(
+        d.call('files.close', { ...at, opens }).then(
           () => {
             if (shown !== null && focus.terminal === null) focus.take(shown)
           },
           (e: unknown) => {
             filesClosing.delete(file)
-            fail('The file was not closed.')(e)
+            held.stays?.(file)
+            if (!(e instanceof ProtocolError && e.reason === 'changed')) fail('The file was not closed.')(e)
           },
         )
       }
       // What is typed in it is saved first. When it cannot be, the pane comes in sight and asks.
       const saved = held.closing?.(at)
-      if (saved) void saved.then((yes) => (yes ? close() : d.openedFile(file)))
+      if (saved) void saved.then((may) => (may === true ? close() : may === false && d.openedFile(file)))
       else close()
     },
     async showRoom(room, place) {

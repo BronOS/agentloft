@@ -969,7 +969,7 @@ pub trait FilePanes: Send + Sync {
         Err(DomainError::NotFound)
     }
     /// Refused as `keep_file`.
-    fn close_file(&self, _: FileId, _generation: u32) -> Result<(), DomainError> {
+    fn close_file(&self, _: FileId, _generation: u32, _opens: Option<u32>) -> Result<(), DomainError> {
         Err(DomainError::NotFound)
     }
     /// The files have other names on the disk: each of these panes, if it is still at its generation, gets the new path

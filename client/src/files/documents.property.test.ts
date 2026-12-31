@@ -160,7 +160,7 @@ async function one(seed: number, did: string[]) {
         const f = Object.values(w.files()).find((x) => x.path === at)
         const asked = f && w.docs.closing({ file: f.id, generation: f.generation })
         if (!asked) return
-        let may: boolean | undefined
+        let may: boolean | 'opened' | undefined
         void asked.then((x) => (may = x))
         await run(6000)
         if (may === undefined) throw new Error('the close hangs')
@@ -174,6 +174,27 @@ async function one(seed: number, did: string[]) {
         }
         leavePage()
         w.setFiles({})
+      },
+    ],
+    [
+      'close, and open again before it is closed',
+      2,
+      async () => {
+        const f = Object.values(w.files()).find((x) => x.path === at)
+        const asked = f && w.docs.closing({ file: f.id, generation: f.generation })
+        if (!asked) return
+        await run(d.of([0, 20, 400, 6000]))
+        // The daemon refuses the close from then on.
+        w.setFiles({ [f.id]: { ...f, opens: (f.opens ?? 0) + 1 } })
+        if (p) {
+          expect(p.held(), 'opened again, it can be typed in').toBe(false)
+          look()
+          has(fresh('mine'))
+          typedSince = true
+          p.type(mine!)
+        }
+        await run(6000)
+        if ((await asked) === false) w.docs.answer(file(), false)
       },
     ],
     [

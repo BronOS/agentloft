@@ -21,7 +21,9 @@ use crate::plugins::fence::Refusal;
 use crate::plugins::files::Stop;
 use crate::plugins::ports::Granted;
 use crate::plugins::record::PluginRecord;
-use crate::ports::{At, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for};
+use crate::ports::{
+    At, DomainError, LayoutChange, LayoutError, NewFile, OpenWith, ProjectRecord, TerminalRecord, runs_for,
+};
 use crate::router::{Call, HandlerError, Limit, Router};
 use crate::state::{Open, State};
 use crate::transfers::download;
@@ -586,7 +588,7 @@ async fn open_with(s: Arc<State>, call: Call, p: FilesOpenWithParams) -> Result<
             choose()?;
             if let Some(pane) = pane {
                 // Gone or another file's by now: nothing of this one is left to close.
-                let _ = s.file_panes.close_file(pane.id, pane.generation);
+                let _ = s.file_panes.close_file(pane.id, pane.generation, None);
                 panes_changed(&s);
             }
             Ok(FilesOpened::Terminal { terminal, path: file.path })
@@ -1096,7 +1098,10 @@ pub fn register(r: &mut Router<State>) {
     });
     r.add::<FilesClose>(|s: &State, _, p| {
         pane(s, p.file, p.generation)?;
-        s.file_panes.close_file(p.file, p.generation)?;
+        s.file_panes.close_file(p.file, p.generation, p.opens).map_err(|e| match e {
+            DomainError::Invalid(why) => WireError::new(ErrorCode::Failed, why).because(reason::CHANGED).into(),
+            e => HandlerError::from(e),
+        })?;
         panes_changed(s);
         Ok(Empty {})
     });

@@ -178,7 +178,9 @@ not saved is asked about, and the question itself says that drafts go. Before th
 once more: what was typed while the person answered for another window is in no other question.
 
 From the moment a person closes a file until it is gone, its page takes no keys: what is typed in that moment would be
-neither saved nor asked about. When the file stays after all, the page has them back.
+neither saved nor asked about. When the file stays after all, the page has them back. A close names how often the file was
+opened in its pane (`opens`), as the person saw it: opened again before the close gets to the daemon, by them, by an agent or in
+another window, the pane stays, and the close is refused. Opened after it, the file has a new pane.
 
 **The daemon writes** only when the file still has that revision, which for text covers its bytes. The new text goes
 into a temporary file beside it, and the two change places in one step of the system; what came out is compared once

@@ -1087,6 +1087,11 @@ typedIn?: TerminalId,
  */
 generation: number, 
 /**
+ * Grows each time the file is opened again in this pane, by anybody: `files.close` names what it closes by it. From 0
+ * again after the daemon restarts.
+ */
+opens?: number, 
+/**
  * The file is outside the project, and the person has not said yet whether it may show files from this folder
  * (`folders.allow`). Until then nothing of it is read.
  */
@@ -1692,7 +1697,12 @@ export type FilesCloseParams = { file: FileId,
 /**
  * As in `files.keep`: a click meant for one preview never closes the next.
  */
-generation: number, };
+generation: number, 
+/**
+ * The pane's `opens` as the person closed it: opened again since, it stays, and the close is refused (`changed`). Without it
+ * the pane closes however often it was opened.
+ */
+opens?: number, };
 
 export type FilePaneData = { file: FileInfo, };
 
