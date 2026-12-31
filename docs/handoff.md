@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-30, 0.11.3: the app downloads the package for a server)
+# Handoff: what is next (2026-12-30, 0.12.0: what the Markdown plugin needs)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -15,15 +15,21 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `BronOS/agentloft-vault`, v1.0.0, in the index; the owner's own stays linked to `../agentloft-vault`, so its `main` is live. The owner tries
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin (`../agentloft-markdown`), the first one built on `view.file` and `editor.js`. The plugin API stays
-   unfrozen until it works. Core's part of it is built on the branch `markdown-core`, not merged or released (ADR 0079,
+   unfrozen until it works. Core's part of it is in 0.12.0 (ADR 0079,
    `docs/plans/completed/20261230-markdown-core.md`): a page shows pictures near its file, asks which files are there, follows links,
    saves a pasted picture, keeps a small value, draws the editor without line numbers, gets the places of notes, and takes ⌘B.
-   The plugin's release needs core's.
+   Next is the plugin itself, by its own plan.
    - Not verified: the desktop app (its window tests were not run; try ⌘B in a document and beside it), Linux.
    - The owner may notice: in Safari agentloft sometimes asks before it opens a link of a page (a key right after a tab switch, some
      taps), since Safari does not say in which page the person acted; Chrome and the desktop app do (ADR 0079). A second ⌘B outside a
      document's text does nothing until the focus leaves the page (ADR 0032).
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.12.0: what the Markdown plugin needs
+
+A plugin's page that shows a file reaches what lies beside it (ADR 0079; item 3 above says what). For people little changes before the plugin is there:
+the yes of a plugin's question, of Upload and of Replace takes no click in its first second, and a plugin's second question waits for the first.
+Old test failures: `docs/backlog/two-tests-that-fail-on-main.md`.
 
 ## 0.11.3: the app downloads the package for a server
 

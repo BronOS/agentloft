@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "agentloft-daemon"
-version = "0.11.3"
+version = "0.12.0"
 dependencies = [
  "agentloft-protocol",
  "alacritty_terminal",
