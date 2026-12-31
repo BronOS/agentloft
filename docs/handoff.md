@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-31, 0.12.1: colours for more languages)
+# Handoff: what is next (2026-12-31, 0.13.0: agents installed from the app)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -24,6 +24,16 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
      taps), since Safari does not say in which page the person acted; Chrome and the desktop app do (ADR 0079). A second ⌘B outside a
      document's text does nothing until the focus leaves the page (ADR 0032).
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.13.0: agents installed from the app
+
+- Claude Code and Codex are installed from the app by their makers' own commands, here and on a server (ADR 0082, `docs/design/024-agents-install/`).
+  A guest sees an agent's tab only when a check made for that very run said in time that it was signed in.
+- The app offers a server its newer version (ADR 0080, whose choices the owner has not reviewed yet), and Update all asks once (ADR 0081).
+- A project's window comes back where it was. Plugins install with git 2.43. A file opened again while it closes keeps what is typed.
+- The owner tries it next on two VMs: one on 0.12.1 (the update of a server), and an empty Ubuntu 24.04 (the first try, with both installs).
+- Not verified: the real installers and the real sign-ins on their screens, a server with little memory or without `curl`.
+- The Markdown plugin's 1.1.0 (properties at the top) goes out with it.
 
 ## 0.12.1: colours for more languages
 
