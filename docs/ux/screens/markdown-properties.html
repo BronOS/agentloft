@@ -101,6 +101,9 @@ span.ty { display: grid; place-items: center; }
 .pr:has(.say) { background: color-mix(in srgb, var(--al-status-needs-you) 7%, transparent) !important; }
 
 .add { height: var(--row); margin-left: -6px; padding: 0 10px 0 6px; gap: 11px; border: 0; color: var(--al-fg-subtle); font: inherit; }
+/* Seen while the pointer or the keys are in the part. It keeps its place, so nothing moves as it comes. */
+.add { opacity: 0; transition: opacity .12s; }
+.props:is(:hover, :focus-within) .add { opacity: 1; }
 
 /* Dragging a row by its icon: the row follows, a little to the right, and a line says where it goes. */
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
@@ -159,7 +162,7 @@ span.ty { display: grid; place-items: center; }
 @container pane (max-width: 620px) { .vh .wide { display: none; } .doc { padding-inline: 58px 26px; } }
 @container pane (max-width: 480px) { .doc { padding-inline: 32px 14px; } .props { --name: 104px; } .ph svg { left: -19px; } .pr .raw { flex-wrap: wrap; } .raw code { flex-basis: 100%; } .raw button { margin-left: -8px; } .say { grid-column: 2 / -1 !important; } }
 @media (max-width: 860px) { .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 38vh); } .mock { border: 0; border-top: 1px solid light-dark(#b5b5ba, #2a2a2d); } .mock details, .mock .last, .mock .last-h { display: none; } .mock .how { max-height: 5.5em; overflow: auto; } }
-@media (pointer: coarse) { .props { --row: 38px; } .pr :is(.nm, .vl) { padding-block: 9px; } .ph svg, .adr button { opacity: 1; } .pr .chips { padding-block: 5px; } .chips .al-chip { height: 28px; border-radius: 14px; } .chips .al-chip button { width: 26px; height: 26px; } .chips input { height: 28px; } .pr .adr { padding-block: 0; } .add { height: 38px; } }
+@media (pointer: coarse) { .props { --row: 38px; } .pr :is(.nm, .vl) { padding-block: 9px; } .ph svg, .adr button, .add { opacity: 1; } .pr .chips { padding-block: 5px; } .chips .al-chip { height: 28px; border-radius: 14px; } .chips .al-chip button { width: 26px; height: 26px; } .chips input { height: 28px; } .pr .adr { padding-block: 0; } .add { height: 38px; } }
 @media (forced-colors: active) { .seg button[aria-pressed='true'], .fl [aria-selected='true'], .pr :is(.nm, .vl):focus { outline: 2px solid Highlight; outline-offset: -2px; } .rows[data-drop]::before { background: Highlight; } }
 </style>
 </head>
