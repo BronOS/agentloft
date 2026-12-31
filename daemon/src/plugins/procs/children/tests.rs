@@ -153,7 +153,7 @@ async fn two_starts_at_once_never_pass_the_cap() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_61st_start_in_a_minute_is_limited() {
+async fn a_start_past_the_minute_s_limit_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let children = Children::new(test_shim()).unwrap();
     let quick = sh("exit 0", dir.path());
@@ -161,7 +161,7 @@ async fn the_61st_start_in_a_minute_is_limited() {
         let s = children.spawn(&key("a"), &quick).unwrap();
         wait_exit(&s.exit);
     }
-    let e = children.spawn(&key("b"), &quick).err().expect("the 61st start of the plugin in a minute");
+    let e = children.spawn(&key("b"), &quick).err().expect("one start more of the plugin in a minute");
     assert_eq!(e.code, ErrorCode::Limited);
     assert!(e.retry_ms.is_some_and(|ms| ms > 0 && ms <= 60_000), "{e:?}");
     tokio::time::advance(MINUTE).await;

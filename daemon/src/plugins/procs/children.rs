@@ -22,8 +22,9 @@ use crate::plugins::supervisor::Exit;
 pub const LIVE_PER_HOST: usize = 16;
 /// Live programs a plugin may have, all its hosts together.
 pub const LIVE_PER_PLUGIN: usize = 64;
-/// Starts a plugin may make in a minute.
-pub const SPAWNS_PER_MINUTE: usize = 60;
+/// Starts a plugin may make in a minute: against one that starts programs without end. A run of an agent takes several, since
+/// its adapter is asked each time whether the person is signed in (ADR 0082): five for Codex.
+pub const SPAWNS_PER_MINUTE: usize = 300;
 /// `exec`'s output per stream, by default and at most.
 pub const EXEC_MAX: usize = 1 << 20;
 
