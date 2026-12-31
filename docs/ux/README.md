@@ -33,6 +33,9 @@ Then open http://localhost:8765/. Every page has a strip at the top (not part of
   `markdown.html` (the Markdown plugin, `docs/design/023-markdown/`; approved 2026-12-30),
   `markdown-properties.html` (the properties at the top of a Markdown document as rows of a name and a value, with the file's text
   beside it as each act changes it; not approved yet),
+  `agents-install.html` (a computer with no coding agent yet: the question in the empty project, the maker's own command before it
+  runs, the install in a tab, the hint beside the agent's sign-in, and Install in the + menu, the start dialog and Settings; not
+  approved yet),
   `inbox.html` (Step 4: Inbox with its feed plugins and Secretary, and their settings pages; approved 2026-12-28),
   `jira-issue.html`, `gmail-mail.html`, `chat-talk.html` (how those plugins draw an opened item) and `mail-issue.html` (a mail from
   Jira opens as its issue, with a switch to the mail; all four approved 2026-12-30),
