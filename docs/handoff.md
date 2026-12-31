@@ -1,4 +1,4 @@
-# Handoff: what is next (2026-12-30, 0.12.0: what the Markdown plugin needs)
+# Handoff: what is next (2026-12-31, 0.12.1: colours for more languages)
 
 For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundations.md` first, then this.
 
@@ -24,6 +24,12 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
      taps), since Safari does not say in which page the person acted; Chrome and the desktop app do (ADR 0079). A second ⌘B outside a
      document's text does nothing until the focus leaves the page (ADR 0032).
 4. Whether files open in an overlay by default the owner decides later. A drop on a real Codex tab is not tried.
+
+## 0.12.1: colours for more languages
+
+From the owner's try-out of the Markdown plugin. A block of PHP in Markdown has its colours without `<?php` (`sdk/editor/src/languages/php.ts`);
+Java, Kotlin, C, C++, C#, Swift, Ruby, XML, nginx and diffs have colours too, in files and in blocks. A file moved from a tab into an overlay
+takes notes also when it is read slowly (`client/src/plugins/ViewFrame.tsx`).
 
 ## 0.12.0: what the Markdown plugin needs
 

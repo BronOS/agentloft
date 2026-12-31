@@ -60,7 +60,7 @@ that goes on as the caller's own, Check now in Discover. In 0.8.0 (ADR 0076): th
 Mac's app is signed and notarised. In 0.9.0 (ADR 0077): a setting for the address of a server of the person's own, asked for before a plugin
 may use it (`ctx.net.server`). In 0.10.0: a pane moves along its split (its menu, and the focus keys with Shift), and the README for people. In 0.11.0: a person's own keys for the
 app's commands (ADR 0078). In 0.12.0: core's part of the Markdown plugin (ADR 0079, `docs/design/023-markdown/`: an opener's page reaches
-what lies beside its file); the plugin, not built yet, is `../agentloft-markdown`. Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
+what lies beside its file); the plugin is `../agentloft-markdown`. In 0.12.1: colours for ten more languages in `editor.js`. Open items are in `docs/backlog/`. Not built yet: the Browser's proxy, the desktop app as a Linux package, write guests, and the
 plugins for people (Step 4), which are repositories of their own. The UX for Step 3 is designed: `docs/ux/` (start at its README; clickable mock-ups, the
 design system, the v1 findings), and every Step 3 screen follows it.
 
