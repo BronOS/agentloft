@@ -4,7 +4,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
 
 ## Next
 
-1. The Inbox family is public and in the index: Inbox v1.2.0, Gmail, Jira and Google Chat v1.1.0, Secretary v1.0.0 (`BronOS/agentloft-<name>`).
+1. The Inbox family is public and in the index: Inbox v1.3.0, Gmail, Jira and Google Chat v1.2.0, Secretary v1.0.0 (`BronOS/agentloft-<name>`).
    Since 2026-12-30 a mail that Jira sent opens as its issue, with a switch to the mail (`docs/plugins/inbox-feed.md`, "Mails about an item"),
    and Jira, Gmail and Google Chat have their new looks (`docs/ux/screens/{mail-issue,jira-issue,gmail-mail,chat-talk}.html`). All of it is tested
    against made-up services only. The owner tries Jira and Google Chat on his work Mac, where those accounts are; to find out there: whether
