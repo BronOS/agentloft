@@ -18,7 +18,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    unfrozen until it works. Core's part of it is in 0.12.0 (ADR 0079,
    `docs/plans/completed/20261230-markdown-core.md`): a page shows pictures near its file, asks which files are there, follows links,
    saves a pasted picture, keeps a small value, draws the editor without line numbers, gets the places of notes, and takes ⌘B.
-   Next is the plugin itself, by its own plan.
+   The plugin is public since 2026-12-31: `BronOS/agentloft-markdown`, v1.0.0, in the index. Mermaid is for its 1.1.
    - Not verified: the desktop app (its window tests were not run; try ⌘B in a document and beside it), Linux.
    - The owner may notice: in Safari agentloft sometimes asks before it opens a link of a page (a key right after a tab switch, some
      taps), since Safari does not say in which page the person acted; Chrome and the desktop app do (ADR 0079). A second ⌘B outside a
