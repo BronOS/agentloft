@@ -23,6 +23,7 @@ const PUBLIC = [
   'keymap.ts',
   'bridge.ts',
   'mute-queries.ts',
+  'drawing.ts',
   'xterm/*',
   'plugin/*',
 ]
