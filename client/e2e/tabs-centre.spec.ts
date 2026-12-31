@@ -335,10 +335,13 @@ test.describe('on a phone, with a panel over all of the centre', () => {
 
   test('a tab that comes in front by itself leaves the panel, with the keys', async ({ page }) => {
     const ends = await program('ends')
-    await open(page, PHONE, `t/${ends}`)
+    // The person comes from `two`, so that is the tab a close gives way to.
+    await open(page, PHONE, `t/${two}`)
+    await topTab(page, 'ends').click()
+    await expect(topTab(page, 'ends')).toHaveAttribute('aria-selected', 'true')
     await cover(page)
     await types(page, over(page), 'side', 'a')
-    // Closed elsewhere: the one beside it is on show now.
+    // Closed elsewhere: the one the person came from is on show now.
     await owner.call('terminal.close', { terminal: ends })
     await expect(topTab(page, 'ends')).toHaveCount(0)
     await expect(topTab(page, 'two')).toHaveAttribute('aria-selected', 'true')
