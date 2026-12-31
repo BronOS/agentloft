@@ -286,5 +286,6 @@ function removeTree(dir: string) {
   } catch {
     // Gone already, or not ours to change: the removal says which.
   }
-  rmSync(dir, { recursive: true, force: true })
+  // What the app just ended may still write its last file.
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
