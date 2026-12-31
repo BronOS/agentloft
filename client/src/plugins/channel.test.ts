@@ -585,6 +585,9 @@ function pages() {
     second,
     pane: document.querySelector<HTMLElement>('.pane')!,
     term: document.querySelector('textarea')!,
+    /** The person presses in the first page, which says so. */
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+    press: () => port.postMessage({ t: 'acted' }),
     /** What the window makes of a message the page posts now, once the keys had the time to go back. */
     async says(data: string) {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
@@ -660,8 +663,37 @@ describe('a click this window hears of a moment after the page', () => {
       const p = pages()
       if (to === 'pane') giveStandInFocus(p.pane)
       else giveFrameFocus(p.second)
+      p.press()
       expect(await p.says('open')).toBe(true)
       expect(document.activeElement).toBe(p.first)
+      p.end()
+    })
+
+    it('so is one that began before the keys went, and ended after', async () => {
+      const p = pages()
+      p.press()
+      await later(20)
+      giveFrameFocus(p.second)
+      await later(100)
+      expect(await p.says('open')).toBe(true)
+      expect(document.activeElement).toBe(p.first)
+      p.end()
+    })
+
+    it.each(['pane', 'second'] as const)('what the page says by itself is none, while the person types where the keys went from it, a file’s %s', async (to) => {
+      const p = pages()
+      // A double click: its file is asked for, and gets the keys.
+      for (const data of ['open', 'open to keep']) {
+        p.press()
+        expect(await p.says(data)).toBe(true)
+      }
+      if (to === 'pane') giveStandInFocus(p.pane)
+      giveFrameFocus(p.second)
+      // This window hears of no key typed there; the browser speaks of an act all the same.
+      for (const data of ['dirs', 'and again']) {
+        expect(await p.says(data)).toBe(false)
+        expect(document.activeElement).toBe(p.second)
+      }
       p.end()
     })
   })

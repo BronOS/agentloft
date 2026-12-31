@@ -473,6 +473,21 @@ describe('what ends a press that crossed', () => {
     expect(crossed(frame, performance.now())).toBe(false)
   })
 
+  it('a finger that went down in this window before the keys went, and is lifted after, ends it', () => {
+    term.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+    giveStandInFocus(pane)
+    term.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }))
+    expect(crossed(frame, performance.now())).toBe(false)
+  })
+
+  it('a button let go of over this window, pressed in the page, ends nothing', () => {
+    term.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    term.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+    giveStandInFocus(pane)
+    pane.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+    expect(crossed(frame, performance.now())).toBe(true)
+  })
+
   it('a key let go of in this window, pressed in the page, ends nothing', () => {
     giveStandInFocus(pane)
     pane.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))

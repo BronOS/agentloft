@@ -121,7 +121,7 @@ const CROSSED_MS = 500
 const BACK_MS = 50
 
 /**
- * The person pressed in this page (the caller has the browser's word that they pressed) just as this window moved the keys
+ * The person pressed in this page (the caller has its word for it, and the browser's that they pressed) just as this window moved the keys
  * from it to another, or to what stands in for one: an opened file gets them a moment after it was asked for. The press is the
  * later wish, so the keys go back, once. Whether it was so.
  *
@@ -426,9 +426,10 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
    * in 27.2, 2026-12-30: neither the button nor the key going up renews its word or prolongs it): another engine may not. */
   const onAct = (e: Event) => {
     still = { at: (here = performance.now()), quiet: false }
-    // What the browser speaks of from now on is this one. Not a key let go of, which may have been pressed in a page, nor a press on
-    // that page's own frame: Chrome tells this window of one while the frame is not laid out in its process yet.
-    if ((e.type === 'pointerdown' && e.target !== taken?.from) || e.type === 'keydown') taken = null
+    // What the browser speaks of from now on is this one: a finger acts as it is lifted. Not what is let go of here and was pressed in
+    // a page, nor a press on that page's own frame: Chrome tells this window of one while the frame is not laid out in its process yet.
+    const presses = e.type === 'pointerdown' || (e.type === 'pointerup' && down)
+    if ((presses && e.target !== taken?.from) || e.type === 'keydown') taken = null
   }
   const ACTS = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']
   const onPressed = (e: AnimationEvent) => {

@@ -382,6 +382,8 @@ export interface Inbox {
  * had the keys before. In WebKit that one came up to 111 ms late on a Mac with little to do, and 257 ms on a busy one
  * (2026-12-27). A press no word comes for is rare: a page tells of no key that is no act by itself. */
 const PRESS_LATE_MS = 500
+/** For how long after the first message that a press brought another one may be of the same press. */
+const SAME_PRESS_MS = 50
 /** How soon after an act was used up the page's own process knows it too. */
 const USED_MS = 40
 /** How often to look whether it came. */
@@ -437,6 +439,9 @@ export function openChannel(o: ChannelOptions): Channel {
   let closed = false
   /** Until when the files that the person is choosing may come without another question. */
   let picking = -Infinity
+  /** Until when what the page sends is for a press it told of. What it sends by itself is never one that crossed with the keys: the
+   * browser may speak of a key typed where they went. */
+  let answers = -Infinity
   /** What the page sent after a press that this window does not know of yet: it waits for that, in order. */
   let held: { all: Heard[]; timer: number } | null = null
   let hear: ((...a: Heard) => void) | null = null
@@ -488,7 +493,9 @@ export function openChannel(o: ChannelOptions): Channel {
       // A gesture is the person's activation with this page's frame focused: the window stays active for seconds after a
       // click anywhere in it, and only a click in the page counts for the page. A link and a picture have a stricter rule,
       // below.
-      const here = focused() || ((msg.t === 'acted' || msg.t === 'msg') && known(at))
+      if (msg.t === 'acted') answers = Infinity
+      const here = focused() || ((msg.t === 'acted' || (msg.t === 'msg' && at <= answers)) && known(at))
+      if (msg.t === 'msg') answers = Math.min(answers, at + SAME_PRESS_MS)
       const active = here && gesture(o.activation)
       if (msg.t === 'acted') {
         // Counted now, while the browser still says it.

@@ -255,7 +255,8 @@ A project plugin with a backend, in the left panel. It uses `ctx.files`, which g
   for one click, and past that it asks. The plugin hears nothing of the file or of what opened it. The second half of
   a double click opens the same file, and so uses up no click: a browser may tell of fewer presses than there were.
   A press in a page just as the window moves the keys from it to an opened file is that page's still, and the keys go
-  back to it: for half a second, once, with the browser's word of the press and the pointer over the page. So it is while
+  back to it: for half a second, once, with the page's and the browser's word of the press and the pointer over the page. What the
+  page sends by itself is no press: the browser may speak of a key typed in the file. So it is while
   the file's own page is not drawn yet and its pane has the keys in its place. A page that has them again by itself is not
   given them once more: the row that was pressed would lose them. All of it ends as soon as the person presses or types in
   the window itself, or the window gives the keys to a terminal or anything else of its own.
