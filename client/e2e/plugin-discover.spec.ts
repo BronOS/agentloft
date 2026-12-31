@@ -52,11 +52,14 @@ test('Check now lists what the index has by now; when it cannot be read, the lis
   await expect(page.getByRole('heading', { level: 1, name: 'Test provider' })).toBeVisible()
 })
 
-test('an update that the index lists is said, shows what is new, and is installed', async ({ context, page }) => {
-  const version = (v: string) => (dir: string) => {
+function version(v: string) {
+  return (dir: string) => {
     const path = join(dir, 'plugin.json')
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), version: v }, null, 2))
   }
+}
+
+test('an update that the index lists is said, shows what is new, and is installed', async ({ context, page }) => {
   const repo = gitPlugin(outside, 'test.provider', 'v1.0.0', version('1.0.0'))
   const client = await daemon.trusted()
   const { stage } = await client.call('plugin.stage', { source: { kind: 'git', url: repo, tag: 'v1.0.0' } })
