@@ -11,8 +11,9 @@ import { addressOf, hostName, loadFailure, nameFor, NO_ANSWER, parseLink, partit
 import { guardDownloads, type DownloadDeps } from './downloads.ts'
 import { EVENTS, FIRST_RUN_ORIGIN } from './ipc.ts'
 import { mayGoForGood } from './leaving.ts'
-import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type SshSpec, type Wrong } from './ssh.ts'
+import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type Has, type SshSpec, type Wrong } from './ssh.ts'
 import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
+import type { Offer } from './update.ts'
 import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
 
 export type Project = Extract<WindowKind, { kind: 'project' }>
@@ -40,6 +41,10 @@ export interface RemoteDeps {
   /** The same for each of these, before their windows go. False: the person goes back to the text of one. `drafts`: what the
    * pages stored goes too, so a text with a draft there is asked about as well. */
   mayGo: (pages: number[], drafts?: boolean, gave?: (id: number) => void) => Promise<boolean>
+  /** The update this app can bring to a server, from what that said of itself. */
+  offer: (has: Has | null, spec: SshSpec) => Offer | null
+  /** Whether a server's release is older than this app. */
+  older: (release: string | null) => boolean
   /** Something the list of daemons shows has changed. */
   changed: () => void
   newClient: (origin: string, daemon: string, client: { id: string; name: string }) => void
@@ -318,6 +323,30 @@ export function remotes(d: RemoteDeps) {
     }
   }
 
+  /** Brings this app's version to a server, whose windows go on meanwhile. Null, or what went wrong. */
+  async function update(origin: string, ask: Ask, installer: Installer): Promise<Wrong | null> {
+    if (busy.size) return { text: 'Something else is still under way. Try again in a moment.' }
+    busy.add(origin)
+    trying = new AbortController()
+    try {
+      const r = await d.tunnels.update(origin, { ask, signal: trying.signal, installer })
+      if ('text' in r) return r
+      show(origin, undefined)
+      return null
+    } finally {
+      trying = null
+      busy.delete(origin)
+      watch()
+      d.changed()
+    }
+  }
+
+  /** The update for a server, while it is connected. */
+  const offer = (k: Known): Offer | null => (k.ssh && d.tunnels.isUp(k.origin) ? d.offer(d.tunnels.has(k.origin), k.ssh) : null)
+
+  /** Every known server, for the question whether to update it. */
+  const servers = () => d.known.all().flatMap((k) => (k.ssh ? [{ origin: k.origin, window: seen(k.origin).length > 0, up: d.tunnels.isUp(k.origin), offer: offer(k) }] : []))
+
   /** A tunnel went up or down. */
   function tunnel(origin: string, up: boolean): void {
     listen(origin, true)
@@ -418,9 +447,10 @@ export function remotes(d: RemoteDeps) {
 
   const row = (k: Known, current: string | undefined): DaemonRow => {
     const s = states.get(k.origin)
-    const version = !s || s.state !== 'answering' || s.protocol === PROTOCOL_VERSION ? null : s.protocol < PROTOCOL_VERSION ? 'older' : 'newer'
+    const spoken = !s || s.state !== 'answering' || s.protocol === PROTOCOL_VERSION ? null : s.protocol < PROTOCOL_VERSION ? 'older' : 'newer'
+    const version = spoken ?? (s?.state === 'answering' && d.older(d.tunnels.has(k.origin)?.release ?? null) ? 'older' : null)
     const state = d.tunnels.state(k.origin)?.kind === 'asks' ? 'asks' : (s?.state ?? 'away')
-    return { id: k.origin, name: k.name, url: addressOf(k), state, needs: s?.needs ?? 0, projects: s?.projects ?? 0, current: k.origin === current, version }
+    return { id: k.origin, name: k.name, url: addressOf(k), state, needs: s?.needs ?? 0, projects: s?.projects ?? 0, current: k.origin === current, version, update: offer(k) }
   }
 
   /** Every known server's connection, from the app's start on. */
@@ -428,5 +458,5 @@ export function remotes(d: RemoteDeps) {
     for (const k of d.known.all()) if (k.ssh) d.tunnels.start(k.origin, k.ssh, k.install)
   }
 
-  return { watchLoad, report, show, watch, start, connect, connectSsh, reconnect, cancel, tunnel, forget, seen, rows: (current?: string) => d.known.all().map((k) => row(k, current)) }
+  return { watchLoad, report, show, watch, start, connect, connectSsh, reconnect, update, servers, cancel, tunnel, forget, seen, rows: (current?: string) => d.known.all().map((k) => row(k, current)) }
 }

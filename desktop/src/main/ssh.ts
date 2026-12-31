@@ -88,20 +88,24 @@ export function labelOf(to: string): string {
 const NEEDS = 1
 
 /** The server's own command, the same for everyone. It finds `aloft` there (over SSH the PATH is often only the
- * system's) and runs the server's end. Where there is none, or one too old for this app, it says what the server is and
- * waits: a line with a package's size and sum, and the package after it, or the end. It unpacks that, lets it install
- * itself, and goes on as the server's end. In single quotes for whatever shell the account has, so it holds none, and no
- * `!` or `\`. */
-export function remoteCommand(link: boolean): string {
+ * system's), says which release that is and what the server is, and runs the server's end. Where there is none, or one too
+ * old for this app, it says what the server is and waits: a line with a package's size and sum, and the package after it,
+ * or the end. It unpacks that, lets it install itself, and goes on as the server's end. `update`: the person wants the
+ * app's version there, so it waits for a package whatever the one there can do; that one only says which installation it
+ * is. In single quotes for whatever shell the account has, so it holds none, and no `!` or `\`. */
+export function remoteCommand(link: boolean, update = false): string {
   const end = `tunnel --needs ${NEEDS}${link ? ' --link' : ''}`
   const script = [
     // Nothing of a password in a trace, or in the environment of what runs here, whatever the login set.
     'set +a +x; unset p',
     'D="${XDG_DATA_HOME:-$HOME/.local/share}/agentloft"; S=missing',
     'export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"',
-    `for a in "$D/bin/aloft" "$HOME/Library/Application Support/agentloft/bin/aloft" "$(command -v aloft)" "$HOME/.local/bin/aloft" /usr/local/bin/aloft /opt/homebrew/bin/aloft; do if [ -x "$a" ]; then "$a" ${end}; c=$?; [ $c = 2 ] || exit $c; S=old; break; fi; done`,
     'L=$(getconf GNU_LIBC_VERSION 2>/dev/null); I=none; if [ -d /run/systemd/system ]; then I=systemd; fi',
-    'echo "aloftTunnel $S $(uname -s) $(uname -m) ${L:-none} $I"',
+    'M="$(uname -s) $(uname -m) ${L:-none} $I"',
+    // A release has its version beside its programs, and `bin/aloft` is a link into it.
+    'v() { V=$(cat "$(dirname "$(readlink -f "$a")")/VERSION" 2>/dev/null); echo "aloftTunnel has ${V:-none} $M"; }',
+    `for a in "$D/bin/aloft" "$HOME/Library/Application Support/agentloft/bin/aloft" "$(command -v aloft)" "$HOME/.local/bin/aloft" /usr/local/bin/aloft /opt/homebrew/bin/aloft; do if [ -x "$a" ]; then v; "$a" ${end}${update ? ' </dev/null' : ''}; c=$?; ${update ? '[ $c = 0 ] || ' : ''}[ $c = 2 ] || exit $c; S=old; break; fi; done`,
+    'echo "aloftTunnel $S $M"',
     'read -r n h || exit 0; [ -n "$h" ] || exit 0',
     'umask 077; T="$D/versions/.new.$$"; x() { rm -rf "$T"; }; trap x EXIT; trap "exit 1" HUP INT TERM PIPE',
     'f() { x; echo "aloftTunnel failed $1 $(echo "$2" | tail -n 1)"; exit 1; }',
@@ -119,16 +123,15 @@ export function remoteCommand(link: boolean): string {
     // Or with the password the person types, a line for each try; an empty line is a no. It is never an argument.
     'Q=ask; until [ "$(k)" = Linger=yes ]; do command -v sudo >/dev/null || break; echo "aloftTunnel sudo $Q $U"; IFS= read -r p || exit 1; [ -n "$p" ] || break; E=$({ printf %s "$p"; echo; } | LC_ALL=C sudo -k -S -p "" loginctl enable-linger "$U" 2>&1) && break; p=; case "$E" in *linger*|*sudoers*|*"not allowed"*|*"may not"*|*afraid*|*" tty"*) break ;; esac; Q=again; done',
     'echo "aloftTunnel stays $(k) $U"',
-    `x; "$a" ${end}`,
+    `x; v; "$a" ${end}`,
   ]
   return `sh -c '${script.join('; ')}'`
 }
 
 export type Platform = 'linux-x86_64' | 'linux-aarch64'
 
-/** What a server without a usable agentloft says of itself. `old`: it has one, too old for this app. */
-export interface Bare {
-  old: boolean
+/** What a server says of itself. */
+export interface Machine {
   system: string
   machine: string
   /** Its C library, as `[2, 35]`; null for another kind. */
@@ -136,13 +139,29 @@ export interface Bare {
   systemd: boolean
 }
 
+/** A server without a usable agentloft. `old`: it has one, too old for this app, or one the person has updated. */
+export interface Bare extends Machine {
+  old: boolean
+  /** Which release that is, when it is one. */
+  release?: string
+}
+
+/** What a server says of the agentloft it has. `release`: `0.12.1-1a2b3c4d5e6f`; null for one that is no release. */
+export interface Has extends Machine {
+  release: string | null
+}
+
 /** A line of the server's while it installs, or null: a login script's, or the server's end's own. */
-export type Told = { kind: 'bare'; bare: Bare } | { kind: 'copied' } | { kind: 'sudo'; again: boolean; user: string } | { kind: 'stays'; stays: boolean; user: string } | { kind: 'failed'; at: 'copy' | 'sum' | 'install'; why: string }
+export type Told = { kind: 'has'; has: Has } | { kind: 'bare'; bare: Bare } | { kind: 'copied' } | { kind: 'sudo'; again: boolean; user: string } | { kind: 'stays'; stays: boolean; user: string } | { kind: 'failed'; at: 'copy' | 'sum' | 'install'; why: string }
 
 export function readTold(line: string): Told | null {
   const l = line.trim()
-  const b = /^aloftTunnel (missing|old) (\S+) (\S+) (?:none|glibc (\d+)\.(\d+)\S*) (systemd|none)$/.exec(l)
-  if (b) return { kind: 'bare', bare: { old: b[1] === 'old', system: b[2]!, machine: b[3]!, glibc: b[4] ? [Number(b[4]), Number(b[5])] : null, systemd: b[6] === 'systemd' } }
+  const b = /^aloftTunnel (missing|old|has ([0-9][\w.+-]{0,63}|none)) (\S+) (\S+) (?:none|glibc (\d+)\.(\d+)\S*) (systemd|none)$/.exec(l)
+  if (b) {
+    const on: Machine = { system: b[3]!, machine: b[4]!, glibc: b[5] ? [Number(b[5]), Number(b[6])] : null, systemd: b[7] === 'systemd' }
+    if (b[2]) return { kind: 'has', has: { release: b[2] === 'none' ? null : b[2], ...on } }
+    return { kind: 'bare', bare: { old: b[1] === 'old', ...on } }
+  }
   if (l === 'aloftTunnel copied') return { kind: 'copied' }
   const q = /^aloftTunnel sudo (ask|again) (.*)$/.exec(l)
   if (q) return { kind: 'sudo', again: q[1] === 'again', user: plain(q[2]!) }
@@ -190,8 +209,8 @@ function common(spec: SshSpec, config: string | undefined): string[] {
 }
 
 /** `ssh`'s arguments for the tunnel. What the person's config says stands, except what would stop this command from
- * being the connection's one owner. */
-export function sshArgs(spec: SshSpec, o: { socket: string; remote: number; link: boolean; config?: string | undefined }): string[] {
+ * being the connection's one owner. `update`: a connection beside the tunnel, which only brings a new version. */
+export function sshArgs(spec: SshSpec, o: { socket: string; remote: number; link: boolean; update?: boolean; config?: string | undefined }): string[] {
   const set = {
     BatchMode: 'no',
     LogLevel: 'ERROR',
@@ -205,7 +224,8 @@ export function sshArgs(spec: SshSpec, o: { socket: string; remote: number; link
     SessionType: 'default',
     StdinNull: 'no',
     ForkAfterAuthentication: 'no',
-    ClearAllForwardings: 'no',
+    // The tunnel may hold what the person's config opens for this server already.
+    ClearAllForwardings: o.update ? 'yes' : 'no',
     PermitLocalCommand: 'no',
     ForwardAgent: 'no',
     ForwardX11: 'no',
@@ -218,11 +238,10 @@ export function sshArgs(spec: SshSpec, o: { socket: string; remote: number; link
     ...Object.entries(set).flatMap(([k, v]) => ['-o', `${k}=${v}`]),
     // `%` begins one of ssh's own tokens in a file's name.
     ...(spec.auth === 'key' ? ['-i', homePath(spec.key!).replaceAll('%', '%%')] : []),
-    '-L',
-    `${o.socket}:127.0.0.1:${o.remote}`,
+    ...(o.update ? [] : ['-L', `${o.socket}:127.0.0.1:${o.remote}`]),
     '--',
     spec.to,
-    remoteCommand(o.link),
+    remoteCommand(o.link, o.update),
   ]
 }
 
@@ -319,8 +338,9 @@ export type Question =
   | { kind: 'confirm'; text: string }
   /** Nothing to answer: touch your security key. */
   | { kind: 'notice'; text: string }
-  /** The app's own: whether to install agentloft there, or a newer one. */
-  | { kind: 'install'; host: string; old: boolean }
+  /** The app's own: whether to install agentloft there, or a newer one. `works`: the one there works with this app, so it
+   * may wait. `was` and `comes`: which version is there, and which the app brings, when both are known. */
+  | { kind: 'install'; host: string; old: boolean; works?: boolean; was?: string; comes?: string }
   /** The app's own: the password with which `sudo` there lets agentloft stay after logout. */
   | { kind: 'sudo'; host: string; user: string }
 

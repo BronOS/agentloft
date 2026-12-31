@@ -1,7 +1,7 @@
 // The app's own page. The first start: where agentloft runs, how it starts, and the steps as main reports them. Later,
 // by the address's part after #: `connect` (another computer's daemon, over SSH or by its link), `reconnect` (one over SSH
-// that a window waits for), `install` (one here), `daemons`
-// (the list). Main does the work (the first-run preload), opens the project window, and closes this one then.
+// that a window waits for), `update` (a new version on one over SSH), `install` (one here), `daemons` (the list). Main does
+// the work (the first-run preload), opens the project window, and closes this one then.
 
 const bridge = window.agentloftFirstRun
 const mac = bridge?.platform === 'mac'
@@ -37,9 +37,17 @@ function show(id, focus = true) {
 
 /** What the window was opened for; null is the first start. */
 let page = null
+/** `update` was opened from the list, which it goes back to. */
+let fromList = false
 function route() {
   const asked = location.hash.slice(1)
-  page = ['connect', 'reconnect', 'install', 'daemons'].includes(asked) ? asked : null
+  fromList = page === 'daemons'
+  page = ['connect', 'reconnect', 'update', 'install', 'daemons'].includes(asked) ? asked : null
+  if (page === 'update') {
+    installing = null
+    agreed = null
+    return void update()
+  }
   const install = page === 'install'
   $('how-title').textContent = install ? `Install the daemon on ${mac ? 'this Mac' : 'this computer'}` : 'How should agentloft start?'
   $('how-lede').textContent = install
@@ -180,8 +188,46 @@ async function reconnect() {
   await attempt(`Connecting to ${HOST(spec.to)}…`, () => bridge.reconnect())
 }
 
+/** agentloft on a server over SSH, updated: the question first, then the steps. The window there goes on meanwhile. */
+let trying = false
+/** The server's name. */
+let host = null
+async function update() {
+  if (installing) installing.over = false
+  setRows([], STEPS)
+  $('progress-title').textContent = 'Updating agentloft'
+  $('progress-note').textContent = ''
+  $('progress-back').textContent = 'Cancel'
+  $('progress-back').hidden = false
+  show('progress')
+  trying = true
+  host = await bridge.updating().catch(() => null)
+  if (host) $('progress-title').textContent = `Updating agentloft on ${host}`
+  const w = await bridge.update().catch(() => ({ text: 'The app could not update it.' }))
+  trying = false
+  $('progress-note').textContent = ''
+  // Done: main closes this page, unless it says that agentloft stops at logout.
+  if (!w) return
+  if (w.cancelled) return leaveUpdate()
+  // One that came to its steps says it there.
+  if (w.step) return
+  $('failed-title').textContent = 'agentloft was not updated'
+  $('failed-text').textContent = [w.text, w.command].filter(Boolean).join(' ')
+  $('show-log').hidden = true
+  $('failed').hidden = false
+  $('progress-back').textContent = 'Close'
+}
+function leaveUpdate() {
+  if (page !== 'update') return
+  installing = null
+  agreed = null
+  if (fromList) location.hash = 'daemons'
+  else void bridge.close()
+}
+
 // ── what ssh asks ──
 
+const RESTARTS = 'It restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.'
 const NOT_KEPT = 'ssh asks for it. agentloft does not keep it.'
 const ASKS = {
   hostKey: (q) => ({ title: `Is this ${q.host}?`, text: 'This computer has not connected to it before. Its key is:', yes: 'Connect', note: 'ssh remembers your answer, so it asks once.' }),
@@ -191,9 +237,11 @@ const ASKS = {
   confirm: (q) => ({ title: 'ssh asks', text: q.text, yes: 'Yes' }),
   notice: (q) => ({ title: 'ssh waits for you', text: q.text }),
   install: (q) =>
-    q.old
-      ? { title: `Update agentloft on ${q.host}?`, text: 'It is older than this app, so the two cannot work together.\n\nIt restarts there: programs running in its tabs stop. Your tabs come back, and agents resume.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.', yes: 'Update' }
-      : { title: `${q.host} has no agentloft`, text: `Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on ${q.host}.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.`, yes: 'Install' },
+    q.works
+      ? { title: `Update agentloft on ${q.host}?`, text: `It has version ${q.was}, and this app brings ${q.comes}.\n\n${RESTARTS}`, yes: 'Update', no: 'Later' }
+      : q.old
+        ? { title: `Update agentloft on ${q.host}?`, text: `It is older than this app, so the two cannot work together.\n\n${RESTARTS}`, yes: 'Update' }
+        : { title: `${q.host} has no agentloft`, text: `Install it there? It goes into your home folder and starts by itself. Your terminals and agents then run on ${q.host}.\n\nIt keeps running after you disconnect; if that needs an administrator, sudo is used for that one setting.`, yes: 'Install' },
 }
 /** Try again on an install's steps is a yes to the same question. */
 let agreed = null
@@ -228,6 +276,7 @@ bridge?.onQuestion((said) => {
   $('ask-help').textContent = a.help ?? a.note ?? ''
   $('ask-yes').textContent = a.yes ?? ''
   $('ask-yes').hidden = !a.yes
+  $('ask-no').textContent = a.no ?? 'Cancel'
   $('ask').showModal()
   // Whether it is the right server is worth a look first: Enter alone does not say yes.
   if (a.label) $('ask-value').focus()
@@ -278,6 +327,7 @@ $('sudo-no').addEventListener('click', () => {
 })
 $('ask-form').addEventListener('submit', (e) => {
   e.preventDefault()
+  if (asking?.q.works) $('progress-note').textContent = `Connecting to ${asking.q.host}…`
   if (asking) answer(['hostKey', 'confirm', 'install'].includes(asking.q.kind) ? 'yes' : $('ask-value').value)
 })
 $('ask-no').addEventListener('click', () => (asking?.q.kind === 'notice' ? void bridge.cancelConnect() : answer(null)))
@@ -310,12 +360,13 @@ function draw(rows) {
       const t = document.createElement('span')
       t.className = 't'
       const small = document.createElement('small')
-      small.textContent = [d.id === 'here' ? '' : d.url, STATES[d.state]].filter(Boolean).join(' · ')
+      small.textContent = [d.id === 'here' ? '' : d.url, STATES[d.state], d.update ? `version ${d.update.was}, older than this app` : ''].filter(Boolean).join(' · ')
       t.append(d.name, document.createElement('br'), small)
       li.append(t)
       if (d.state === 'none') li.append(act('Install…', () => void (location.hash = 'install')))
       else if (d.state === 'notAllowed') li.append(act('Connect…', () => void (location.hash = 'connect')))
       else li.append(act('Open', () => bridge.openDaemon(d.id)))
+      if (d.update) li.append(act('Update…', () => bridge.updateDaemon(d.id)))
       if (d.id !== 'here') li.append(act('Remove', () => bridge.forgetDaemon(d.id), true))
       return li
     }),
@@ -427,6 +478,11 @@ $('how').addEventListener('submit', (e) => {
   begin()
 })
 $('again').addEventListener('click', () => {
+  if (page === 'update') {
+    // The yes is given already.
+    agreed = `true ${host}`
+    return void update()
+  }
   if (!installing) return begin()
   agreed = `${installing.old} ${installing.host}`
   $('failed').hidden = true
@@ -505,15 +561,16 @@ function installed(w, stops = null) {
   $('failed-text').textContent = [w.text, w.command].filter(Boolean).join(' ')
   $('show-log').hidden = true
   $('failed').hidden = false
-  $('progress-back').textContent = 'Back'
+  $('progress-back').textContent = page === 'update' ? 'Close' : 'Back'
 }
 function leaveInstall() {
+  if (page === 'update') return leaveUpdate()
   installing = null
   agreed = null
   tried = null
   show('connect')
 }
-$('progress-back').addEventListener('click', () => (installing.over ? leaveInstall() : void bridge.cancelConnect()))
+$('progress-back').addEventListener('click', () => ((page === 'update' ? trying : !installing.over) ? void bridge.cancelConnect() : leaveInstall()))
 $('progress-open').addEventListener('click', () => void bridge.close())
 bridge?.onInstalling(onInstalling)
 $('show-log').addEventListener('click', (e) => {

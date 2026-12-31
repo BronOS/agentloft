@@ -3,7 +3,7 @@
 
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -445,6 +445,66 @@ test('an older agentloft is updated after a warning, and one that stops at logou
     await box(app)
     await expect.poll(() => app.windows().some((w) => w.url().startsWith(APP))).toBe(false)
   } finally {
+    await app.close().catch(() => {})
+    await s.done()
+    sb.done()
+  }
+})
+
+test('a server on an older version is asked about once, over its window, and updated by hand from the list', async () => {
+  test.skip(!linuxHere || elsewhere, 'needs Linux with systemd, and no agentloft of its own')
+  const sb = sandbox()
+  const s = await server(sb, true)
+  const p = standIn(s, sb)
+  standIns(s, sb)
+  p.up()
+  // As an install leaves it there, and this app as the release that comes.
+  const own = join(s.sb.home, '.local/share/agentloft')
+  mkdirSync(join(own, 'versions/0.0.9-old'), { recursive: true })
+  renameSync(join(own, 'bin/aloft'), join(own, 'versions/0.0.9-old/aloft'))
+  writeFileSync(join(own, 'versions/0.0.9-old/VERSION'), '0.0.9-old\n')
+  symlinkSync('../versions/0.0.9-old/aloft', join(own, 'bin/aloft'))
+  const release = join(sb.dir, 'release')
+  mkdirSync(release)
+  symlinkSync(BIN.daemon, join(release, 'agentloft-daemon'))
+  symlinkSync(BIN.aloft, join(release, 'aloft'))
+  writeFileSync(join(release, 'VERSION'), '0.1.0-test\n')
+  Object.assign(sb.env, { AGENTLOFT_DAEMON: join(release, 'agentloft-daemon'), AGENTLOFT_ALOFT: join(release, 'aloft') })
+  const app = await launch(sb)
+  const asks = () => app.windows().some((w) => w.url().endsWith('#update'))
+  try {
+    const page = await form(app)
+    await page.getByRole('textbox', { name: 'Server' }).fill('box')
+    await go(page)
+    const win = await box(app)
+    let mine = await windowAt(app, `${APP}index.html#update`)
+    let ask = mine.getByRole('dialog', { name: 'Update agentloft on box?' })
+    await expect(ask).toContainText('It has version 0.0.9, and this app brings 0.1.0.')
+    await expect(ask).toContainText('programs running in its tabs stop')
+    await shot(mine, 'update-newer')
+    // The click closes its own window.
+    await ask.getByRole('button', { name: 'Later' }).click().catch(() => {})
+    await expect.poll(asks).toBe(false)
+    expect(p.installing(), 'a no changes nothing').toBe(false)
+
+    await win.goto(`${new URL(win.url()).origin}/settings/daemons`)
+    const row = win.locator('.dev-row').filter({ hasText: 'version 0.0.9, older than this app' })
+    await row.getByRole('button', { name: /^Update/ }).click()
+    mine = await windowAt(app, `${APP}index.html#update`)
+    ask = mine.getByRole('dialog', { name: 'Update agentloft on box?' })
+    // Its package is not here: the server's own goes on, and so does its window.
+    renameSync(p.tar, `${p.tar}.away`)
+    await ask.getByRole('button', { name: 'Update' }).click()
+    await expect(mine.getByRole('alert')).toContainText('The download failed')
+    await expect(row).toBeVisible()
+    renameSync(`${p.tar}.away`, p.tar)
+    await mine.getByRole('button', { name: 'Try again' }).click().catch(() => {})
+    await expect.poll(asks, { timeout: 15_000 }).toBe(false)
+    expect(readFileSync(join(s.sb.dir, 'installing'), 'utf8')).toBe('service install --restart\n')
+    await expect(win.getByRole('button', { name: /^Update/ })).toHaveCount(0)
+    await expect(win.locator('.dev-row').filter({ hasText: 'box · over SSH · connected' })).toBeVisible()
+  } finally {
+    rmSync(`${p.tar}.away`, { force: true })
     await app.close().catch(() => {})
     await s.done()
     sb.done()

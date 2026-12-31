@@ -28,7 +28,8 @@ quit, and the first run.
 - `ssh.ts` and `tunnels.ts` (in `src/main/`): a daemon over SSH (ADR 0049). The first is what `ssh` is told and what it says,
   as plain functions; the second runs it, asks through the app's page and connects again. Under test `ssh` reads
   `AGENTLOFT_SSH_CONFIG` in place of the person's own config; `e2e/ssh.spec.ts` needs OpenSSH's `sshd`.
-- `installing.ts` and `packages.ts`: installing agentloft on a server through that connection (ADR 0051). Unpackaged, the
+- `installing.ts` and `packages.ts`: installing agentloft on a server through that connection (ADR 0051), and updating it
+  there (ADR 0080; `update.ts` decides which server is asked about, and when). Unpackaged, the
   packages are in `target/dist` (`scripts/build-release`), or where `AGENTLOFT_PACKAGES` says.
 - `src/preload/`: `preload.ts` is the bridge of a window on this computer's daemon, `remote.ts` the smaller one of a
   window elsewhere (`sdk/src/bridge.ts`), `shared.ts` what both have; `first-run.ts` the app's own page's verbs.

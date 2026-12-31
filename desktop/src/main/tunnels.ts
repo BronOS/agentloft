@@ -16,7 +16,7 @@ import { connect as dial, createServer, type Server, type Socket } from 'node:ne
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Package } from './packages.ts'
-import { anotherOne, CANCELLED, hostOf, installWrong, lookupArgs, parseQuestion, readSaid, readTold, saidWrong, sshArgs, sshWrong, whoFrom, type Bare, type Question, type SshSpec, type Wrong } from './ssh.ts'
+import { anotherOne, CANCELLED, hostOf, installWrong, lookupArgs, parseQuestion, readSaid, readTold, saidWrong, sshArgs, sshWrong, whoFrom, type Bare, type Has, type Question, type SshSpec, type Wrong } from './ssh.ts'
 
 /** The daemon's port when nothing else is known; the server's end says the real one. */
 const USUAL_PORT = 7433
@@ -35,8 +35,8 @@ export type Ask = (q: Question, again: boolean, gone: AbortSignal) => Promise<st
 
 /** Installs agentloft on a server that has none, or too old a one, through the connection being made. */
 export interface Installer {
-  /** Asks the person and gets the package; null when they say no. */
-  offer: (bare: Bare, gone: AbortSignal) => Promise<Package | Wrong | null>
+  /** Asks the person and gets the package; null when they say no. `current`: an update that has nothing to bring. */
+  offer: (bare: Bare, gone: AbortSignal) => Promise<Package | Wrong | 'current' | null>
   copying: (sent: number, of: number) => void
   /** All of it is there, and is being unpacked and started. */
   copied: () => void
@@ -82,6 +82,8 @@ interface Tunnel {
   run: object | null
   timer: ReturnType<typeof setTimeout> | null
   tries: number
+  /** What the server last said of its agentloft. */
+  has: Has | null
 }
 
 interface Up {
@@ -208,6 +210,8 @@ function doorAt(port: number): Door {
 
 export function tunnels(d: TunnelDeps) {
   const all = new Map<string, Tunnel>()
+  /** Connections that bring an update, beside their tunnels. */
+  const updates = new Set<Attempt>()
   const retryMs = d.retryMs ?? RETRY_MS
 
   function set(origin: string, t: Tunnel, state: TunnelState): void {
@@ -216,13 +220,16 @@ export function tunnels(d: TunnelDeps) {
     if (all.get(origin) === t) d.changed(origin, state.kind === 'up')
   }
 
-  /** Runs `ssh` once. `ask` null: nobody is there, so its first question ends it. */
-  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; said: Answers; installer?: Installer | undefined }): Attempt {
+  /** Runs `ssh` once. `ask` null: nobody is there, so its first question ends it. `update`: it carries no tunnel, and
+   * brings a new version to the agentloft that runs there. */
+  function attempt(t: Tunnel, o: { link: boolean; ask: Ask | null; said: Answers; installer?: Installer | undefined; update?: boolean }): Attempt {
     let child: ChildProcess | null = null
     let server: Server | null = null
     let stopped = false
     let asked = false
     let bare: Bare | null = null
+    /** What runs there now, as it says itself before an update. */
+    let before: Up | null = null
     let sent = false
     /** The server has all of the package. */
     let whole = false
@@ -279,6 +286,7 @@ export function tunnels(d: TunnelDeps) {
         if (!o.installer) return giveUp(saidWrong(b.old ? 'old' : 'missing', spec))
         const p = await o.installer.offer(b, gone.signal)
         if (stopped) return
+        if (p === 'current') return done(before ?? saidWrong('old', spec))
         if (p === null || 'text' in p) return giveUp(p ?? CANCELLED)
         sent = true
         const stall = () => whole || wait(d.stallMs ?? STALL_MS)
@@ -356,7 +364,7 @@ export function tunnels(d: TunnelDeps) {
         const socket = join(dir, 's')
         await new Promise<void>((ok, fail) => server!.once('error', fail).listen(socket, ok))
         if (stopped) return clean()
-        const c = spawn(d.ssh, sshArgs(spec, { socket: through(), remote, link: o.link, config: d.config }), {
+        const c = spawn(d.ssh, sshArgs(spec, { socket: through(), remote, link: o.link, update: o.update === true, config: d.config }), {
           // A session of its own: no terminal it could ask on.
           detached: true,
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -373,6 +381,12 @@ export function tunnels(d: TunnelDeps) {
           out = lines.pop()!
           for (const line of lines) {
             const said = readSaid(`${line}\n`)
+            if (said && o.update && !sent && !('error' in said)) {
+              // Never onto another one than this app knows.
+              if (t.install !== undefined && said.install !== t.install) return giveUp(anotherOne(spec))
+              before = said
+              continue
+            }
             // While it installs, the server's end answers only after that.
             if (said && (!sent || whole)) {
               heard = true
@@ -382,8 +396,9 @@ export function tunnels(d: TunnelDeps) {
               return done(said)
             }
             const told = readTold(line)
+            if (told?.kind === 'has') t.has = told.has
             // Each only where it belongs: a login script prints what it likes.
-            if (told?.kind === 'bare' && !bare) void install(told.bare, c.stdin!)
+            if (told?.kind === 'bare' && !bare) void install({ ...told.bare, ...(told.bare.old && t.has?.release ? { release: t.has.release } : {}) }, c.stdin!)
             if (!sent || !told) continue
             if (told.kind === 'failed') return giveUp(installWrong(told.at, told.why, spec))
             if (told.kind === 'copied' && given) {
@@ -519,6 +534,7 @@ export function tunnels(d: TunnelDeps) {
       run: null,
       timer: null,
       tries: 0,
+      has: old?.has ?? null,
     }
     all.set(origin, t)
     return t
@@ -527,6 +543,8 @@ export function tunnels(d: TunnelDeps) {
   return {
     state: (origin: string): TunnelState | null => all.get(origin)?.state ?? null,
     isUp: (origin: string): boolean => all.get(origin)?.state.kind === 'up',
+    /** What the server said of its agentloft when it was last connected. */
+    has: (origin: string): Has | null => all.get(origin)?.has ?? null,
 
     /** Keeps a known server's connection from now on. */
     start(origin: string, spec: SshSpec, install?: string): void {
@@ -545,6 +563,22 @@ export function tunnels(d: TunnelDeps) {
         // The person hears why where they clicked; the window goes on waiting for them.
         set(origin, t, { kind: 'asks', why: '', was: t.was })
       }
+      return r
+    },
+
+    /** Brings the app's version to a server it is connected to, once the person said so. Over a connection of its own: the
+     * tunnel goes on whatever comes of it, and carries the new one too. */
+    async update(origin: string, o: { ask: Ask; signal: AbortSignal; installer: Installer }): Promise<Up | Wrong> {
+      const t = all.get(origin)
+      if (!t || o.signal.aborted) return CANCELLED
+      const a = attempt(t, { link: false, ask: o.ask, said: { password: undefined, known: new Map() }, installer: o.installer, update: true })
+      updates.add(a)
+      o.signal.addEventListener('abort', a.stop)
+      const r = await a.ready
+      o.signal.removeEventListener('abort', a.stop)
+      a.stop()
+      await a.ended
+      updates.delete(a)
       return r
     },
 
@@ -578,6 +612,7 @@ export function tunnels(d: TunnelDeps) {
     },
 
     stopAll(): void {
+      for (const a of updates) a.stop()
       for (const t of all.values()) {
         t.door.close()
         void halt(t)

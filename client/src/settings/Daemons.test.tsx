@@ -12,6 +12,7 @@ const row = (d: Partial<DaemonRow>): DaemonRow => ({ id: 'https://example.com', 
 it('says how each daemon is', () => {
   expect(daemonLine(row({}))).toBe('https://example.com · connected · 1 project')
   expect(daemonLine(row({ state: 'away', version: 'older' }))).toBe('https://example.com · not answering · older than this app')
+  expect(daemonLine(row({ version: 'older', update: { was: '0.12.1', comes: '0.13.0' } }))).toBe('https://example.com · connected · 1 project · version 0.12.1, older than this app')
   expect(daemonLine(row({ state: 'notAllowed' }))).toBe('https://example.com · does not allow this app any more')
   expect(daemonLine(row({ id: 'here', projects: 2 }))).toBe('running · 2 projects')
   expect(daemonLine(row({ id: 'here', state: 'none' }))).toBe('No daemon installed')
@@ -24,6 +25,7 @@ it('opens, installs, connects and removes through the app, and follows its list'
     onDaemons: (cb: (r: DaemonRow[]) => void) => (told.push(cb), () => {}),
     openDaemon: vi.fn(async () => {}),
     forgetDaemon: vi.fn(async () => {}),
+    updateDaemon: vi.fn(async () => {}),
     appPage: vi.fn(async () => {}),
   }
   render(<Daemons app={app as unknown as AppWindow} />)
@@ -34,6 +36,12 @@ it('opens, installs, connects and removes through the app, and follows its list'
   expect(screen.queryByRole('button', { name: 'Remove This computer' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Install…' }))
   expect(app.appPage).toHaveBeenLastCalledWith('install')
+
+  expect(screen.queryByRole('button', { name: /^Update/ }), 'one that is only older').toBeNull()
+  act(() => told[0]!([row({ version: 'older', update: { was: '0.12.1', comes: '0.13.0' } }), row({ id: 'https://c.example', name: 'shed', version: 'older' })]))
+  expect(screen.getAllByRole('button', { name: /^Update/ })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Update studio' }))
+  expect(app.updateDaemon).toHaveBeenCalledWith('https://example.com')
 
   act(() => told[0]!([row({ state: 'notAllowed' }), row({ id: 'https://b.example', name: 'attic', current: true })]))
   const items = screen.getAllByRole('listitem')

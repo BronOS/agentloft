@@ -1,6 +1,7 @@
 # 0051. An install lives in `versions/`, and travels over the one SSH connection
 
-Status: accepted (2026-12-24, Step 3.6; Oleg). Builds on ADRs 0049 (SSH) and 0050 (releases).
+Status: accepted (2026-12-24, Step 3.6; Oleg). Builds on ADRs 0049 (SSH) and 0050 (releases). ADR 0080 changes when an
+update is offered.
 
 ## Context
 Somebody who has only the desktop app needs a daemon here and, later, on a server. The service ran the daemon from

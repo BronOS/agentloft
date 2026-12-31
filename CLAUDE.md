@@ -362,6 +362,8 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
   an agent only at its empty prompt, else only by the person's own click (same tests, `client/src/terminal/quote.test.ts`).
 - The server's install command is run by a real `sh` against a stand-in package and leaves nothing half done
   (`desktop/test/install.test.ts`); no test installs a service or runs `loginctl` on this machine.
+- A server's agentloft is replaced only by a newer version, after the person's yes, and over a connection beside the tunnel, which stays
+  up whatever comes of it (ADR 0080; `desktop/test/update.test.ts`, `a server says which release it has…`, `desktop/test/install.test.ts`).
 - A tunnel's name passes only at loopback, and is never here (`a_tunnel_s_name_passes_at_loopback_only`).
 - A change of the network settings cuts only the connections older than it (`daemon/tests/network.rs`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's

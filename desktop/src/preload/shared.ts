@@ -66,6 +66,7 @@ export const appWindow = {
   onDaemons: listen('agentloft:daemons'),
   openDaemon: (id: unknown) => call('openDaemon', id, navigator.userActivation.isActive),
   forgetDaemon: (id: unknown) => call('forgetDaemon', id, navigator.userActivation.isActive),
+  updateDaemon: (id: unknown) => call('updateDaemon', id, navigator.userActivation.isActive),
   appPage: (page: unknown) => call('appPage', page, navigator.userActivation.isActive),
   onLeaving: (save: (drafts: boolean) => Promise<unknown>) => {
     // An older page says nothing of an only copy.

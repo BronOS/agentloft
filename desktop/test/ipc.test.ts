@@ -140,6 +140,14 @@ test('arguments must have the exact shape', () => {
   assert.equal(argsOf('nope', []), null)
 })
 
+test('an update is asked for by the daemon’s address, with whether a click is behind it', () => {
+  assert.deepEqual(argsOf('updateDaemon', ['http://box.localhost:21500', true]), ['http://box.localhost:21500', true])
+  for (const bad of [[], ['http://box.localhost:21500'], ['box', true], ['http://box.localhost:21500', 1]]) assert.equal(argsOf('updateDaemon', bad), null)
+  assert.equal(argsOf('appPage', ['update', true]), null, 'only main opens that page')
+  assert.deepEqual(argsOf('update', []), [])
+  assert.equal(argsOf('update', ['http://box.localhost:21500']), null, 'main knows which')
+})
+
 test('serve refuses before the handler runs', async () => {
   const handlers = new Map<string, (...a: unknown[]) => Promise<unknown>>()
   const ipc = { handle: (ch: string, fn: (...a: unknown[]) => Promise<unknown>) => void handlers.set(ch, fn) }

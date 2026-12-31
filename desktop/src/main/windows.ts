@@ -21,7 +21,10 @@ import { watchPresses } from './presses.ts'
  * signs in with. */
 export type WindowKind =
   | { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle; remote?: string; hidden?: boolean; link?: string }
-  | { kind: 'firstRun'; page?: AppPage }
+  | { kind: 'firstRun'; page?: OwnPage }
+
+/** The app's own pages: those a window may open, and the one that updates a server, which main opens. */
+export type OwnPage = AppPage | 'update'
 
 /** The one origin a project window belongs to. */
 /** The local daemon's origin, as a URL writes it: port 80 is left out. */
