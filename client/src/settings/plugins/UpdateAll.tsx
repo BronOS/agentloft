@@ -1,13 +1,14 @@
 // Update all: the plugins with an update in one dialog, each with its versions and what it newly asks for, then one button.
 // What a plugin newly asks for is never folded; at the end the same list says which were updated, and why one was not.
 
+import { bridge } from '@agentloft/sdk/bridge.ts'
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import { ArmedButton } from '../../ui/armed.tsx'
 import { Dialog } from '../../ui/dialog.tsx'
 import { PluginIcon, systemConfirm, type Confirm } from './Approve.tsx'
 import { PermList } from './Permissions.tsx'
 import type { PluginApi, PluginInfo } from './shapes.ts'
-import { asks, UpdateRound, type Step, type UpdateRow } from './updateAll.ts'
+import { asks, UpdateRound, type Step, type System, type UpdateRow } from './updateAll.ts'
 import './plugins.css'
 
 interface Props {
@@ -15,7 +16,12 @@ interface Props {
   api: PluginApi
   onClose: () => void
   confirm?: Confirm
+  system?: System | null
 }
+
+/** One system question for all; null in a browser, and in an app older than the page, which asks about each. */
+const systemUpdates: System | null =
+  bridge?.seeUpdate && bridge.confirmUpdates && bridge.approveUpdate ? { see: bridge.seeUpdate, ask: bridge.confirmUpdates, approve: bridge.approveUpdate } : null
 
 const count = (n: number) => `${n} ${n === 1 ? 'plugin' : 'plugins'}`
 const names = (rows: readonly UpdateRow[]) => new Intl.ListFormat('en').format(rows.map((r) => r.name))
@@ -25,6 +31,7 @@ export function summary(rows: readonly UpdateRow[], step: Step): string {
   const at = (...a: UpdateRow['at'][]) => rows.filter((r) => a.includes(r.at))
   const [updated, not] = [at('updated'), at('not', 'cannot')]
   if (step === 'reading') return 'Reading what is new in each…'
+  if (step === 'asking') return 'Your computer asks you first…'
   if (step === 'updating') {
     const [now] = at('updating')
     return now ? `Updating ${now.name}…` : 'Updating…'
@@ -43,26 +50,26 @@ export function summary(rows: readonly UpdateRow[], step: Step): string {
     .join(' ')
 }
 
-export function UpdateAll({ plugins, api, onClose, confirm = systemConfirm }: Props): ReactNode {
+export function UpdateAll({ plugins, api, onClose, confirm = systemConfirm, system = systemUpdates }: Props): ReactNode {
   const [round, setRound] = useState<UpdateRound | null>(null)
   // The plugins as they were when it was asked for: an update takes its plugin out of the page's list.
-  const asked = useRef({ plugins, api, confirm })
+  const asked = useRef({ plugins, api, confirm, system })
   useEffect(() => {
-    const { plugins: all, api: to, confirm: ask } = asked.current
-    const r = new UpdateRound(to, all, ask)
+    const r = new UpdateRound(asked.current.api, asked.current.plugins, asked.current.confirm, asked.current.system)
     setRound(r)
     void r.read()
     return () => r.leave()
   }, [])
-  return round ? <Shown round={round} system={confirm !== null} onClose={onClose} /> : null
+  return round ? <Shown round={round} asksAgain={system ? 'once' : confirm ? 'each' : null} onClose={onClose} /> : null
 }
 
 /** Closed as Esc closes it, so the browser gives the focus back. */
 const close = (e: MouseEvent<HTMLButtonElement>) => e.currentTarget.closest('dialog')?.close()
 
-function Shown({ round, system, onClose }: { round: UpdateRound; system: boolean; onClose: () => void }): ReactNode {
+function Shown({ round, asksAgain, onClose }: { round: UpdateRound; asksAgain: 'once' | 'each' | null; onClose: () => void }): ReactNode {
   const rows = useSyncExternalStore(round.subscribe, round.shown)
   const { step } = round
+  const busy = step === 'asking' || step === 'updating'
   const last = useRef<HTMLButtonElement>(null)
   // The pressed button is gone at the end: the keyboard goes on from the one in its place.
   useEffect(() => {
@@ -78,7 +85,7 @@ function Shown({ round, system, onClose }: { round: UpdateRound; system: boolean
   return (
     <Dialog
       open
-      held={step === 'updating'}
+      held={busy}
       onClose={closed}
       title={step === 'done' ? 'Plugin updates' : `Update ${count(n)}?`}
       width={560}
@@ -89,7 +96,7 @@ function Shown({ round, system, onClose }: { round: UpdateRound; system: boolean
           </button>
         ) : (
           <>
-            <button type="button" disabled={step === 'updating'} onClick={close}>
+            <button type="button" disabled={busy} onClick={close}>
               Not now
             </button>
             {/* A new button once everything is read, so its second starts when there is something to read. */}
@@ -108,7 +115,8 @@ function Shown({ round, system, onClose }: { round: UpdateRound; system: boolean
       </ul>
       {step === 'done' ? null : (
         <p className="al-help up-help">
-          {system ? 'Until you update, each keeps running as it is, and its data stays. Your computer asks once more about each of them.' : 'Until you update, each keeps running as it is, and its data stays.'}
+          Until you update, each keeps running as it is, and its data stays.
+          {asksAgain === 'once' ? ' Your computer asks once more before anything is updated.' : asksAgain ? ' Your computer asks once more about each of them.' : ''}
         </p>
       )}
     </Dialog>

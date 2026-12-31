@@ -126,7 +126,7 @@ one-time link). No caller is anonymous.
   trusted device; other owner devices may only narrow (remove, reset to localhost). That guards against mistakes: a
   client that may open a terminal is the owner (ADR 0047). A desktop window signs in
   as the trusted device but widens only after the system's own dialog in the app (ADR 0023); the same dialog stands
-  before approving a plugin's install, saving a setting that grants, and making a plugin visible to guests (ADRs
+  before approving a plugin's install (once for all plugins of one Update all, ADR 0081), saving a setting that grants, and making a plugin visible to guests (ADRs
   0027, 0030, 0031). Approvals (links, trash,
   offers), plugin tab toggles and guest invites may come from any owner device, a browser included (ADR 0010). So
   may the approval of a plugin from git or the index; a linked folder only from the trusted device or the local

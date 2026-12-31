@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { fakeApi, PERMS, plugin, staged } from './fixtures.ts'
 import type { PluginApi, Staged } from './shapes.ts'
 import { UpdateAll } from './UpdateAll.tsx'
-import { KEEP, KEEP_MS, UpdateRound } from './updateAll.ts'
+import { KEEP, KEEP_MS, UpdateRound, type System } from './updateAll.ts'
 
 beforeAll(() => {
   // happy-dom has no modal dialogs.
@@ -79,7 +79,7 @@ describe('a round of updates', () => {
     expect(d.open.size).toBe(0)
   })
 
-  it('in the desktop app the system is asked about each stage, and a no is no for that one alone', async () => {
+  it('in a desktop app older than the page the system is asked about each stage, and a no is no for that one alone', async () => {
     const d = daemon()
     const asked: unknown[] = []
     const r = new UpdateRound(d.api, some('a', 'b'), async (what) => {
@@ -95,6 +95,40 @@ describe('a round of updates', () => {
     ])
     expect(d.did('approve')).toEqual([{ stage: 'b-1', approval: 'yes-b' }])
     expect(r.rows.map((x) => [x.at, x.why])).toEqual([['not', 'You did not allow it.'], ['updated', undefined]])
+    expect(d.open.size).toBe(0)
+  })
+
+  it('in the desktop app one question covers them all, then each stage gets its own approval', async () => {
+    const d = daemon()
+    const did: unknown[] = []
+    const answers = [false, true]
+    const system: System = {
+      see: async (stage) => stage !== 'b-1',
+      ask: async (all) => (did.push(['ask', ...all.map((x) => x.stage)]), answers.shift()!),
+      approve: async (one) => (did.push(one), `yes-${one.stage}`),
+    }
+    const r = new UpdateRound(d.api, some('a', 'b', 'c'), () => Promise.reject(new Error('asked about one')), system)
+    await r.read()
+    expect(r.rows.map((x) => x.at)).toEqual(['ready', 'cannot', 'ready'])
+    await r.run()
+    // A no: nothing is updated, and the dialog is as it was.
+    expect(r.step).toBe('ready')
+    expect(d.did('approve')).toEqual([])
+    await r.run()
+    expect(did).toEqual([['ask', 'a-1', 'c-1'], ['ask', 'a-1', 'c-1'], { stage: 'a-1', manifestHash: 'hash-a' }, { stage: 'c-1', manifestHash: 'hash-c' }])
+    expect(d.did('approve')).toEqual([{ stage: 'a-1', approval: 'yes-a-1' }, { stage: 'c-1', approval: 'yes-c-1' }])
+    expect(d.open.size).toBe(0)
+  })
+
+  it('a question that cannot be asked updates nothing, and says why', async () => {
+    const d = daemon()
+    const r = new UpdateRound(d.api, some('a', 'b'), null, { see: async () => true, ask: () => refuse('agentloft is not connected'), approve: async () => 'x' })
+    await r.read()
+    await r.run()
+    expect(r.step).toBe('done')
+    expect(r.rows.map((x) => x.why)).toEqual(['agentloft is not connected', 'agentloft is not connected'])
+    expect(d.did('approve')).toEqual([])
+    r.leave()
     expect(d.open.size).toBe(0)
   })
 
@@ -118,7 +152,7 @@ describe('a round of updates', () => {
   it('a stage the daemon will have let go by now is fetched again', async () => {
     let now = 0
     const d = daemon()
-    const r = new UpdateRound(d.api, some('a', 'b'), null, () => now)
+    const r = new UpdateRound(d.api, some('a', 'b'), null, null, () => now)
     await r.read()
     now = KEEP_MS
     await r.run()

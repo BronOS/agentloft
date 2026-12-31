@@ -113,7 +113,7 @@ test('with no daemon here: connect with a link, nothing installed, and the windo
     await expect.poll(byScript, { timeout: 15_000, intervals: [1000] }).toMatch(/takes a click or a key/)
     // The smaller bridge.
     const verbs = await win.evaluate(() => Object.keys((window as unknown as { agentloft: object }).agentloft))
-    for (const v of ['ticket', 'confirmWiden', 'chooseFolder', 'loginItem', 'setLoginItem']) expect(verbs).not.toContain(v)
+    for (const v of ['ticket', 'confirmWiden', 'seeUpdate', 'confirmUpdates', 'approveUpdate', 'chooseFolder', 'loginItem', 'setLoginItem']) expect(verbs).not.toContain(v)
 
     // The computer's name before the project's, and in the menu.
     const computer = JSON.parse(readFileSync(daemonsFile(sb), 'utf8'))[0].name as string

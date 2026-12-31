@@ -105,6 +105,67 @@ function pluginWords(what: Exclude<Approve, { kind: 'pair' | 'invite' | 'folder'
   }
 }
 
+/** A question's words. */
+export interface Words {
+  message: string
+  detail: string
+}
+
+/** How much one question about several updates shows. macOS wraps its text at some 40 characters or later. */
+const ROW = 40
+export const MAX_ROWS = 24
+
+const lines = (all: readonly string[]): number => all.reduce((n, l) => n + Math.max(1, Math.ceil(l.length / ROW)), 0)
+
+const versions = (s: Staged): string => `${clean(s.plugin.name, 'this plugin')} ${clean(s.installed?.version ?? '', '?', 32)} to ${clean(s.plugin.version, '?', 32)}`
+
+/** One update's lines: every permission it newly asks for, whole, or its versions alone when there is none. */
+function updateLines(s: Staged): string[] {
+  if (!s.permissions.length) return [`• ${versions(s)}`]
+  return [`${versions(s)} may now also:`, ...s.permissions.map((p) => `• ${permissionLine(p, Infinity)}`)]
+}
+
+const from = (s: Staged['source']): string | null => ('url' in s ? s.url : null)
+
+/** Whether an update may share a question with others: a newer version from the plugin's own repository, with nothing to
+ * choose, and short enough to be shown whole. Any other has its own question. */
+export function fitsTogether(s: Staged): boolean {
+  if (!s.installed || s.downgrade || s.oldData || s.takes?.length) return false
+  if (from(s.source) === null || from(s.source) !== from(s.installed.source)) return false
+  return lines(updateLines(s)) <= MAX_ROWS
+}
+
+/** The questions for all plugins of one "Update all", from what the daemon says of each: as many as it takes to hide
+ * nothing. Null when one of them does not belong in it. */
+export function updateWords(all: readonly Staged[]): Words[] | null {
+  if (!all.length || !all.every(fitsTogether)) return null
+  const parts: Staged[][] = []
+  let used = Infinity
+  for (const s of [...all.filter((x) => x.permissions.length), ...all.filter((x) => !x.permissions.length)]) {
+    const n = lines(updateLines(s))
+    if (used + n > MAX_ROWS) {
+      parts.push([])
+      used = 0
+    }
+    parts.at(-1)!.push(s)
+    used += n
+  }
+  return parts.map((part, i) => {
+    const more = part.filter((s) => s.permissions.length).map((s) => `${updateLines(s).join('\n')}\n\n`)
+    const none = part.filter((s) => !s.permissions.length).flatMap(updateLines)
+    const plugins = part.length === 1 ? '1 plugin' : `${part.length} plugins`
+    const step = parts.length > 1 ? ` (question ${i + 1} of ${parts.length})` : ''
+    return {
+      message: `Allow agentloft to update ${plugins}?${step}`,
+      detail:
+        more.join('') +
+        (none.length ? `${none.length === 1 ? 'This one asks' : 'These ask'} for nothing new:\n${none.join('\n')}\n\n` : '') +
+        (parts.length > 1 ? 'Nothing is updated before you allow each question. ' : '') +
+        'Allow it only if you just chose to update your plugins.',
+    }
+  })
+}
+
 /** What main itself holds for the project an invite or a folder names: its name and its tabs' titles. */
 export interface ProjectSeen {
   name: string

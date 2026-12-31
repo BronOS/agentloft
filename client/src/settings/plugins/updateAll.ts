@@ -1,5 +1,6 @@
-// Update all: what is new in each plugin is read first (staged, as one update is), then the person says yes once and each is
-// updated by its own approval. One that cannot be read, is not allowed or fails stops no other.
+// Update all: what is new in each plugin is read first (staged, as one update is), then the person says yes once (in the desktop
+// app once more, to the system: ADR 0081) and each is updated by its own approval. One that cannot be read, is not allowed or
+// fails stops no other.
 
 import { why } from '../../context.ts'
 import type { Confirm } from './Approve.tsx'
@@ -19,7 +20,14 @@ export interface UpdateRow {
   why?: string
 }
 
-export type Step = 'reading' | 'ready' | 'updating' | 'done'
+export type Step = 'reading' | 'ready' | 'asking' | 'updating' | 'done'
+
+/** The desktop app's one question for all of them: it reads each for itself, asks once, then gives each its approval. */
+export interface System {
+  see(stage: string): Promise<boolean>
+  ask(all: { stage: string; manifestHash: string }[]): Promise<boolean>
+  approve(one: { stage: string; manifestHash: string }): Promise<string>
+}
 
 /** How many are fetched at once, and how many stay staged until the yes. The daemon keeps eight stages in all, ten minutes each: the
  * rest, and one kept too long, are fetched again when their turn comes, and must be what the person saw. */
@@ -30,12 +38,12 @@ export const KEEP_MS = 8 * 60_000
 /** Whether it newly asks for something. */
 export const asks = (r: UpdateRow): boolean => (r.staged?.permissions.length ?? 0) > 0
 
-const commit = (s: Staged) => ('commit' in s.source ? s.source.commit : null)
+const same = (s: Staged) => JSON.stringify({ ...s, stage: '' })
+const named = (s: Staged) => ({ stage: s.stage, manifestHash: s.manifestHash })
 
-/** Whether a plugin fetched again is the one the person was shown: its code, its manifest, and what it is new against. */
-export function sameUpdate(a: Staged, b: Staged): boolean {
-  return a.plugin.id === b.plugin.id && a.manifestHash === b.manifestHash && commit(a) === commit(b) && a.installed?.version === b.installed?.version && !b.downgrade && !b.oldData
-}
+/** Whether a plugin fetched again is the one the person was shown: its commit, its manifest, what it is new against. The desktop
+ * app compares the same way, and takes one that differs for an attack. */
+export const sameUpdate = (a: Staged, b: Staged): boolean => same(a) === same(b)
 
 export class UpdateRound {
   rows: readonly UpdateRow[]
@@ -45,11 +53,14 @@ export class UpdateRound {
   private readonly heard = new Set<() => void>()
   private readonly api: PluginApi
   private readonly confirm: Confirm
+  private readonly system: System | null
   private readonly now: () => number
 
-  constructor(api: PluginApi, plugins: readonly PluginInfo[], confirm: Confirm, now: () => number = Date.now) {
+  /** `confirm`: an older desktop app's question about each; not used with `system`. */
+  constructor(api: PluginApi, plugins: readonly PluginInfo[], confirm: Confirm, system: System | null = null, now: () => number = Date.now) {
     this.api = api
     this.confirm = confirm
+    this.system = system
     this.now = now
     this.rows = plugins.flatMap((p) => (p.update ? [{ id: p.id, name: p.name, icon: p.icon, was: p.version, next: p.update.version, at: 'reading' as const }] : []))
   }
@@ -93,7 +104,9 @@ export class UpdateRound {
       const staged = await this.stage(id)
       if (this.gone) return this.drop(staged)
       const next = staged.plugin.version
-      if (staged.downgrade || staged.oldData) {
+      const alone = staged.downgrade || staged.oldData !== undefined || (this.system !== null && !(await this.seen(staged)))
+      if (this.gone) return this.drop(staged)
+      if (alone) {
         // A question of its own, which one yes for all cannot answer.
         this.drop(staged)
         change = { at: 'cannot', next, why: 'It has a question for you first. Use its own Update… button.' }
@@ -112,12 +125,39 @@ export class UpdateRound {
     this.show([...all.filter(asks), ...all.filter((r) => !asks(r))])
   }
 
+  private async seen(staged: Staged): Promise<boolean> {
+    try {
+      return await this.system!.see(staged.stage)
+    } catch (e) {
+      this.drop(staged)
+      throw e
+    }
+  }
+
   /** The person's yes: each that could be read, one after the other. */
   async run(): Promise<void> {
     if (this.step !== 'ready') return
-    this.step = 'updating'
     const todo = this.rows.filter((r) => r.at === 'ready')
-    for (const r of todo) this.set(r.id, { at: 'waiting' })
+    const all = (change: Partial<UpdateRow>) => this.show(this.rows.map((r) => (r.at === 'ready' ? { ...r, ...change } : r)))
+    if (this.system) {
+      this.step = 'asking'
+      all({})
+      let yes: boolean
+      try {
+        yes = await this.system.ask(todo.map((r) => named(r.staged!)))
+      } catch (e) {
+        this.step = 'done'
+        return all({ at: 'not', why: why(e) })
+      }
+      if (this.gone) return
+      if (!yes) {
+        // As for one update: a no leaves the dialog as it was.
+        this.step = 'ready'
+        return all({})
+      }
+    }
+    this.step = 'updating'
+    all({ at: 'waiting' })
     for (const [i, r] of todo.entries()) {
       if (this.gone) return
       this.set(r.id, { at: 'updating' })
@@ -132,8 +172,10 @@ export class UpdateRound {
     try {
       staged = await this.take(id)
       if (!sameUpdate(seen, staged)) throw new Error('It changed after you looked at it. Check for updates again')
-      // As for one update: in the desktop app the system asks about each, in main's own words, and nothing is approved without it.
-      const approval = this.confirm ? await this.confirm({ kind: 'install', stage: staged.stage, manifestHash: staged.manifestHash }) : undefined
+      const approval = this.system
+        ? await this.system.approve(named(staged))
+        : // As for one update: the system asks, in main's own words, and nothing is approved without it.
+          this.confirm ? await this.confirm({ kind: 'install', stage: staged.stage, manifestHash: staged.manifestHash }) : undefined
       if (approval === null) {
         this.drop(staged)
         return { at: 'not', why: 'You did not allow it.' }

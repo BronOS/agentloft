@@ -5,6 +5,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, NetworkSettings, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { daemonId, parseReport, webOrigin } from './daemons.ts'
+import { MAX_SEEN, type Named } from './updates.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
 /** What a folder from the system's picker is for: a plugin to add, or a project to open. */
@@ -20,7 +21,7 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'seeUpdate', 'confirmUpdates', 'approveUpdate', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
  * or sign-in (docs/design/017-remote §7), and none of its files or apps. */
 export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report']
@@ -147,6 +148,13 @@ export function approveOf(v: unknown): Approve | null {
   return null
 }
 
+/** A stage and its manifest, as "Update all" names one. */
+function namedUpdate(v: unknown): Named | null {
+  if (!plainObject(v) || !exactKeys(v, ['stage', 'manifestHash'])) return null
+  const { stage, manifestHash } = v
+  return typeof stage === 'string' && STAGE.test(stage) && typeof manifestHash === 'string' && SHA256.test(manifestHash) ? { stage, manifestHash } : null
+}
+
 /** The arguments of `verb` when they have its exact shape, else null. */
 export function argsOf(verb: string, args: unknown[]): unknown[] | null {
   switch (verb) {
@@ -171,6 +179,17 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'confirmWiden': {
       const what = args.length === 1 ? approveOf(args[0]) : null
       return what ? [what] : null
+    }
+    case 'seeUpdate':
+      return args.length === 1 && typeof args[0] === 'string' && STAGE.test(args[0]) ? [args[0]] : null
+    case 'confirmUpdates': {
+      if (args.length !== 1 || !Array.isArray(args[0]) || !args[0].length || args[0].length > MAX_SEEN) return null
+      const all = args[0].map(namedUpdate)
+      return all.every((n) => n !== null) ? [all] : null
+    }
+    case 'approveUpdate': {
+      const one = args.length === 1 ? namedUpdate(args[0]) : null
+      return one ? [one] : null
     }
     case 'openProject':
       // The preload adds whether the person's click or key is behind it, then the tab to show, or null.

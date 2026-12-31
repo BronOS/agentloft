@@ -33,6 +33,7 @@ import { packages, type Packages } from './packages.ts'
 import { lastPress } from './presses.ts'
 import { openInSystem, reveal } from './shell.ts'
 import { outdated, replace, UPDATE } from './update.ts'
+import { updates, type Named } from './updates.ts'
 import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type Unload, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
@@ -157,12 +158,14 @@ function open(kind: WindowKind): BrowserWindow {
   w.webContents.on('did-navigate', () => {
     texts.gone(id)
     // Another page now: nothing said of the one before is about it.
+    together.forget(id)
     givenUp.delete(id)
     cameFrom.delete(id)
     changed()
   })
   w.webContents.on('render-process-gone', (_e, d) => {
     texts.gone(id)
+    together.forget(id)
     log.gone(`the page of window ${id}`, d.reason, d.exitCode)
   })
   w.webContents.on('console-message', (e) => log.said(id, e.message, e.frame?.parent === null))
@@ -188,6 +191,7 @@ function open(kind: WindowKind): BrowserWindow {
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
+    together.forget(id)
     texts.gone(id)
     givenUp.delete(id)
     cameFrom.delete(id)
@@ -749,6 +753,29 @@ async function pluginSeen(what: Extract<Approve, { kind: 'install' | 'settingsGr
 /** Windows with a confirmation open: one at a time each, so a page cannot stack them. */
 const confirming = new Set<number>()
 
+/** Asks `question`, unless this window has a question open already: then null. */
+async function oneAtATime<T>(e: IpcMainInvokeEvent, question: () => Promise<T>): Promise<T | null> {
+  if (!main) throw new Error('agentloft is not connected')
+  if (confirming.has(e.sender.id)) return null
+  confirming.add(e.sender.id)
+  try {
+    return await question()
+  } finally {
+    confirming.delete(e.sender.id)
+  }
+}
+
+function localShell(): NonNullable<typeof main>['client'] {
+  if (!main) throw new Error('agentloft is not connected')
+  return main.client
+}
+
+/** "Update all": one question for its plugins, and each window's yes (ADR 0081). */
+const together = updates({
+  staged: (stage) => localShell().call('plugin.staged', { stage }),
+  approve: async (what) => (await localShell().call('access.approve', { what })).approval,
+})
+
 /** The other computer's daemon the asking window is on. */
 function remoteOf(e: IpcMainInvokeEvent): string | undefined {
   const kind = wins.get(e.sender.id)?.kind
@@ -811,16 +838,11 @@ const handlers: Handlers = {
     if (!main) throw new Error('not connected')
     return (await main.client.call('access.windowTicket', {})).ticket
   },
-  confirmWiden: async (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => {
-    if (!main) throw new Error('agentloft is not connected')
-    if (confirming.has(e.sender.id)) return null
-    confirming.add(e.sender.id)
-    try {
-      return await widen(e, what)
-    } finally {
-      confirming.delete(e.sender.id)
-    }
-  },
+  confirmWiden: (e, ...[what]: [Parameters<typeof confirmWiden>[2]]) => oneAtATime(e, () => widen(e, what)),
+  seeUpdate: (e, ...[stage]: [string]) => together.see(e.sender.id, stage),
+  confirmUpdates: async (e, ...[named]: [Named[]]) =>
+    (await oneAtATime(e, () => together.ask(e.sender.id, named, (words) => ask(dialog, Windows.fromWebContents(e.sender), { ...words, yes: 'Allow', no: 'Don’t Allow' }, mac)))) ?? false,
+  approveUpdate: (e, ...[named]: [Named]) => together.approve(e.sender.id, named),
   openProject: async (e, ...[id, active, terminal]: [ProjectId, boolean, number | null]) => {
     if (!personAsked(e.sender.id, active)) throw new Error('a window opens only on a click or a key')
     const on = remoteOf(e)

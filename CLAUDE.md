@@ -266,6 +266,8 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
   grant is read (`a_plugin_is_refused_every_core_method`, `a_plugin_child_reaches_only_commands` in `router.rs`).
 - From a desktop window, every method that widens access needs that window's own approval, a plugin's approval,
   settings grant and guest visibility included (`every_widening_method_needs_an_approval_from_a_window`).
+- One system question may stand for all plugins of one Update all (ADR 0081): in main's words, with every new permission whole; its yes
+  is that window's, once for each update as it was shown, in that order, for five minutes (`desktop/test/updates.test.ts`).
 - A plugin method whose area is not built answers `unavailable`, never success
   (`a_method_over_a_port_not_built_never_succeeds`).
 - Deno's flags come from one function: no forbidden flag for any grants, and the net deny list is never shorter
