@@ -3,7 +3,7 @@
 // (never --client-dir). The owner signs in the way a person does: `aloft open --print` prints a one-time link, which
 // only this daemon's socket in the temp data folder can answer.
 
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -78,6 +78,23 @@ export function writeShims(root: string): string {
   writeFileSync(aloft, `#!/bin/sh\nexec '${join(BIN, 'aloft')}' "$@"\n`)
   chmodSync(aloft, 0o755)
   return shims
+}
+
+/** A computer with no agent on it: the shims without `claude` and `codex`, and the stand-in for the makers' installers
+ * (`testkit/stand-in-installer`), which puts the stand-in agent into HOME's `~/.local/bin`. Answers what the daemon is
+ * told of it; the address it asks in place of the maker's is the file `there`. */
+function withoutAgents(root: string, shims: string): NonNullable<PluginKnobs['installer']> {
+  for (const name of ['claude', 'codex']) {
+    rmSync(join(shims, name))
+    const found = spawnSync('/bin/sh', ['-c', `command -v ${name}`], { env: { PATH: `${shims}:${SYSTEM_PATH}` } })
+    if (found.status === 0) throw new Error(`${name} is on the test PATH of a computer that should have no agent`)
+  }
+  const program = join(root, 'installer')
+  writeFileSync(program, `#!/bin/sh\nexec '${join(ROOT, 'testkit', 'stand-in-installer', 'install.sh')}' "$1" '${STAND_IN}' '${join(root, 'stand-in')}' '${join(ROOT, 'bundled')}/agentloft.'"$1"/test/fixtures\n`)
+  chmodSync(program, 0o755)
+  const there = join(root, 'there')
+  writeFileSync(there, '')
+  return { program, url: `file://${there}`, pauseMs: 700 }
 }
 
 /** Fails unless `claude` and `codex` on `path` are the shims in `shims`: a test daemon never reaches the real CLIs. */
@@ -230,11 +247,14 @@ export type PluginKnobs = {
   sendsPerMinute?: number
   /** The data folder with this daemon's Trash (absolute); absent, it has none, and never the person's own. */
   trash?: string
+  /** What runs in place of the makers' installers, and the address asked in place of theirs. */
+  installer?: { program: string; url: string; pauseMs?: number }
 }
 
 /** `fakes`: folders of a test's own fake programs, put first on the daemon's PATH (before the shims). `keepStderr`: stderr
- * goes to a file, for the test to read, not to the runner's. */
-export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs; fakes?: string[]; keepStderr?: boolean } = {}): Promise<Daemon> {
+ * goes to a file, for the test to read, not to the runner's. `noAgents`: neither CLI is there; the stand-in for the makers'
+ * installers puts it there. */
+export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnobs; fakes?: string[]; keepStderr?: boolean; noAgents?: boolean } = {}): Promise<Daemon> {
   // Under /tmp, not the macOS temp folder: the socket path must stay short.
   if (!opts.dataDir) sweepStale()
   // The run's folder holds the data folder `d` and HOME side by side; a given data folder gets its HOME beside it.
@@ -249,6 +269,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
   // Never the runner's PATH, where the real `claude` and `codex` may be: a test's own fakes, the shims, the system's.
   const shims = writeShims(root)
   guardShims(`${shims}:${SYSTEM_PATH}`, shims)
+  const installer = opts.noAgents ? withoutAgents(root, shims) : undefined
   const path = [...(opts.fakes ?? []), shims, SYSTEM_PATH].join(':')
   const env: NodeJS.ProcessEnv = {
     PATH: path,
@@ -271,7 +292,7 @@ export async function startDaemon(opts: { dataDir?: string; plugins?: PluginKnob
       return to
     })
   }
-  const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...plugins })]
+  const extra = ['--plugin-test', JSON.stringify({ loginPath: path, ...(installer ? { installer } : {}), ...plugins })]
   const errFile = join(root, 'stderr.log')
   const start = async (at: number) => {
     if (!opts.keepStderr) return launch(env, at, extra, 'inherit')

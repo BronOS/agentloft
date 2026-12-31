@@ -2,7 +2,7 @@
 // current by `agents.changed`. A menu row names an entry's agent and model by their labels; its state says whether it
 // can start.
 
-import type { AgentInfo, Launch } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentInfo, AgentsListResult, Launch } from '@agentloft/sdk/protocol.gen.ts'
 import { useContext, useSyncExternalStore } from 'react'
 import { App } from '../context.ts'
 import type { Session } from '../session/session.ts'
@@ -11,6 +11,8 @@ type Client = NonNullable<Session['client']>
 
 class AgentList {
   agents: AgentInfo[] | null = null
+  /** The person said "Not now" to the question which agents they want on this computer. */
+  notNow = false
   #readers = new Set<() => void>()
   #off: (() => void) | null = null
   #session: Session
@@ -29,9 +31,11 @@ class AgentList {
   }
 
   get = (): AgentInfo[] | null => this.agents
+  getNotNow = (): boolean => this.notNow
 
-  #set(agents: AgentInfo[] | null) {
-    this.agents = agents
+  #set(list: AgentsListResult) {
+    this.agents = list.agents
+    this.notNow = list.notNow ?? false
     for (const cb of this.#readers) cb()
   }
 
@@ -41,9 +45,9 @@ class AgentList {
       offEvents?.()
       offEvents = null
       if (!c) return
-      offEvents = c.on('agents.changed', (d) => this.#set(d.agents))
+      offEvents = c.on('agents.changed', (d) => this.#set(d))
       this.#session.call('agents.list', {}).then(
-        (r) => this.#session.client === c && this.#set(r.agents),
+        (r) => this.#session.client === c && this.#set(r),
         () => {},
       )
     }
@@ -62,10 +66,21 @@ class AgentList {
 }
 
 const lists = new WeakMap<object, AgentList>()
-const NOBODY = { subscribe: () => () => {}, get: () => null }
+const NOBODY = { subscribe: () => () => {}, get: () => null, getNotNow: () => false }
 
 /** The daemon's agents, or null until they arrive (and for a guest, who may not ask). */
 export function useAgents(): AgentInfo[] | null {
+  const src = useList()
+  return useSyncExternalStore(src.subscribe, src.get)
+}
+
+/** Whether the question which agents the person wants is put off on this computer. */
+export function useNotNow(): boolean {
+  const src = useList()
+  return useSyncExternalStore(src.subscribe, src.getNotNow)
+}
+
+function useList() {
   // Outside the app (a part drawn on its own) there is no session to ask: nothing.
   const app = useContext(App)
   const may = !!app && app.model.settings !== null
@@ -74,8 +89,7 @@ export function useAgents(): AgentInfo[] | null {
     list = new AgentList(app.session)
     lists.set(app.session, list)
   }
-  const src = may && list ? list : NOBODY
-  return useSyncExternalStore(src.subscribe, src.get)
+  return may && list ? list : NOBODY
 }
 
 /** An agent entry's mark: its agent's own (Codex is X), or its initial until the agents are known. */

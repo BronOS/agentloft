@@ -154,6 +154,8 @@ export function noticeFor(n: NoticeInput): NoticeProps | null {
         actions: runAgain,
       }
     case 'exited': {
+      // An installer's tab says itself how it went, and what to do.
+      if (tab.install) return null
       // A failed resume's own notice names the code and offers the ways on: one notice, not two. A guest gets no
       // agent notes, so it keeps this one.
       if (owner && a?.why === 'resumeFailed') return null

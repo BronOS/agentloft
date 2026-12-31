@@ -8,6 +8,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { useApp, why } from '../context.ts'
 import { Dialog } from '../ui/dialog.tsx'
 import { copyText, KindMark, Notice } from '../ui/kit.tsx'
+import { ownersAlone } from '../main/tabs.ts'
 import { toast } from '../ui/toast.tsx'
 import { LocalLinkNotice } from './AllowClient.tsx'
 import { isLocalLink, useNetwork } from './network.ts'
@@ -41,7 +42,7 @@ export function InviteDialog({
   onClose: () => void
 }) {
   // No guest sees a file opened in a terminal program, invited to that tab or not.
-  const tabs = all.filter((t) => !t.file)
+  const tabs = all.filter((t) => !ownersAlone(t))
   const { session } = useApp()
   const [network] = useNetwork()
   const id = useId()

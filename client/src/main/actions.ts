@@ -36,7 +36,7 @@ import { focus, wentOn } from '../terminal/focus.ts'
 import { openedHere, viewportHint } from '../terminal/TerminalView.tsx'
 import type { PanelStore } from './panelStore.ts'
 import { itemOfKey, leafOfKey, sideOf } from './shown.ts'
-import { askValue, mayRunUnseen, asksBeforeClose, isLone } from './tabs.ts'
+import { askValue, mayRunUnseen, asksBeforeClose, isLone, ownersAlone } from './tabs.ts'
 
 export interface Actions {
   /** Opens a terminal in this window's project; its id, or null when it did not open (the person is told why). */
@@ -101,6 +101,8 @@ export interface Actions {
    * panel only when it was on show. */
   dock(key: string, to: Zone, before?: string | null): Promise<void>
   openProject(id: ProjectId, newWindow?: boolean): void
+  /** Shows a terminal this window's person had opened in another way than `open` (an installer's), as `open` shows its own. */
+  opened(terminal: number): void
   /** Shows a tab of any project: here when it is this window's project (or in a browser), else in its own window. */
   showTab(project: ProjectId, terminal: number): void
 }
@@ -162,11 +164,11 @@ function terminalsOf(l: Layout, item: LayoutItem): number[] {
 
 /**
  * Who no longer sees terminals moved out of the tab row: a guest sees the tab row only, and there no file opened in a
- * terminal program. The online guests of the project whose scope covers any of them; null when nobody is watching.
+ * terminal program, no installer and no sign-in. The online guests of the project whose scope covers any of them; null when nobody is watching.
  */
 export function lostSight(m: Model, project: ProjectId, terminals: readonly number[]): string | null {
-  const files = new Set((m.tabs[project] ?? []).filter((t) => t.file).map((t) => t.terminal))
-  const seen = terminals.filter((t) => !files.has(t))
+  const own = new Set((m.tabs[project] ?? []).filter(ownersAlone).map((t) => t.terminal))
+  const seen = terminals.filter((t) => !own.has(t))
   if (seen.length === 0) return null
   const names = (m.access?.guests ?? [])
     .filter((g) => g.online && g.project === project && (g.scope === 'all' || g.tabs.some((t) => seen.includes(t))))
@@ -216,7 +218,7 @@ function sentence(text: string): string {
 /** A failed call, as a sentence for the person. */
 /** Why an agent did not open, by the daemon's reason, and what the person can do about it. */
 const AGENT_REFUSALS: Record<string, string> = {
-  agentNotInstalled: 'The agent is not installed on this computer. Settings › Agents says how to install it.',
+  agentNotInstalled: 'The agent is not installed on this computer. Install it from the + menu or in Settings › Agents.',
   agentNotApproved: 'Its plugin is not approved yet: choose the agent in the + menu to review it.',
   agentOff: 'Its plugin is off in this project. Turn it on in Settings › Agents.',
   adapterFailed: 'Its plugin stopped working. Its page in Settings › Plugins has the log and Restart.',
@@ -567,6 +569,7 @@ export function createActions(d: ActionDeps): Actions {
       settle?.(rev)
       if (rev !== null && !inPanel) d.panels()?.show(key)
     },
+    opened: (terminal) => void opened(terminal),
     openProject: (id, newWindow = false) => d.openProject(id, newWindow),
     showTab: (project, terminal) => d.showTab(project, terminal),
   }

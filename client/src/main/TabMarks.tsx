@@ -28,7 +28,7 @@ export function TabMarks({ tab }: { tab: TabInfo }): ReactNode {
   return (
     <>
       {st ? <Status st={st.st} label={st.label} /> : null}
-      {tab.agent ? <AgentMark glyph={tab.agent.mark} /> : st ? null : <KindMark kind={tab.kind} />}
+      {tab.agent ? <AgentMark glyph={tab.agent.mark} /> : tab.install ? <Icon name="term" /> : st ? null : <KindMark kind={tab.kind} />}
       {/* Drawn only: the tab's own tooltip says it in words (TabRow's `tooltip`). */}
       {by ? (
         <span className="opened" title={by} aria-hidden="true">

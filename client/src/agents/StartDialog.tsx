@@ -1,5 +1,6 @@
 // "Agent and model…": one start with any agent, model and effort, without editing the New tab menu (or, ticked, adding
-// it there too). An agent that cannot start here says why, with its way out; "Default" leaves the choice to the
+// it there too). An agent that cannot start here says why, with its way out (one not on the computer is installed from
+// here, in the same words as everywhere); "Default" leaves the choice to the
 // agent's own settings, so nothing is passed.
 
 import type { AgentInfo, Launch, MenuEntry, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
@@ -9,6 +10,11 @@ import { useApp, why } from '../context.ts'
 import { useAgents } from '../main/agents.ts'
 import { navigate } from '../router.ts'
 import { effortsOf, STATE_WORDS } from './offers.ts'
+import { Maker, Plan } from './install/Plan.tsx'
+import { isMissing } from './install/state.ts'
+import { useInstall } from './install/useInstall.ts'
+import { useComputer } from './install/words.ts'
+import { ArmedButton } from '../ui/armed.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { Notice } from '../ui/kit.tsx'
 import { toast } from '../ui/toast.tsx'
@@ -32,12 +38,17 @@ export function StartDialog({
   const [modelId, setModelId] = useState(DEFAULT)
   const [effort, setEffort] = useState(DEFAULT)
   const [keep, setKeep] = useState(false)
+  const computer = useComputer()
+  const { install, show } = useInstall(project)
+  const [asking, setAsking] = useState(false)
   const list = agents ?? []
   const a = list.find((x) => x.id === picked) ?? list[0]
   const plugin = a ? model.plugins?.find((p) => p.id === a.plugin) : undefined
   // A plugin not installed yet (a bundled agent before its first start) is on everywhere once approved.
   const off = !!a && !!plugin && !plugin.on.includes(project.id)
-  const known = !!a && a.state !== 'notInstalled' && !off
+  const busy = a?.installing
+  const missing = !!a?.installer && !busy && isMissing(a)
+  const known = !!a && a.state !== 'notInstalled' && !off && !missing && !busy
   const models = known ? a.models : []
   const efforts = known ? effortsOf(a, modelId) : []
   const hasEffort = efforts.some((e) => e.id !== DEFAULT)
@@ -84,9 +95,26 @@ export function StartDialog({
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="al-primary" disabled={!known} onClick={start}>
-            {a?.state === 'notApproved' ? 'Start (asks first)…' : 'Start'}
-          </button>
+          {missing && a ? (
+            <ArmedButton
+              key={a.id}
+              disabled={asking || !computer}
+              onClick={() => {
+                setAsking(true)
+                void install([a]).then((done) => (done ? onClose() : setAsking(false)))
+              }}
+            >
+              Install {a.label}
+            </ArmedButton>
+          ) : busy && a ? (
+            <button type="button" className="al-primary" disabled={busy.terminal === undefined} onClick={() => (onClose(), show(a))}>
+              Show its tab
+            </button>
+          ) : (
+            <button type="button" className="al-primary" disabled={!known} onClick={start}>
+              {a?.state === 'notApproved' ? 'Start (asks first)…' : 'Start'}
+            </button>
+          )}
         </>
       }
     >
@@ -96,12 +124,22 @@ export function StartDialog({
           {list.map((x) => (
             <option key={x.id} value={x.id}>
               {x.label}
-              {STATE_WORDS[x.state] ? ` (${STATE_WORDS[x.state]})` : ''}
+              {wordsOf(x)}
             </option>
           ))}
         </select>
       </div>
-      {a?.state === 'notInstalled' ? (
+      {missing && a && computer ? (
+        <>
+          <p className="start-p">
+            {a.label} is not installed on {computer.the} yet. You can install it from here.
+          </p>
+          <Plan agent={a} computer={computer} />
+          <Maker agents={[a]} />
+        </>
+      ) : missing ? null : busy && a ? (
+        <p className="start-p">{busy.state === 'failed' ? `${a.label} was not installed. Its tab says why.` : `${a.label} is being installed.`}</p>
+      ) : a?.state === 'notInstalled' ? (
         <Notice
           tone="warn"
           quiet
@@ -128,6 +166,8 @@ export function StartDialog({
       ) : a?.state === 'notSignedIn' ? (
         <p className="al-help">{`${a.label} is not signed in: it asks you in its tab.`}</p>
       ) : null}
+      {missing || busy ? null : (
+      <>
       <div className="start-two">
         <div className="al-field">
           <label htmlFor={`${id}-m`}>Model</label>
@@ -164,6 +204,14 @@ export function StartDialog({
       <label className="check">
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Also add it to the New tab menu
       </label>
+      </>
+      )}
     </Dialog>
   )
+}
+
+/** What stands beside an agent's name in the list. */
+function wordsOf(a: AgentInfo): string {
+  const say = a.installing ? (a.installing.state === 'next' || a.installing.state === 'failed' ? 'not installed' : 'installing') : a.installer && isMissing(a) ? 'not installed' : STATE_WORDS[a.state]
+  return say ? ` (${say})` : ''
 }

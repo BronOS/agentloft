@@ -7,8 +7,8 @@
 import { keyOf, leafKey, neighbour, panes, topOf, topOfFile, topOfPage, topOfRoom, topOfView, type Side } from '@agentloft/sdk/layout.ts'
 import type { CommandHandlers, TabCommand } from '@agentloft/sdk/commands.ts'
 import type { Item, Leaf, Split } from '@agentloft/sdk/protocol.gen.ts'
-import { Fragment, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
-import { useApp, useHere, useWin, type Win } from '../context.ts'
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { useApp, useHere, useWin, why, type Win } from '../context.ts'
 import { navigate } from '../router.ts'
 import { HoverButtons } from '../plugins/ActionButtons.tsx'
 import { focusPage, ViewHost } from '../plugins/ViewHost.tsx'
@@ -33,6 +33,18 @@ import { roomName } from '../rooms/names.ts'
 import { focusRoom, RoomHeader, RoomPane, roomWithKeys } from '../rooms/RoomPane.tsx'
 import { IsoChip } from '../agents/IsoMark.tsx'
 import { PaneNotes } from '../agents/PaneNotes.tsx'
+import { noAgentYet } from '../agents/install/state.ts'
+import { lazyPart } from '../ui/lazyPart.tsx'
+import { useAgents, useNotNow } from './agents.ts'
+
+const Question = lazyPart(
+  () => import('../agents/install/Question.tsx').then((m) => m.Question),
+  // Not loaded: the empty project as it is without it.
+  ({ onLater }) => {
+    useEffect(onLater, [onLater])
+    return null
+  },
+)
 
 type SplitNode = { kind: 'split' } & Split
 
@@ -158,8 +170,14 @@ function useSplitSizes(project: string | null): { sizes: Sizes | null; version: 
 
 export function Centre() {
   const { session } = useApp()
-  const { project, guest, actions, ask, layout, tabs, views, pages, rooms, files, view, panels } = useWin()
+  const { project, guest, actions, ask, notice, layout, tabs, views, pages, rooms, files, view, panels } = useWin()
   const sel = useViewState(view)
+  const agents = useAgents()
+  const none = !guest && noAgentYet(agents)
+  const notNow = useNotNow()
+  /** What the person last said to the question here: over what the computer keeps. */
+  const [asks, setAsks] = useState<boolean | null>(null)
+  const later = useCallback(() => setAsks(false), [])
   const status = useSyncExternalStore(session.subscribe, session.getView).status
   const top = layout.main.find((t) => keyOf(t) === sel.selected) ?? null
   // A group draws its shown member alone, as a plain tab, a view or a split.
@@ -228,6 +246,19 @@ export function Centre() {
               </button>
             )}
           </div>
+        ) : (!drawn || !sel.selected) && none && agents && (asks ?? !notNow) ? (
+          <Suspense fallback={null}>
+            <Question
+              project={project}
+              agents={agents}
+              onLater={later}
+              onNotNow={() => {
+                later()
+                notice('You can install an agent later from the + menu or in Settings, Agents')
+                session.call('agents.notNow', {}).catch((e: unknown) => notice(`It asks again next time: ${why(e)}`, { error: true }))
+              }}
+            />
+          </Suspense>
         ) : !drawn || !sel.selected ? (
           <div className="al-empty">
             <b>No tabs in this project</b>
@@ -237,6 +268,11 @@ export function Centre() {
                 New shell
               </button>
             )}
+            {none ? (
+              <button type="button" className="al-ghost" onClick={() => setAsks(true)}>
+                Install an agent…
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="view" role="tabpanel" id="centre-panel" aria-labelledby={tabId(sel.selected)}>
