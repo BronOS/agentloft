@@ -29,10 +29,10 @@ single-use approval for each plugin, for one stage and one manifest.
   passed over, and is then gone. Anything else (another plugin, a changed one, one that cannot be read, twice, two at once, another
   order, too late) gets nothing and ends the whole yes.
 - **What the page gets is an approval as any other** (ADR 0023): good once, for one stage and manifest, for 30 seconds. None is
-  given that would last longer than the yes. Like a single update's it is not bound to the window that got it
-  (`docs/backlog/an-approval-is-not-bound-to-its-window.md`).
-- **All else is as it was**: a single update (its dialog now has the daemon's warnings too), every other widening, and a window on another computer's daemon, which has none of the
-  three verbs. An app older than the page has not got them either, and asks about each plugin.
+  given that would last longer than the yes, so in the last 30 seconds of its five minutes nothing more is approved. Like a single
+  update's it is not bound to the window that got it (`docs/backlog/an-approval-is-not-bound-to-its-window.md`).
+- **All else is as it was**: a single update (its dialog now has the daemon's warnings too), every other widening, and a window
+  on another computer's daemon, which has none of the three verbs. An app older than the page has not got them either, and asks about each plugin.
 
 ## Alternatives
 - An approval in the daemon for a list of stages: a change of the protocol, and all stages would have to be open at once.

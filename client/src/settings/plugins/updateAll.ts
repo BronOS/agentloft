@@ -2,10 +2,10 @@
 // app once more, to the system: ADR 0081) and each is updated by its own approval. One that cannot be read, is not allowed or
 // fails stops no other.
 
-import { ConnectionClosed } from '@agentloft/sdk/client.ts'
+import { ConnectionClosed, ProtocolError } from '@agentloft/sdk/client.ts'
 import { why } from '../../context.ts'
 import type { Confirm } from './Approve.tsx'
-import type { PluginApi, PluginInfo, Staged } from './shapes.ts'
+import type { PluginApi, PluginInfo, PluginSource, Staged } from './shapes.ts'
 
 export interface UpdateRow {
   id: string
@@ -22,7 +22,7 @@ export interface UpdateRow {
   /** At the end, for one not updated: the version the daemon says is installed, `null` for none; absent when it did not say, or
    * may still be at it. */
   now?: string | null
-  /** The daemon was asked to install it, and the connection closed before it answered. */
+  /** The daemon was asked to install it and did not answer (in time): it may have, or still be at it. */
   unsure?: boolean
 }
 
@@ -44,6 +44,9 @@ export const KEEP_MS = 8 * 60_000
 /** Whether it newly asks for something. */
 export const asks = (r: UpdateRow): boolean => (r.staged?.permissions.length ?? 0) > 0
 
+const commit = (s: PluginSource | undefined) => (s && 'commit' in s ? s.commit : null)
+/** Whether a call failed without the daemon's word on what became of it. */
+const unanswered = (e: unknown): boolean => e instanceof ConnectionClosed || (e instanceof ProtocolError && e.code === 'timeout')
 const same = (s: Staged) => JSON.stringify({ ...s, stage: '' })
 const named = (s: Staged) => ({ stage: s.stage, manifestHash: s.manifestHash })
 
@@ -178,15 +181,16 @@ export class UpdateRound {
   }
 
   /** The end: what is installed now is the daemon's word, since another window may have updated one, or the daemon gone on after the
-   * connection closed. */
+   * connection closed. Only what this round asked for, and at its very commit, is its own update. */
   private async finish(rows: readonly UpdateRow[]) {
     if (rows.some((r) => r.at !== 'updated')) {
       try {
-        const versions = new Map((await this.api.list()).plugins.map((p) => [p.id, p.version]))
+        const installed = new Map((await this.api.list()).plugins.map((p) => [p.id, p]))
         rows = rows.map((r) => {
           if (r.at === 'updated') return r
-          const now = versions.get(r.id) ?? null
-          if (now === r.next && now !== r.was) return { ...r, at: 'updated', why: undefined }
+          const p = installed.get(r.id)
+          const now = p?.version ?? null
+          if (r.unsure && now === r.next && commit(p?.source) !== null && commit(p?.source) === commit(r.staged?.source)) return { ...r, at: 'updated', why: undefined }
           return now === r.was && r.unsure ? r : { ...r, now }
         })
       } catch {
@@ -200,6 +204,7 @@ export class UpdateRound {
 
   private async updateOne(id: string, seen: Staged): Promise<Partial<UpdateRow>> {
     let staged: Staged | null = null
+    let sent = false
     try {
       staged = await this.take(id)
       if (!sameUpdate(seen, staged)) throw new Error('It changed after you looked at it. Check for updates again')
@@ -211,11 +216,12 @@ export class UpdateRound {
         this.drop(staged)
         return { at: 'not', why: 'You did not allow it.' }
       }
+      sent = true
       const { plugin } = await this.api.approve({ stage: staged.stage, ...(approval ? { approval } : {}) })
       return { at: 'updated', next: plugin.version }
     } catch (e) {
       if (staged) this.drop(staged)
-      return { at: 'not', why: why(e), unsure: e instanceof ConnectionClosed }
+      return { at: 'not', why: why(e), unsure: sent && unanswered(e) }
     }
   }
 

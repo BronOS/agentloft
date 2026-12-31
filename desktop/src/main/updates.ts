@@ -17,6 +17,9 @@ export const YES_MS = 5 * 60_000
 /** How long the daemon's approval for one lasts (`LIFETIME_MS`, daemon/src/auth/approvals.rs): none outlives the yes. */
 export const APPROVAL_MS = 30_000
 
+/** How long main remembers what it read for a question that never came: a person may leave the page's dialog open. */
+export const SEEN_MS = 60 * 60_000
+
 export interface Daemon {
   /** `plugin.staged`. */
   staged(stage: string): Promise<Staged>
@@ -30,6 +33,8 @@ interface Window {
   yes: { left: string[]; from: number } | null
   /** Counts the questions and the approvals asked for: one that began meanwhile ends what the one before it held. */
   turn: number
+  /** Lets go of all this, some time after the last of it came. */
+  end?: ReturnType<typeof setTimeout>
 }
 
 /** All that the daemon says of an update but its stage's id: its commit, its manifest, what is installed, what is new. */
@@ -43,6 +48,14 @@ export function updates(daemon: Daemon, now: () => number = Date.now) {
     const w = windows.get(id) ?? { seen: new Map(), yes: null, turn: 0 }
     windows.set(id, w)
     return w
+  }
+  const keep = (w: Window) => {
+    clearTimeout(w.end)
+    w.end = setTimeout(() => {
+      w.seen.clear()
+      w.yes = null
+    }, SEEN_MS)
+    w.end.unref()
   }
   /** Takes the window's yes, so that nobody else has it while something is waited for. `still`: the window is there, shows
    * the same page and has asked for nothing else since. */
@@ -59,7 +72,10 @@ export function updates(daemon: Daemon, now: () => number = Date.now) {
       const w = of(window)
       const staged = await daemon.staged(stage)
       if (staged.stage !== stage || !fitsTogether(staged)) return false
+      // The window may have gone meanwhile: nothing is kept for it.
+      if (windows.get(window) !== w) return false
       w.seen.set(staged.plugin.id, staged)
+      keep(w)
       return true
     },
     /** Asks about them all, in several questions when one cannot show all that is new. One no is a no to all. */
@@ -76,6 +92,9 @@ export function updates(daemon: Daemon, now: () => number = Date.now) {
       if (!questions) throw new Error('these updates cannot be asked about together')
       for (const words of questions) if (!(await question(words)) || !still()) return false
       w.yes = { left: inOrder(all).map(same), from: now() }
+      // After a no the page may ask again; after a yes it reads them anew.
+      w.seen.clear()
+      keep(w)
       return true
     },
     /** The daemon's approval for the next one the person said yes to, in the order they were shown. Anything else ends the
@@ -96,6 +115,7 @@ export function updates(daemon: Daemon, now: () => number = Date.now) {
     },
     /** The window closed, or shows another page. */
     forget(window: number): void {
+      clearTimeout(windows.get(window)?.end)
       windows.delete(window)
     },
   }
