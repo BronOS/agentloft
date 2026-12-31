@@ -2,7 +2,7 @@
 // in the window's frame layer, outside its pane, and says there whose file it shows (`data-file`).
 
 import type { FileId, PlacementId, TerminalId } from '@agentloft/sdk/protocol.gen.ts'
-import { giveFrameFocus } from '../plugins/frameFocus.ts'
+import { giveFrameFocus, giveStandInFocus } from '../plugins/frameFocus.ts'
 import { focus } from '../terminal/focus.ts'
 
 /** The open file whose pane or page holds the keys now, if one does. */
@@ -35,8 +35,9 @@ export function focusFile(file: FileId): void {
 
 function give(file: FileId): void {
   const page = document.querySelector<HTMLIFrameElement>(`.vframe[data-file="${file}"]:not([hidden]) iframe:not([hidden])`)
-  if (page) giveFrameFocus(page)
-  else document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody, .file[data-file="${file}"] > .fwith > .fbody`)?.focus({ preventScroll: true })
+  if (page) return giveFrameFocus(page)
+  const body = document.querySelector<HTMLElement>(`.file[data-file="${file}"] > .fbody, .file[data-file="${file}"] > .fwith > .fbody`)
+  if (body) giveStandInFocus(body)
 }
 
 /** A file's content is drawn now: the keys on their way to it go there, unless the person took them elsewhere since. */
