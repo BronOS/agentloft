@@ -1,0 +1,822 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown: properties — agentloft</title>
+<script src="../system/themes.js"></script>
+<link rel="stylesheet" href="../system/al.css">
+<link rel="stylesheet" href="../shared/review.css">
+<style>
+/* The properties at the top of a Markdown document (docs/design/023-markdown): the YAML between the two `---` lines, drawn as rows
+   of a name and a value. The document around them is `markdown.html`'s, made small. The grey panel is the mock-up's own: it shows
+   the file's text, and what the last act wrote. */
+body { overflow: hidden; }
+.review > * { flex: none; } .bar > b { white-space: nowrap; }
+.win { height: calc(100vh - var(--review-h)); display: grid; grid-template-rows: 42px minmax(0, 1fr); background: var(--al-bg-bar); }
+.bar { display: flex; align-items: center; gap: 4px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; }
+.bar > b { margin-right: 8px; }
+.bar .tb { flex: none; gap: 7px; height: 28px; padding: 0 10px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.bar .tb[aria-selected='true'] { background: var(--al-bg); color: var(--al-fg); box-shadow: 0 0 0 1px var(--al-border); }
+.main { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); }
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--al-bg); container: pane / inline-size; }
+[data-phone] .pane { width: 390px; max-width: 100%; justify-self: center; box-shadow: 0 0 0 1px var(--al-border-strong); }
+
+/* Core's bar, and the plugin's page: as in markdown.html. */
+.vh { flex: none; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--al-border); background: var(--al-bg-menu); white-space: nowrap; }
+.vh .where { min-width: 5ch; overflow: hidden; text-overflow: ellipsis; color: var(--al-fg-muted); }
+.vh .where b { color: var(--al-fg); font-weight: 600; }
+.vh .saved { color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.grow { flex: 1; }
+.pg { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tools { position: absolute; z-index: 4; top: 8px; right: 18px; }
+.seg { display: flex; padding: 2px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg-menu); }
+.seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.seg button[aria-pressed='true'] { background: var(--al-accent-soft); color: var(--al-accent); font-weight: 600; }
+.scroll { flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 48px; }
+.doc { box-sizing: content-box; max-width: 690px; margin: 0 auto; padding: 56px 40px 30vh 68px; font: 15px/1.65 var(--al-font-ui); overflow-wrap: anywhere; }
+
+/* ── The properties ── */
+.props { --name: 158px; --row: 30px; position: relative; margin: 0 0 20px; font-size: 13.5px; line-height: 20px; }
+/* Its head folds the part. The arrow hangs in the margin, as a heading's does. */
+.ph { position: relative; height: 26px; margin: 0 0 4px; font: inherit; }
+.ph button { height: 26px; margin-left: -6px; padding: 0 6px; border: 0; background: none; color: var(--al-fg-muted); font: 600 13px/1 var(--al-font-ui); }
+.ph button:hover { background: none; color: var(--al-fg); }
+.ph svg { position: absolute; left: -23px; width: 16px; height: 16px; opacity: 0; }
+.ph button:is(:hover, :focus-visible) svg, .props:hover .ph svg, .ph [aria-expanded='false'] svg { opacity: 1; }
+.ph [aria-expanded='false'] { color: var(--al-fg-subtle); font-weight: 500; }
+.ph [aria-expanded='false'] svg { rotate: -90deg; }
+.folded { margin-bottom: 8px; }
+
+/* A row: the icon of its type, its name, its value. The icon's drawing starts where the text of the document starts. */
+.pr { position: relative; display: grid; grid-template-columns: 28px var(--name) minmax(0, 1fr); min-height: var(--row); margin-left: -6px; border-radius: var(--al-radius-s); }
+[data-mode='live'] .pr:is(:hover, :focus-within) { background: color-mix(in srgb, var(--al-fg) 4%, transparent); }
+.pr .ty { width: 28px; height: var(--row); padding: 0; border: 0; background: none; color: var(--al-fg-subtle); }
+.pr button.ty { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pr button.ty:is(:hover, :focus-visible, [aria-expanded='true']) { background: color-mix(in srgb, var(--al-fg) 9%, transparent); color: var(--al-fg); }
+span.ty { display: grid; place-items: center; }
+.pr :is(.nm, .vl) { width: 100%; min-width: 0; height: var(--row); margin: 0; padding: 5px 8px; border: 0; border-radius: var(--al-radius-s); background: none; color: var(--al-fg); font: inherit; }
+.pr .nm { padding-inline: 5px; color: var(--al-fg-muted); text-overflow: ellipsis; overflow: hidden; }
+.pr .nm:focus { color: var(--al-fg); }
+.pr :is(.nm, .vl):is(input, textarea):focus, .pr .vl.chips:has(input:focus) { outline: none; background: var(--al-bg); box-shadow: inset 0 0 0 2px var(--al-focus); }
+.pr .vl::placeholder, .pr .none { color: var(--al-fg-subtle); }
+.pr textarea.vl { display: block; min-height: var(--row); height: auto; field-sizing: content; resize: none; overflow: hidden; }
+/* A long text shows four lines, and all of it while one types in it. */
+.pr textarea.long:not(:focus) { max-height: 90px; mask-image: linear-gradient(#000 58px, rgb(0 0 0 / .25)); }
+.pr div.vl { height: auto; min-height: var(--row); }
+.pr input.vl:is([type='date'], [type='datetime-local']) { width: fit-content; max-width: 100%; font-variant-numeric: tabular-nums; }
+.pr .none:is([type='date'], [type='datetime-local']):not(:focus) { color: var(--al-fg-subtle); }
+.pr .tick { display: flex; align-items: center; }
+.pr .tick input { cursor: pointer; } .pr .tick input:focus-visible { outline-offset: 2px; }
+.pr input[aria-invalid='true']:not(:focus) { box-shadow: inset 0 0 0 1px var(--al-status-exited); }
+.pr .adr { display: flex; align-items: center; gap: 2px; padding-block: 0; }
+.adr a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.adr button { flex: none; width: 24px; height: 24px; opacity: 0; } .adr svg { width: 14px; height: 14px; }
+.pr:is(:hover, :focus-within) .adr button { opacity: 1; }
+
+/* A list: chips, and a place to type the next. `tags` have the accent, as the one list that finds things. */
+.pr .chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; cursor: text; }
+.chips .al-chip { max-width: 100%; gap: 1px; padding-right: 3px; font-size: 12px; cursor: default; color: var(--al-fg); }
+.chips.tags .al-chip { color: var(--al-accent); background: var(--al-accent-soft); border-color: transparent; }
+.chips .al-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.chips .al-chip button { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; opacity: .75; }
+.chips .al-chip button:is(:hover, :focus) { opacity: 1; background: color-mix(in srgb, currentColor 18%, transparent); }
+.chips .al-chip svg { width: 11px; height: 11px; stroke-width: 2.2; }
+.chips .al-chip.again { box-shadow: 0 0 0 2px var(--al-focus); }
+.chips input { flex: 1 1 12px; min-width: 12px; max-width: 100%; field-sizing: content; height: 22px; padding: 0; border: 0; background: none; font: inherit; color: inherit; outline: none; }
+/* Beside chips the place to type takes no room until it is used, so it never makes a line of its own. */
+.chips:has(.al-chip) input:not(:focus) { position: absolute; width: 1px; min-width: 0; opacity: 0; pointer-events: none; }
+[data-mode='read'] .chips { cursor: auto; } [data-mode='read'] .chips .al-chip { padding-right: 8px; }
+
+/* What a row cannot show as a value: its YAML, as written. */
+.pr .raw { display: flex; align-items: flex-start; gap: 8px; padding: 3px 3px 3px 8px; }
+.raw code { flex: 1; min-width: 0; max-height: 132px; overflow: auto; padding: 2px 0; color: var(--al-fg-muted); font: 12px/19px var(--al-font-mono); white-space: pre-wrap; }
+.raw button { flex: none; height: 24px; }
+.pr.cmt .vl { grid-column: 2 / -1; padding-left: 5px; }
+
+/* A line under a row: a value that does not fit, a name that is taken. */
+.pr .say { grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 2px 8px 6px; color: var(--al-fg-muted); font-size: 12.5px; }
+.say svg { color: var(--al-status-needs-you); }
+.say span { flex: 1 1 180px; }
+.pr:has(.say) { background: color-mix(in srgb, var(--al-status-needs-you) 7%, transparent) !important; }
+
+.add { height: var(--row); margin-left: -6px; padding: 0 10px 0 6px; gap: 11px; border: 0; color: var(--al-fg-subtle); font: inherit; }
+
+/* Dragging a row by its icon: the row follows, a little to the right, and a line says where it goes. */
+.dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.pr.up { z-index: 3; background: var(--al-bg-menu) !important; box-shadow: 0 0 0 1px var(--al-border-strong), 0 8px 24px var(--al-shadow); pointer-events: none; }
+.rows { position: relative; }
+.rows[data-drop]::before { content: ''; position: absolute; z-index: 2; left: -12px; right: 0; top: calc(var(--drop) - 1px); height: 2px; background: var(--al-accent); pointer-events: none; }
+.rows[data-drop]::after { content: ''; position: absolute; z-index: 4; left: -18px; top: calc(var(--drop) - 4px); width: 8px; height: 8px; border: 2px solid var(--al-accent); border-radius: 50%; background: var(--al-bg); pointer-events: none; }
+
+/* YAML that cannot be read. */
+.broken { display: grid; gap: 8px; font-size: 13px; }
+.broken pre { margin: 0; padding: 11px 14px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-term-bg); color: var(--al-term-fg); font: 12.5px/1.6 var(--al-font-mono); white-space: pre-wrap; outline-offset: -1px; }
+
+/* ── The document's own lines ── */
+.bl { position: relative; }
+.el { position: relative; min-height: 1.65em; white-space: pre-wrap; outline: none; cursor: text; }
+[data-mode='read'] .el { cursor: auto; }
+.t-blank .el { min-height: 0; height: 17px; line-height: 17px; }
+.t-blank .el:focus::before { content: 'Type / to add a table, a list, a picture…'; position: absolute; color: var(--al-fg-subtle); font-size: 13px; pointer-events: none; }
+.mk { display: none; color: var(--al-fg-subtle); font: 400 12.5px/1 var(--al-font-mono); }
+.pc.on > .mk { display: inline; }
+.el:focus .mk.ln { display: inline; position: absolute; right: 100%; white-space: pre; font: inherit; letter-spacing: inherit; }
+.t-h .el { font-weight: 680; line-height: 1.3; letter-spacing: -.01em; text-wrap: pretty; }
+.h1 .el { font-size: 27px; padding: 4px 0 6px; } .h2 .el { font-size: 20px; padding: 16px 0 2px; }
+.t-li { display: flex; } .t-li .w { flex: none; width: 24px; padding-right: 8px; text-align: right; color: var(--al-fg-subtle); user-select: none; -webkit-user-select: none; } .t-li .el { flex: 1; min-width: 0; }
+.t-li:has(.el:focus) .w { visibility: hidden; } .t-li .el:focus .mk.ln { padding-right: 4px; }
+.t-hr .el:not(:focus) { font-size: 0; height: 25px; min-height: 0; display: grid; align-items: center; } .t-hr .el:not(:focus)::after { content: ''; border-top: 1px solid var(--al-border-strong); }
+.pc.code { font: .87em/1.4 var(--al-font-mono); padding: 1px 4px; border-radius: 4px; background: var(--al-surface-3); }
+
+/* The two lists that come over the text: `/`, and the names of properties. */
+.fl { position: fixed; z-index: 30; padding: 3px; overflow: auto; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg); box-shadow: 0 8px 24px var(--al-shadow); }
+.fl[hidden] { display: none; }
+.fl [role='option'] { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 8px; border-radius: var(--al-radius-s); cursor: pointer; }
+.fl [aria-selected='true'] { background: var(--al-accent-soft); }
+.fl svg { color: var(--al-fg-muted); } .fl .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fl .m { color: var(--al-fg-muted); font-size: 11.5px; } .fl .g { flex: none; width: 26px; color: var(--al-fg-muted); font: 12px var(--al-font-mono); text-align: center; }
+#names { width: 250px; max-height: 262px; } #slash { width: 268px; max-height: 318px; }
+
+/* ── The file's text: Source, and the mock-up's own panel. ── */
+.src { position: relative; min-height: 100%; padding: 48px 20px 60px 0; background: var(--al-term-bg); font: 12.5px/19px var(--al-font-mono); }
+.src .ln { display: grid; grid-template-columns: 44px minmax(0, 1fr); } .src .ln i { padding-right: 12px; color: var(--al-term-dim); font-style: normal; text-align: right; user-select: none; -webkit-user-select: none; }
+.src .x { min-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--al-term-fg); }
+.src .k { color: var(--al-term-blue); } .src .d { color: var(--al-term-dim); } .src .h { color: var(--al-term-red); }
+.src .new { background: color-mix(in srgb, var(--al-term-green) 17%, transparent); }
+.src textarea { position: absolute; inset: 0 0 0 44px; width: calc(100% - 44px); height: 100%; padding: 48px 20px 0 0; border: 0; border-radius: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--al-term-fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; }
+.src textarea::selection { color: transparent; }
+.mock { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid light-dark(#b5b5ba, #2a2a2d); background: light-dark(#dcdcdf, #1b1b1d); color: light-dark(#333, #ccc); font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; }
+.mock h2 { flex: none; padding: 11px 14px 8px; font-size: 12.5px; } .mock h2 span { font-weight: 400; color: light-dark(#555, #a0a0a0); }
+.mock .file { flex: 1 1 0; min-height: 90px; overflow: auto; border-block: 1px solid light-dark(#b5b5ba, #2a2a2d); }
+.mock .src, .mock .src textarea { padding-top: 8px; } .mock .src { padding-bottom: 12px; padding-right: 12px; } .mock .src textarea { padding-right: 12px; }
+.mock .last { flex: none; max-height: 150px; overflow: auto; margin: 0 14px 10px; font: 12px/18px var(--al-font-mono); }
+.mock .last div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px; } .mock .last .out { color: light-dark(#a31515, #ff8f8f); } .mock .last .in { color: light-dark(#00603f, #6fdca8); }
+.mock .last p { margin: 0; font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; color: light-dark(#555, #a0a0a0); }
+.mock details { flex: none; border-top: 1px solid light-dark(#b5b5ba, #2a2a2d); } .mock summary { padding: 9px 14px; font-weight: 600; } .mock summary:focus-visible { outline-offset: -2px; }
+.mock dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; max-height: 236px; overflow: auto; margin: 0; padding: 0 14px 12px; } .mock dt { font-weight: 600; } .mock dd { margin: 0; color: light-dark(#444, #b5b5b5); }
+.mock .how { flex: none; margin: 0; padding: 9px 14px; border-top: 1px solid light-dark(#b5b5ba, #2a2a2d); background: light-dark(#fff8dc, #2c2817); color: light-dark(#333, #ddd); }
+
+@container pane (max-width: 620px) { .vh .wide { display: none; } .doc { padding-inline: 58px 26px; } }
+@container pane (max-width: 480px) { .doc { padding-inline: 32px 14px; } .props { --name: 104px; } .ph svg { left: -19px; } .pr .raw { flex-wrap: wrap; } .raw code { flex-basis: 100%; } .raw button { margin-left: -8px; } .say { grid-column: 2 / -1 !important; } }
+@media (max-width: 860px) { .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 38vh); } .mock { border: 0; border-top: 1px solid light-dark(#b5b5ba, #2a2a2d); } .mock details, .mock .last, .mock .last-h { display: none; } .mock .how { max-height: 5.5em; overflow: auto; } }
+@media (pointer: coarse) { .props { --row: 38px; } .pr :is(.nm, .vl) { padding-block: 9px; } .ph svg, .adr button { opacity: 1; } .pr .chips { padding-block: 5px; } .chips .al-chip { height: 28px; border-radius: 14px; } .chips .al-chip button { width: 26px; height: 26px; } .chips input { height: 28px; } .pr .adr { padding-block: 0; } .add { height: 38px; } }
+@media (forced-colors: active) { .seg button[aria-pressed='true'], .fl [aria-selected='true'], .pr :is(.nm, .vl):focus { outline: 2px solid Highlight; outline-offset: -2px; } .rows[data-drop]::before { background: Highlight; } }
+</style>
+</head>
+<body>
+<div id="review"></div>
+<div class="win">
+  <div class="bar" id="bar" role="tablist" aria-label="Tabs"></div>
+  <div class="main">
+    <section class="pane" aria-label="Open file">
+      <div class="vh" id="vh"></div>
+      <div class="pg" id="pg">
+        <div class="tools" id="tools"></div>
+        <div class="scroll" id="scroll"></div>
+      </div>
+    </section>
+    <aside class="mock" aria-label="The file's text (not part of the design)">
+      <h2>The file’s text <span>– not part of the design. You can type here too</span></h2>
+      <div class="file" id="file"></div>
+      <h2 class="last-h">What the last act wrote</h2>
+      <div class="last" id="last"></div>
+      <p class="how" id="how"></p>
+      <details id="keys"><summary>Keys</summary><dl id="keylist"></dl></details>
+    </aside>
+  </div>
+</div>
+<div class="fl" id="names" role="listbox" aria-label="Names" hidden></div>
+<div class="fl" id="slash" role="listbox" aria-label="Add" hidden></div>
+<div class="al-sr" id="told" role="status" aria-live="polite"></div>
+<script src="../shared/data.js"></script>
+<script src="../shared/kit.js"></script>
+<script>
+const { h, icon, status, agentMark, toast, notice, reviewStrip, makeMenu, mi, params } = UI
+const $ = (id) => document.getElementById(id)
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+// ── Made-up documents ──
+const BODY = `# Webhooks that never arrive twice
+
+A delivery is sent again when nobody answers. Today the second one can start **before the first is answered**, so some shops get an order twice.
+
+## Steps
+
+- Write down what happens now
+- Wait for the answer before the next try
+- Watch the logs for a day
+`
+const DOCS = {
+  usual: { path: 'docs/plans/webhook-retry.md', text: `---
+status: in progress
+tags:
+  - webhooks
+  - delivery
+effort: 3
+updated: 2026-12-29
+reviewed: false
+ticket: https://tracker.example.com/HARB-214
+---
+${BODY}`, how: 'Click a name, a value or an icon. Drag a row by its icon. Then try Number on “status”: its text is not a number, and nothing is lost.' },
+  many: { path: 'docs/plans/webhook-retry-notes.md', text: `---
+title: "Webhooks: never twice"
+status: in progress
+tags: [webhooks, delivery, queue, night-job, shops, idempotency, retries, on-call]
+aliases:
+  - Webhook retry
+  - The plan of the twelfth of December, with everything the shops wrote to us
+author: Mara
+date: 2026-12-12
+review_meeting: 2027-01-04T14:30
+effort: 3.5
+draft: true
+source: https://docs.example.com/platform/webhooks/deliveries/retries-and-timeouts?version=2026-11&section=what-happens-when-nobody-answers
+description: A delivery is sent again when nobody answers. Today the second one can start before the first is answered, so some shops get an order twice. This plan makes the next try wait for the answer, gives each delivery a key of its own, and says what to do on the day when a shop is slow, when the queue is long, or when the night job reads the same delivery as the one that is being sent. It also lists who tells the shops, and when.
+# The release script fills in what is below
+release:
+  version: 2.4
+  steps:
+    - staging
+    - production
+---
+${BODY}`, how: 'Twelve properties, a very long text and address, and two rows that stay as written: a comment and a nested value.' },
+  none: { path: 'docs/deploy.md', text: `
+# Deploying
+
+Every push to \`main\` goes to **staging** by itself.
+
+`, how: 'No properties, so nothing shows. Two ways to the first one: type --- on line 1 (it is empty here, click right above the title), or type / on any empty line and choose Properties.' },
+  broken: { path: 'docs/plans/webhook-retry.md', text: `---
+status: in progress
+tags: [webhooks, delivery
+updated: 2026-12-29
+---
+${BODY}`, how: 'Line 3 has no closing bracket. Put it there, in the document or on the right, and the rows are back.' },
+}
+const KEYS = [['Tab', 'name, value, next row'], ['Enter', 'name to value, value to the next row; after the last row a new one; on an empty new row, out to the text'], ['↑ ↓', 'the row above and below, and into the text'], ['← →', 'at the end of a name to its value, and back; before a name to its icon; into the chips'], ['Esc', 'puts back what was there; once more, to the text'], ['⌘Enter', 'to the text'], ['⌥↑ ⌥↓', 'moves the row'], ['⇧F10', 'the row’s menu (or a right click, or ← to the icon and Enter)'], ['F2', 'changes an address; a click opens it'], ['⌘Z ⇧⌘Z', 'back and forth']]
+
+// ── The types ──
+const ICONS = { text: 'M5 7h14M5 12h14M5 17h9', number: 'M10 5L8 19M17 5l-2 14M5 10h15M4 15h15', checkbox: 'M5 5h14v14H5zM8.5 12l2.5 2.5 4.5-5', datetime: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', tags: 'M4 5h7l9 9-6 6-10-9zM8 9h.01', aliases: 'M5 18v-4a4 4 0 014-4h10M15 6l4 4-4 4', raw: 'M9 4c-3 0-3 2-3 4s0 4-2 4c2 0 2 2 2 4s0 4 3 4M15 4c3 0 3 2 3 4s0 4 2 4c-2 0-2 2-2 4s0 4-3 4' }
+const ic = (n) => { const s = icon({ list: 'list', date: 'calendar', link: 'link', comment: 'bubble' }[n] ?? n); if (ICONS[n]) s.firstChild.setAttribute('d', ICONS[n]); return s }
+const TYPES = [['text', 'Text'], ['list', 'List'], ['number', 'Number'], ['checkbox', 'Checkbox'], ['date', 'Date'], ['datetime', 'Date and time']]
+const WORD = { ...Object.fromEntries(TYPES), link: 'Link', raw: 'Written as YAML', comment: 'Comment' }
+const NEEDS = { number: 'a number', checkbox: 'true or false', date: 'a date', datetime: 'a date with a time' }
+/** The names offered for a new property, and what an empty one of that name is. */
+const KNOWN = { tags: 'list', aliases: 'list', date: 'date', status: 'text', author: 'text', title: 'text', due: 'date', draft: 'checkbox' }
+
+// ── YAML, as far as a row can show it. All else stays as written. ──
+const KEY = /^("[^"]*"|'[^']*'|[^\s#?:,[\]{}&*!|>'"%@`-][^#]*?|-[^\s#][^#]*?)\s*:(?=\s|$)(\s*)(.*)$/
+const isNumber = (s) => /^[-+]?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/i.test(s)
+const isDate = (s) => /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s))
+const isTime = (s) => /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d)?$/.test(s) && !Number.isNaN(Date.parse(s.replace(' ', 'T')))
+const isLink = (s) => /^https?:\/\/\S+$/.test(s)
+const guess = (s) => (s === '' || /^(~|null)$/i.test(s) ? 'empty' : isNumber(s) ? 'number' : /^(true|false)$/i.test(s) ? 'checkbox' : isDate(s) ? 'date' : isTime(s) ? 'datetime' : isLink(s) ? 'link' : 'text')
+class Bad extends Error { constructor(line, why) { super(why); this.line = line } }
+/** One value on one line; null when it is something a field cannot hold. */
+function scalar(raw, line) {
+  if (/^["']/.test(raw)) {
+    const m = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(.*)$/.exec(raw)
+    if (!m) throw new Bad(line, `a quote ${raw[0]} is opened and not closed`)
+    if (m[2]) { if (/^\s+#/.test(m[2])) return null; throw new Bad(line, 'there is text after the closing quote') }
+    try { const value = raw[0] === '"' ? JSON.parse(raw) : raw.slice(1, -1).replace(/''/g, "'"); return value.includes('\n') ? null : { type: isLink(value) ? 'link' : 'text', value, quote: raw[0] } } catch { return null }
+  }
+  if (/^[&*!|>{[%@`]/.test(raw) || /(^|\s)#/.test(raw)) return null
+  if (/:(\s|$)/.test(raw)) throw new Bad(line, 'there is a second colon. A value with a colon goes in quotes')
+  const type = guess(raw)
+  return { type, value: type === 'empty' ? '' : raw }
+}
+function flow(raw, line) {
+  if (!raw.endsWith(']')) { if (/\]\s+#/.test(raw)) return null; throw new Bad(line, 'a bracket [ is opened and not closed') }
+  const inner = raw.slice(1, -1).trim(), items = inner === '' ? [] : inner.match(/("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,])+/g).map((s) => s.trim()).filter(Boolean)
+  if (items.some((s) => /^[[{]/.test(s))) return null
+  const all = items.map((s) => scalar(s, line))
+  return all.includes(null) ? null : { type: 'list', style: 'flow', items, values: all.map((s) => s.value) }
+}
+/** The lines between the two `---`, as rows; or why they cannot be read. */
+function read(l) {
+  const out = [], seen = new Map()
+  try {
+    for (let i = 0; i < l.length; i++) {
+      const line = i + 2
+      if (/^\s*$/.test(l[i])) continue
+      if (/^\s*#/.test(l[i])) { out.push({ type: 'comment', from: i, to: i + 1, yaml: l[i] }); continue }
+      if (/^\s*\t/.test(l[i])) throw new Bad(line, 'it starts with a tab. YAML takes spaces only')
+      if (/^\s/.test(l[i])) throw new Bad(line, 'it is indented and belongs to nothing above it')
+      const m = KEY.exec(l[i]); if (!m) throw new Bad(line, 'it is not “name: value”')
+      const v = m[3].trimEnd(), name = m[1].replace(/^(["'])(.*)\1$/, '$2')
+      if (seen.has(name)) throw new Bad(line, `“${name}” is there already, on line ${seen.get(name)}`)
+      seen.set(name, line)
+      let j = i + 1
+      const mine = (s) => /^\s+\S/.test(s) || (v === '' && /^-(\s|$)/.test(s))
+      for (let k = j; k < l.length && (mine(l[k]) || /^\s*$/.test(l[k])); k++) if (mine(l[k])) j = k + 1
+      const under = l.slice(i + 1, j), e = { name, key: m[1], gap: m[2] || ' ', from: i, to: j }
+      let val = null
+      if (under.some((s) => /^\s*\t/.test(s))) throw new Bad(line + 1, 'it starts with a tab. YAML takes spaces only')
+      if (under.length) {
+        const its = under.map((s) => /^(\s*)- +(.+?)\s*$/.exec(s))
+        if (v === '' && its.every((x) => x && x[1] === its[0][1] && !KEY.test(x[2]) && !/^[[{]/.test(x[2]))) { const all = its.map((x, k) => scalar(x[2], line + 1 + k)); if (!all.includes(null)) val = { type: 'list', style: 'block', pad: its[0][1], items: its.map((x) => x[2]), values: all.map((s) => s.value) } }
+        else if (/^[[{]/.test(v) && !/[\]}]\s*$/.test(under.at(-1))) throw new Bad(line, `a bracket ${v[0]} is opened and not closed`)
+      } else if (v.startsWith('{') && !v.includes('}')) throw new Bad(line, 'a bracket { is opened and not closed')
+      else val = v.startsWith('[') ? flow(v, line) : scalar(v, line)
+      out.push(val ? { ...e, ...val } : { ...e, type: 'raw', yaml: [v, ...under].filter((s, k) => k || s).join('\n') })
+      i = j - 1
+    }
+  } catch (x) { if (!(x instanceof Bad)) throw x; return { rows: [], bad: { line: x.line, why: x.message } } }
+  return { rows: out }
+}
+/** A text as YAML: bare when it reads back as the same text, else in quotes. */
+function written(s, quote, inFlow) {
+  if (quote === "'" ) return `'${s.replace(/'/g, "''")}'`
+  const bare = !quote && s === s.trim() && ['text', 'link'].includes(guess(s)) && !/^[-?:](\s|$)|^[,[\]{}#&*!|>'"%@`]/.test(s) && !/:(\s|$)|\s#/.test(s) && !(inFlow && /[,[\]{}]/.test(s))
+  return s === '' ? '' : bare ? s : JSON.stringify(s)
+}
+const typedIn = (s) => { const t = s.trim(); return ['text', 'link', 'empty'].includes(guess(t)) ? written(t) : t }
+
+// ── State. `text` is the file, and the only thing that is kept. ──
+const S = { doc: DOCS[params.get('doc')] ? params.get('doc') : 'usual', mode: params.get('mode') === 'read' ? 'read' : 'live', text: '', undo: [], redo: [], folded: false, draft: null, hint: {}, ask: null, edit: null, start: '', turn: 0, group: null }
+const live = () => S.mode === 'live'
+function take(text) {
+  S.text = text
+  const l = text.split('\n'), end = l[0] === '---' ? l.indexOf('---', 1) : -1
+  S.front = end > 0 ? l.slice(1, end) : null; S.body = end > 0 ? l.slice(end + 1) : l
+  const r = read(S.front ?? []); S.rows = r.rows; S.bad = r.bad
+}
+const whole = (front, body) => (front?.some((s) => s.trim()) ? ['---', ...front, '---', ...body] : body).join('\n')
+let timer
+/** The file has another text. Acts of one `group` (letters typed in one field) are one step back. */
+function save(text, group) {
+  if (text === S.text) return
+  if (!group || group !== S.group) { S.undo.push(S.text); S.redo = [] }
+  S.group = group ?? null
+  take(text); paint(); savedSoon()
+}
+function savedSoon() { $('saved').textContent = 'Editing…'; clearTimeout(timer); timer = setTimeout(() => ($('saved').textContent = 'Saved'), 900) }
+function back(from, to) { if (!from.length) return; to.push(S.text); S.group = null; S.ask = S.draft = S.edit = null; take(from.pop()); savedSoon(); paint(); draw() }
+/** In place of a row's lines, others. */
+function lines(e, l, group) { const f = [...S.front]; f.splice(e.from, e.to - e.from, ...l); save(whole(f, S.body), group) }
+const value = (e, yaml, group) => lines(e, [`${e.key}:${yaml === '' ? '' : e.gap + yaml}`], group)
+function items(e, l) {
+  if (!l.length) return value(e, '[]')
+  if (e.style === 'flow' && e.items.length) return value(e, `[${l.join(', ')}]`)
+  lines(e, [`${e.key}:`, ...l.map((s) => `${e.pad ?? '  '}- ${s}`)])
+}
+const typeOf = (e) => (e.type === 'empty' ? S.hint[e.name] ?? KNOWN[e.name] ?? 'empty' : e.type)
+const iconOf = (e, t = typeOf(e)) => (e.type !== 'raw' && t === 'list' && ICONS[e.name] && KNOWN[e.name] ? e.name : t === 'empty' ? 'text' : t)
+const tell = (s) => { $('told').textContent = ''; setTimeout(() => ($('told').textContent = s), 400) }
+
+// ── Acts on a row ──
+function rename(i, name) {
+  const e = S.rows[i]; name = name.trim()
+  if (name === '' || name === e.name) return true
+  if (S.rows.some((r) => r.name === name)) return false
+  const f = [...S.front]; f[e.from] = keyOf(name) + f[e.from].slice(e.key.length)
+  if (S.hint[e.name] ?? KNOWN[e.name]) S.hint[name] = typeOf(e)
+  save(whole(f, S.body)); return true
+}
+const keyOf = (s) => (KEY.exec(`${s}: x`)?.[1] === s ? s : JSON.stringify(s))
+function move(i, to) {
+  if (to === i || to === i + 1 || to < 0 || to > S.rows.length) return i
+  const e = S.rows[i], f = [...S.front]; let at = to < S.rows.length ? S.rows[to].from : f.length
+  const l = f.splice(e.from, e.to - e.from); if (at > e.from) at -= l.length
+  f.splice(at, 0, ...l); save(whole(f, S.body))
+  const n = to > i ? to - 1 : to; tell(`${e.name ?? 'Comment'}: now ${n + 1} of ${S.rows.length}`)
+  return n
+}
+function remove(i) {
+  const e = S.rows[i], f = [...S.front]; f.splice(e.from, e.to - e.from); save(whole(f, S.body))
+  draw(S.rows.length ? { row: Math.min(i, S.rows.length - 1), part: 'name' } : { line: 0 })
+  toast(`Deleted ${e.name ? `“${e.name}”` : 'the comment'}`, [{ label: 'Undo', onclick: () => back(S.undo, S.redo) }])
+}
+/** The value as another type; undefined when it does not fit. */
+function as(e, t) {
+  const s = e.type === 'list' ? e.values.join(', ') : e.value, one = s.trim()
+  if (t === 'text') return written(s)
+  if (t === 'list') return e.type === 'link' ? [s] : one === '' ? [] : one.split(/\s*,\s*/).filter(Boolean)
+  if (t === 'number') return one === '' || isNumber(one) ? one : undefined
+  if (t === 'checkbox') return /^(true|yes|on|1)$/i.test(one) ? 'true' : /^(false|no|off|0|)$/i.test(one) ? 'false' : undefined
+  if (t === 'date') return one === '' || isDate(one) ? one : isTime(one) ? one.slice(0, 10) : undefined
+  return one === '' || isTime(one) ? one : isDate(one) ? `${one}T00:00` : undefined
+}
+function change(i, t) {
+  const e = S.rows[i], v = as(e, t), was = e.value; S.ask = null
+  if (v === undefined) { S.ask = { name: e.name, type: t, was: e.type === 'list' ? e.values.join(', ') : e.value }; return draw({ row: i, part: 'value' }) }
+  S.hint[e.name] = t
+  if (t === 'list') items({ ...e, style: 'block' }, v.map((s) => written(s))); else value(e, v)
+  draw({ row: i, part: 'value' })
+  if (e.type === 'datetime' && t === 'date') toast(`The time, ${was.slice(11)}, is gone from the file`, [{ label: 'Undo', onclick: () => back(S.undo, S.redo) }])
+}
+function start(from = 'add') { S.folded = false; S.draft = { from }; draw({ draft: true }) }
+/** The new row gets its name, and only now is it in the file. */
+function add(name, go = true) {
+  name = name.trim(); const dash = S.draft?.from === 'dash'
+  if (S.rows.some((r) => r.name === name)) { if (go) { S.draft.taken = name; S.draft.typed = name; draw({ draft: true }) } return false }
+  S.draft = null; closeNames()
+  save(whole([...(S.front ?? []), `${keyOf(name)}:${KNOWN[name] === 'checkbox' ? ' false' : ''}`], dash ? S.body.slice(1) : S.body))
+  draw(go ? { row: S.rows.length - 1, part: 'value' } : undefined); return true
+}
+
+// ── Drawing the properties ──
+function props() {
+  if (S.bad) return broken()
+  if (!S.rows.length && !S.draft) return null
+  const n = S.rows.filter((e) => e.type !== 'comment').length, shut = S.folded && !S.draft
+  return h('section', { class: `props${shut ? ' folded' : ''}`, id: 'props', 'aria-label': 'Properties' },
+    h('h2', { class: 'ph' }, h('button', { type: 'button', 'aria-expanded': String(!shut), 'aria-controls': 'rows', title: shut ? 'Show the properties' : 'Fold the properties', onclick: () => { S.folded = !S.folded; draw({ head: true }) } }, icon('chev'), shut ? `${n} ${n === 1 ? 'property' : 'properties'}` : 'Properties')),
+    h('div', { class: 'rows', id: 'rows', hidden: shut }, S.rows.map(row), S.draft ? draftRow() : null),
+    live() && !shut && !S.draft ? h('button', { type: 'button', class: 'add al-ghost', onclick: () => start() }, icon('plus'), 'Add property') : null)
+}
+function row(e, i) {
+  const ask = S.ask?.name === e.name && e.name ? S.ask : null, t = ask?.type ?? typeOf(e), label = e.name ?? 'Comment'
+  const r = h('div', { class: `pr${t === 'comment' ? ' cmt' : ''}`, role: 'group', 'aria-label': label }); r._i = i
+  r.append(live() ? h('button', { type: 'button', class: 'ty', tabindex: '-1', 'data-part': 'icon', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${label}: ${WORD[t] ?? 'Text'}. Type, move or delete`, title: `${WORD[t] ?? 'Text'}. Click for the menu, drag to move` }, ic(iconOf(e, t))) : h('span', { class: 'ty', title: WORD[t] ?? 'Text' }, ic(iconOf(e, t))))
+  if (e.name) r.append(live() ? h('input', { class: 'nm', 'data-part': 'name', value: e.name, 'aria-label': `Name of ${e.name}`, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', title: e.name }) : h('div', { class: 'nm', title: e.name }, e.name))
+  r.append(field(e, i, t, ask))
+  if (ask) r.append(say(`“${ask.was.length > 40 ? `${ask.was.slice(0, 40)}…` : ask.was}” is not ${NEEDS[ask.type]}. The file keeps it until you give ${ask.type === 'checkbox' ? 'the box a tick' : 'one'}.`, `Keep the ${WORD[e.type === 'link' ? 'text' : e.type].toLowerCase()}`, () => { S.ask = null; draw({ row: i, part: 'value' }) }))
+  return r
+}
+const say = (text, label, onclick) => h('div', { class: 'say', role: 'status' }, icon('warn'), h('span', {}, text), label ? h('button', { type: 'button', class: 'al-small', onclick }, label) : null)
+const shownDate = (s, t) => new Intl.DateTimeFormat(undefined, t === 'date' ? { dateStyle: 'long' } : { dateStyle: 'long', timeStyle: 'short' }).format(new Date(t === 'date' ? `${s}T00:00` : s.replace(' ', 'T')))
+function field(e, i, t, ask) {
+  const at = { 'data-part': 'value', 'aria-label': e.name }, v = ask ? '' : e.value ?? '', group = () => `${i}:${S.turn}`, now = () => S.rows[i]
+  const wrote = (yaml, g) => { S.ask = null; value(now(), yaml, g) }
+  if (t === 'raw' || t === 'comment') return h('div', { class: 'vl raw' }, h('code', { tabindex: '0', 'data-part': 'value', 'aria-label': `${e.name ?? 'Comment'}, as written` }, e.yaml.replace(new RegExp(`^ {${Math.min(...e.yaml.split('\n').filter((s) => s.trim()).map((s) => /^ */.exec(s)[0].length))}}`, 'gm'), '')), live() ? h('button', { type: 'button', class: 'al-ghost al-small', onclick: () => source(e.from + 2, e.to + 1) }, 'Edit in Source') : null)
+  if (t === 'list') return chips(e, i)
+  if (t === 'checkbox') {
+    const c = h('input', { type: 'checkbox', ...at, checked: /^true$/i.test(v), 'aria-disabled': live() ? null : 'true', tabindex: live() ? null : '-1', onclick: (x) => live() || x.preventDefault(), onchange: () => { wrote(String(c.checked)); if (ask) draw({ row: i, part: 'value' }) } })
+    c.indeterminate = !!ask
+    return h('div', { class: 'vl tick' }, c)
+  }
+  if (t === 'link' && S.edit !== e.name) return h('div', { class: 'vl adr' }, h('a', { href: v, ...at, 'aria-label': null, title: v, onclick: (x) => { x.preventDefault(); toast(`${new URL(v).host} opened in the Browser`) } }, v.replace(/^https?:\/\//, '')), live() ? h('button', { type: 'button', class: 'al-ghost al-icon', tabindex: '-1', 'data-part': 'pen', 'aria-label': `Change the address of ${e.name}`, title: 'Change the address (F2)', onclick: () => { S.edit = e.name; draw({ row: i, part: 'value', all: true }) } }, icon('pen')) : null)
+  if (!live()) return h('div', { class: `vl${v === '' ? ' none' : ''}` }, v === '' ? 'Empty' : t === 'date' || t === 'datetime' ? shownDate(v, t) : v)
+  if (t === 'date' || t === 'datetime') {
+    const d = h('input', { class: `vl${v ? '' : ' none'}`, type: t === 'date' ? 'date' : 'datetime-local', ...at, value: v.replace(' ', 'T'), step: /:\d\d:\d\d$/.test(v) ? '1' : null, max: t === 'date' ? '9999-12-31' : '9999-12-31T23:59' })
+    d.addEventListener('input', () => { if (d.value && +d.value.slice(0, 4) >= 1000) { d.classList.remove('none'); d.closest('.pr').querySelector('.say')?.remove(); wrote(v.includes(' ') ? d.value.replace('T', ' ') : d.value, group()) } else if (!d.value && !d.validity.badInput && now().value && !S.ask) wrote('', group()) })
+    return d
+  }
+  if (t === 'number') {
+    const n = h('input', { class: 'vl', inputmode: 'decimal', autocomplete: 'off', placeholder: 'Empty', ...at, value: v })
+    n.addEventListener('input', () => {
+      const s = n.value.trim().replace(/^([-+]?\d+),(\d+)$/, '$1.$2'), ok = s === '' || isNumber(s), r = n.closest('.pr')
+      n.toggleAttribute('data-bad', !ok); ok ? n.removeAttribute('aria-invalid') : n.setAttribute('aria-invalid', 'true')
+      if (ok && !(ask && s === '')) { r.querySelector('.say')?.remove(); wrote(s, group()) }
+    })
+    return n
+  }
+  const x = h('textarea', { class: 'vl', rows: '1', placeholder: 'Empty', spellcheck: 'false', ...at }); x.value = v
+  x.addEventListener('input', () => {
+    if (/\n/.test(x.value)) { const c = x.selectionStart; x.value = x.value.replace(/\s*\n\s*/g, ' '); x.setSelectionRange(c, c) }
+    wrote(t === 'empty' ? typedIn(x.value) : written(x.value, e.quote), group()); fit(x)
+  })
+  return x
+}
+function chips(e, i) {
+  const vals = e.values ?? [], cls = `vl chips${e.name === 'tags' ? ' tags' : ''}`
+  const chip = (v, k) => h('span', { class: 'al-chip', title: v.length > 40 ? v : null }, h('span', {}, v), live() ? h('button', { type: 'button', tabindex: '-1', 'data-part': 'cross', 'aria-label': `Remove ${v}`, onclick: () => drop(i, k) }, icon('close')) : null)
+  if (!live()) return h('div', { class: `${cls}${vals.length ? '' : ' none'}` }, vals.length ? vals.map(chip) : 'Empty')
+  const inp = h('input', { 'data-part': 'value', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'enter', placeholder: vals.length ? null : 'Empty', 'aria-label': `Add to ${e.name}` })
+  const box = h('div', { class: cls, onclick: (x) => x.target === box && inp.focus() }, vals.map(chip), inp)
+  inp.addEventListener('input', () => { if (inp.value.includes(',')) more(i, inp.value) })
+  inp.addEventListener('focus', () => (inp.placeholder = vals.length ? '' : 'Type one and press Enter'))
+  inp.addEventListener('blur', () => (inp.placeholder = vals.length ? '' : 'Empty'))
+  return box
+}
+/** What is typed becomes chips; one that is there already only shows itself. */
+function more(i, typed, go = true) {
+  const e = S.rows[i], old = e.items ?? [], vals = e.values ?? [], now = [...new Set(typed.split(',').map((s) => (e.name === 'tags' ? s.trim().replace(/^#/, '') : s.trim())).filter(Boolean))], fresh = now.filter((s) => !vals.includes(s))
+  if (fresh.length) items(e, [...old, ...fresh.map((s) => written(s, null, e.style === 'flow'))])
+  draw(go ? { row: i, part: 'value' } : undefined)
+  const again = now.find((s) => vals.includes(s)); if (!again) return
+  const c = document.querySelectorAll('.pr')[i].querySelectorAll('.al-chip')[vals.indexOf(again)]; c.classList.add('again'); setTimeout(() => c.classList.remove('again'), 900); tell(`${again} is there already`)
+}
+function drop(i, k) { const e = S.rows[i]; tell(`${e.values[k]} removed`); items(e, e.items.filter((_, x) => x !== k)); draw({ row: i, part: 'value' }) }
+function draftRow() {
+  const n = h('input', { class: 'nm', 'data-part': 'draft', placeholder: 'Name', role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'names', 'aria-autocomplete': 'list', 'aria-label': 'Name of the new property', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', value: S.draft.typed ?? '' })
+  n.addEventListener('input', () => { S.draft.typed = n.value; if (S.draft.taken) { S.draft.taken = null; r.querySelector('.say')?.remove() } names(n) })
+  n.addEventListener('focus', () => S.draft?.taken || names(n))
+  const r = h('div', { class: 'pr new', role: 'group', 'aria-label': 'New property' }, h('span', { class: 'ty' }, ic('text')), n, h('div', { class: 'vl none' }, 'Empty'), S.draft.taken ? say(`There is already a “${S.draft.taken}” here.`, 'Go to it', () => { const i = S.rows.findIndex((x) => x.name === S.draft.taken); S.draft = null; draw({ row: i, part: 'value' }) }) : null)
+  return r
+}
+function broken() {
+  const pre = h('pre', { contenteditable: live() ? 'plaintext-only' : null, role: live() ? 'textbox' : null, 'aria-multiline': live() ? 'true' : null, 'aria-label': live() ? 'Properties, as written' : null, spellcheck: 'false', tabindex: '0', 'data-part': 'yaml' }, S.front.join('\n'))
+  const say = h('div', {}), show = () => say.replaceChildren(S.bad ? notice({ tone: 'warn', title: 'These properties cannot be read', text: `Line ${S.bad.line}: ${S.bad.why}.`, actions: live() ? [{ label: 'Edit in Source', onclick: () => source(S.bad.line, S.bad.line) }] : [] }) : notice({ tone: 'ok', title: 'They can be read again', text: 'Leave the text to see the rows.' }))
+  pre.addEventListener('input', () => { save(['---', ...pre.textContent.replace(/\n$/, '').split('\n'), '---', ...S.body].join('\n'), `yaml:${S.turn}`); show() })
+  pre.addEventListener('focusout', () => S.bad || later(() => draw()))
+  show(); return h('section', { class: 'props broken', id: 'props', 'aria-label': 'Properties' }, say, pre)
+}
+function fit(x) { if (!CSS.supports('field-sizing', 'content')) { x.style.height = 'auto'; x.style.height = `${x.scrollHeight}px` } x.classList.toggle('long', x.scrollHeight > 96) }
+
+// ── Drawing the document. `to` is where the caret goes; without it, it stays where it is. ──
+function draw(to) {
+  if (S.mode === 'source') return drawSource()
+  const at = $('scroll').scrollTop; to ??= where(); closeNames(); closeSlash(); S.quiet = true
+  $('scroll').replaceChildren(h('div', { class: 'doc', id: 'doc' }, props(), S.body.map(line)))
+  document.querySelectorAll('.pr textarea').forEach(fit)
+  $('scroll').scrollTop = at; S.quiet = false
+  if (to) goTo(to)
+}
+function where() {
+  const a = document.activeElement, r = a?.closest?.('.pr'), l = a?.closest?.('.el')
+  if (l) return { line: l._i, at: caret(l)?.a }
+  if (a?.dataset?.part === 'draft') return { draft: true }
+  if (r && r._i !== undefined) return { row: r._i, part: a.dataset.part ?? 'value' }
+}
+const inRow = (i, part) => document.querySelectorAll('.pr:not(.new)')[i]?.querySelector(`[data-part='${part}']`)
+function goTo(to) {
+  if (to.line !== undefined) { const l = document.querySelectorAll('.el')[to.line]; return l && put(l, to.at ?? kindOf(S.body[to.line]).pre?.length ?? 0) }
+  const x = to.draft ? document.querySelector("[data-part='draft']") : to.head ? document.querySelector('.ph button') : to.add ? document.querySelector('.add') : inRow(to.row, to.part) ?? inRow(to.row, 'value')
+  if (!x) return
+  x.focus({ preventScroll: true }); x.scrollIntoView({ block: 'nearest' })
+  if (x.matches("textarea, input:not([type='checkbox'], [type='date'], [type='datetime-local'])")) x.setSelectionRange(to.all ? 0 : x.value.length, x.value.length)
+}
+const toText = () => { S.draft = null; draw({ line: S.body[0] === '' && S.body.length > 1 && S.front ? 1 : 0 }) }
+
+// ── Leaving a field. While a button of the mouse is down nothing is drawn anew, else its click would be lost. ──
+let down = false
+const later = (f) => setTimeout(() => (down ? addEventListener('pointerup', () => setTimeout(f, 40), { once: true, capture: true }) : f()))
+addEventListener('pointerdown', () => (down = true), true)
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => (down = false), true)
+const scroll = $('scroll')
+scroll.addEventListener('focusin', (e) => { if (S.quiet) return; S.turn++; S.start = S.text; e.target._was = e.target.value })
+scroll.addEventListener('focusout', (e) => {
+  const x = e.target, r = x.closest('.pr'); if (!r || S.quiet || !document.hasFocus()) return
+  const to = e.relatedTarget, part = x.dataset.part, i = r._i
+  if (part === 'draft') return later(() => { if (!S.draft || !x.isConnected || document.activeElement === x) return; const s = x.value.trim(); if (!s || !add(s, false)) { S.draft = null; draw() } })
+  if (part === 'name' && x.value.trim() !== S.rows[i].name) { if (!rename(i, x.value)) { toast(`There is already a “${x.value.trim()}” here, so the name stays “${S.rows[i].name}”`); x.value = S.rows[i].name } else later(() => x.isConnected && draw()) }
+  if (part === 'value' && r.querySelector('.chips') && x.value.trim()) { const s = x.value; x.value = ''; return later(() => more(i, s, false)) }
+  if (part === 'value' && x.hasAttribute('data-bad') && !r.contains(to)) return later(() => { if (x.isConnected && !document.querySelector('.say')) r.append(say(`“${x.value}” is not a number. The file still has ${S.rows[i].value || 'nothing here'}.`, 'Make it text', () => { value(S.rows[i], written(x.value)); draw({ row: i, part: 'value' }) })) })
+  if (r.contains(to)) return
+  later(() => { if (!x.isConnected || r.contains(document.activeElement)) return; const e2 = S.rows[i], was = r.querySelector('textarea.vl'); if (S.edit) S.edit = null; if (was && (typeOf(e2) === 'link' || !['text', 'empty'].includes(typeOf(e2)))) draw() })
+})
+
+// ── Keys in the properties ──
+scroll.addEventListener('keydown', (e) => {
+  const x = e.target, r = x.closest?.('.pr'), part = x.dataset?.part, mod = e.metaKey || e.ctrlKey
+  if (part === 'yaml' && (e.key === 'Escape' || (mod && e.key === 'Enter'))) { e.preventDefault(); return toText() }
+  if (!r || e.isComposing || !live()) return
+  const i = r._i, stop = () => e.preventDefault(), text = x.matches("textarea, input:not([type='checkbox'], [type='date'], [type='datetime-local'])")
+  const first = text && x.selectionStart === 0 && x.selectionEnd === 0, last = text && x.selectionStart === x.value.length && x.selectionEnd === x.value.length
+  if (mod && e.key === 'Enter') { stop(); if (part === 'draft' && x.value.trim()) add(x.value, false); return toText() }
+  if (part === 'draft') return draftKeys(e, x)
+  if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) { stop(); x.blur(); const n = move(i, e.key === 'ArrowUp' ? i - 1 : i + 2); return draw({ row: n, part: part === 'icon' || part === 'name' ? part : 'value' }) }
+  if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') { stop(); return menu(i) }
+  if (mod || e.altKey) return
+  const go = (n, p = part === 'name' || part === 'icon' ? part : 'value') => { stop(); n < 0 ? 0 : n < S.rows.length ? goTo({ row: n, part: p }) : toText() }
+  if (e.key === 'Escape') {
+    stop()
+    if (S.ask) { S.ask = null; return draw({ row: i, part: 'value' }) }
+    if (part === 'name' && x.value !== S.rows[i].name) { x.value = S.rows[i].name; return }
+    if (r.querySelector('.chips') && x.value) { x.value = ''; return }
+    if (part === 'value' && (S.text !== S.start || x.hasAttribute('data-bad')) && !r.querySelector('.chips')) { const s = S.start; if (s !== S.text) { S.undo.pop(); take(s); S.group = null; paint() } return draw({ row: i, part: 'value' }) }
+    return toText()
+  }
+  if (part === 'cross') { const k = [...r.querySelectorAll("[data-part='cross']")], n = k.indexOf(x); if (e.key === 'ArrowLeft') { stop(); k[Math.max(0, n - 1)].focus() } else if (e.key === 'ArrowRight') { stop(); (k[n + 1] ?? r.querySelector("[data-part='value']")).focus() } else if (e.key === 'Backspace' || e.key === 'Delete') { stop(); drop(i, n) } return }
+  if (e.key === 'Enter' && part !== 'icon' && part !== 'pen' && x.tagName !== 'BUTTON') {
+    if (x.tagName === 'A') return
+    stop()
+    if (part === 'name') return (x.value.trim() !== S.rows[i].name && S.rows.some((o) => o.name === x.value.trim())) ? taken(r, x) : goTo({ row: i, part: 'value' })
+    if (r.querySelector('.chips') && x.value.trim()) return more(i, x.value)
+    if (x.hasAttribute('data-bad')) return x.blur()
+    return i + 1 < S.rows.length ? goTo({ row: i + 1, part: 'value' }) : (x.blur(), later(() => start()))
+  }
+  if (e.key === 'F2' && S.rows[i].type === 'link') { stop(); S.edit = S.rows[i].name; return draw({ row: i, part: 'value', all: true }) }
+  if (e.key === 'Backspace' && r.querySelector('.chips') && part === 'value' && first) { const n = S.rows[i].values?.length; if (n) { stop(); drop(i, n - 1) } return }
+  const line1 = !text || x.tagName !== 'TEXTAREA' || x.scrollHeight < 40
+  if (e.key === 'ArrowUp' && !/^date/.test(x.type) && (line1 || first)) return go(i - 1)
+  if (e.key === 'ArrowDown' && !/^date/.test(x.type) && (line1 || last)) { if (part === 'icon') return go(i + 1); return go(i + 1) }
+  if (e.key === 'ArrowRight' && (part === 'icon' || (part === 'name' && last))) { stop(); return goTo({ row: i, part: part === 'icon' ? 'name' : 'value' }) }
+  if (e.key === 'ArrowRight' && x.tagName === 'A') { stop(); return r.querySelector("[data-part='pen']").focus() }
+  if (e.key === 'ArrowLeft' && part !== 'icon' && (first || (!text && !/^date/.test(x.type)))) {
+    stop(); if (part === 'pen') return goTo({ row: i, part: 'value' })
+    const c = part === 'value' && [...r.querySelectorAll("[data-part='cross']")].at(-1); if (c) return c.focus()
+    goTo({ row: i, part: part === 'name' || !S.rows[i].name ? 'icon' : 'name' })
+  }
+})
+function taken(r, x) { r.querySelector('.say')?.remove(); x.setAttribute('aria-invalid', 'true'); r.append(say(`There is already a “${x.value.trim()}” here.`, 'Put the name back', () => { x.value = S.rows[r._i].name; draw({ row: r._i, part: 'name' }) })) }
+
+// ── The names for a new property ──
+let nm = null
+function names(inp) {
+  const q = inp.value.trim().toLowerCase(), box = $('names'), have = S.rows.map((r) => r.name)
+  const hits = Object.keys(KNOWN).filter((n) => !have.includes(n) && n.includes(q)).sort((a, b) => b.startsWith(q) - a.startsWith(q))
+  const own = q && !hits.includes(inp.value.trim()) && !have.includes(inp.value.trim()) ? inp.value.trim() : null
+  const all = [...hits.map((n) => ({ n, el: [ic(iconOf({ name: n, type: KNOWN[n] })), h('span', { class: 't' }, n), h('span', { class: 'm' }, WORD[KNOWN[n]])] })), ...(own ? [{ n: own, el: [icon('plus'), h('span', { class: 't' }, `“${own}”`), h('span', { class: 'm' }, 'a new name')] }] : [])]
+  if (!all.length) return closeNames()
+  if (own && !hits[0]?.startsWith(q)) all.unshift(all.pop())
+  nm = { all, i: 0, inp }
+  box.replaceChildren(...all.map((a, i) => h('div', { role: 'option', id: `nm${i}`, 'aria-selected': 'false', onmousedown: (e) => { e.preventDefault(); add(a.n) }, onpointermove: () => nm?.i !== i && pickName(i) }, a.el)))
+  box.hidden = false; box.scrollTop = 0; inp.setAttribute('aria-expanded', 'true'); pickName(0); spot(box, inp)
+}
+function pickName(i) { nm.i = i; [...$('names').children].forEach((x, k) => x.setAttribute('aria-selected', String(k === i))); $('names').children[i].scrollIntoView({ block: 'nearest' }); nm.inp.setAttribute('aria-activedescendant', `nm${i}`) }
+function closeNames() { if (!nm) return; nm.inp.setAttribute('aria-expanded', 'false'); nm.inp.removeAttribute('aria-activedescendant'); nm = null; $('names').hidden = true }
+function draftKeys(e, x) {
+  const stop = () => e.preventDefault()
+  if (e.key === 'ArrowDown' && nm) { stop(); pickName((nm.i + 1) % nm.all.length) }
+  else if (e.key === 'ArrowUp') { stop(); if (nm) pickName((nm.i - 1 + nm.all.length) % nm.all.length) }
+  else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
+    const touched = nm && (nm.i > 0 || x.value.trim()); stop()
+    if (x.value.trim() || touched) add(touched ? nm.all[nm.i].n : x.value); else toText()
+  } else if (e.key === 'Escape') { stop(); const dash = S.draft.from === 'dash'; S.draft = null; draw(dash ? { line: 0, at: 3 } : S.rows.length ? { add: true } : { line: 0 }) }
+}
+/** A list under what it belongs to, or over it when there is no room. */
+function spot(box, el) {
+  const r = el.getBoundingClientRect(); box.style.maxHeight = ''
+  const max = box.offsetHeight, under = innerHeight - r.bottom - 12, up = under < Math.min(max, 160) && r.top > under
+  box.style.maxHeight = `${Math.min(max, up ? r.top - 12 : under)}px`
+  box.style.left = `${Math.max(8, Math.min(r.left, innerWidth - box.offsetWidth - 8))}px`; box.style.top = `${up ? r.top - box.offsetHeight - 4 : r.bottom + 4}px`
+}
+
+// ── The menu on the icon ──
+function menu(i, byMouse) {
+  $('popm')?.remove()
+  const e = S.rows[i], btn = inRow(i, 'icon'), t = e.type === 'link' ? 'text' : S.ask?.name === e.name && e.name ? null : typeOf(e) === 'empty' ? 'text' : typeOf(e), m0 = where()
+  const item = (attrs, act, ...kids) => { const b = mi({ ...attrs, onclick: (x) => { x.stopPropagation(); m.hidePopover(); act() } }, kids); return b }
+  const plain = e.type === 'raw' || e.type === 'comment'
+  const m = makeMenu('popm', e.name ?? 'Comment', [
+    ...(plain ? [item({}, () => source(e.from + 2, e.to + 1), icon('pen'), 'Edit in Source')] : [h('div', { role: 'group', 'aria-label': 'Type' }, TYPES.map(([k, l]) => item({ role: 'menuitemradio', 'aria-checked': String(k === t) }, () => k !== t && change(i, k), ic(k), h('span', { class: 'al-lbl' }, l), k === t || as(e, k) !== undefined ? null : h('span', { class: 'al-hint' }, `needs ${NEEDS[k]}`))))]),
+    h('hr', { 'aria-hidden': 'true' }),
+    item({ disabled: i === 0 }, () => draw({ row: move(i, i - 1), part: 'icon' }), icon('chev'), 'Move up', h('span', { class: 'al-key al-hint', 'aria-hidden': 'true' }, '⌥↑')),
+    item({ disabled: i === S.rows.length - 1 }, () => draw({ row: move(i, i + 2), part: 'icon' }), icon('chev'), 'Move down', h('span', { class: 'al-key al-hint', 'aria-hidden': 'true' }, '⌥↓')),
+    h('hr', { 'aria-hidden': 'true' }),
+    item({ class: 'al-mi al-danger' }, () => remove(i), icon('trash'), 'Delete'),
+  ])
+  m.querySelectorAll('.al-mi').forEach((b) => b.textContent.startsWith('Move up') && (b.querySelector('svg').style.rotate = '180deg'))
+  document.body.append(m); m.showPopover(); btn.setAttribute('aria-expanded', 'true')
+  const r = btn.getBoundingClientRect()
+  Object.assign(m.style, { position: 'fixed', positionArea: 'none', inset: 'auto', margin: '0', left: `${Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8))}px`, top: `${Math.max(8, Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 8))}px` })
+  m.addEventListener('beforetoggle', () => (btn._shut = Date.now()))
+  m.addEventListener('toggle', (x) => { if (x.newState === 'closed') { btn.setAttribute('aria-expanded', 'false'); m.remove(); if (!byMouse && document.activeElement === document.body && m0) goTo(m0) } })
+  ;(m.querySelector("[aria-checked='true']") ?? m.querySelector('.al-mi')).focus({ preventScroll: true })
+}
+scroll.addEventListener('click', (e) => { const b = e.target.closest('button.ty'); if (b && !b._moved && !(Date.now() - (b._shut ?? 0) < 250 && e.detail)) menu(b.closest('.pr')._i, e.detail > 0); if (b) b._moved = false })
+scroll.addEventListener('contextmenu', (e) => { const r = e.target.closest('.pr'); if (r?._i !== undefined && live() && !e.target.matches(':focus')) { e.preventDefault(); menu(r._i, true) } })
+
+// ── Dragging by the icon ──
+scroll.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button.ty'); if (!b || e.button) return
+  const r = b.closest('.pr'), i = r._i, box = r.parentElement, id = e.pointerId, y0 = e.clientY, s0 = scroll.scrollTop
+  let on = false, y = y0, to = i, raf
+  const all = [...box.querySelectorAll('.pr')]
+  const place = () => {
+    r.style.translate = `14px ${y - y0 + scroll.scrollTop - s0}px`
+    const at = y - box.getBoundingClientRect().top; to = all.findIndex((x) => at < x.offsetTop + x.offsetHeight / 2); if (to < 0) to = all.length
+    const none = to === i || to === i + 1; box.toggleAttribute('data-drop', !none); box.style.setProperty('--drop', `${to < all.length ? all[to].offsetTop : box.offsetHeight}px`)
+  }
+  const roll = () => { const v = scroll.getBoundingClientRect(), d = y < v.top + 40 ? y - v.top - 40 : y > v.bottom - 40 ? y - v.bottom + 40 : 0; if (d) { scroll.scrollTop += Math.max(-14, Math.min(14, d / 3)); place() } raf = requestAnimationFrame(roll) }
+  const moved = (x) => { if (x.pointerId !== id) return; y = x.clientY; if (!on && Math.abs(y - y0) > 4) { on = true; b.setPointerCapture(id); r.classList.add('up'); document.documentElement.classList.add('dragging'); roll() } if (on) place() }
+  const end = (keep) => {
+    removeEventListener('pointermove', moved); removeEventListener('pointerup', up); removeEventListener('pointercancel', off); removeEventListener('keydown', key, true); cancelAnimationFrame(raf)
+    if (!on) return
+    b._moved = true; setTimeout(() => (b._moved = false)); document.documentElement.classList.remove('dragging'); box.removeAttribute('data-drop'); r.classList.remove('up')
+    const from = r.getBoundingClientRect().top; r.style.translate = ''
+    let x = r; if (keep && to !== i && to !== i + 1) { const n = move(i, to); draw(); x = document.querySelectorAll('.pr')[n] }
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) x.animate([{ translate: `0 ${from - x.getBoundingClientRect().top}px` }, { translate: '0 0' }], { duration: 140, easing: 'ease-out' })
+  }
+  const up = (x) => x.pointerId === id && end(true), off = (x) => x.pointerId === id && end(false), key = (x) => { if (x.key === 'Escape' && on) { x.preventDefault(); x.stopPropagation(); end(false); tell('Not moved') } }
+  addEventListener('pointermove', moved); addEventListener('pointerup', up); addEventListener('pointercancel', off); addEventListener('keydown', key, true)
+})
+
+// ── The lines of the document, as in markdown.html ──
+function kindOf(s) {
+  let m
+  if (s === '') return { t: 'blank' }
+  if ((m = /^(#{1,6}) /.exec(s))) return { t: 'h', n: m[1].length, pre: m[0] }
+  if (/^-{3,}$/.test(s)) return { t: 'hr' }
+  if ((m = /^[-*] |^\d+\. /.exec(s))) return { t: 'li', pre: m[0] }
+  return { t: 'p' }
+}
+const mk = (s, c = '') => `<span class="mk ${c}">${esc(s)}</span>`
+function inline(s, at = 0) {
+  let out = '', from = 0
+  for (const m of s.matchAll(/`([^`]+)`|\*\*(.+?)\*\*/g)) { const a = at + m.index, q = m[1] ? '`' : '**'; out += `${esc(s.slice(from, m.index))}<span class="pc ${m[1] ? 'code' : ''}" data-s="${a}" data-e="${a + m[0].length}">${mk(q)}${m[1] ? esc(m[1]) : `<b>${esc(m[2])}</b>`}${mk(q)}</span>`; from = m.index + m[0].length }
+  return out + esc(s.slice(from))
+}
+function line(s, i) {
+  const k = kindOf(s), el = h('div', { class: 'el', spellcheck: 'false', role: live() ? 'textbox' : k.t === 'h' ? 'heading' : null, 'aria-level': !live() && k.t === 'h' ? k.n : null, 'aria-label': live() ? { h: 'Heading', li: 'List item' }[k.t] ?? 'Text' : null, contenteditable: live() ? 'plaintext-only' : null, tabindex: live() ? '0' : null })
+  el._i = i; el.innerHTML = (k.pre ? mk(k.pre, 'ln') : '') + inline(s.slice(k.pre?.length ?? 0), k.pre?.length ?? 0)
+  return h('div', { class: `bl t-${k.t}${k.n ? ` h${Math.min(k.n, 2)}` : ''}`, hidden: S.draft?.from === 'dash' && i === 0 }, k.t === 'li' ? h('span', { class: 'w', 'aria-hidden': 'true' }, /^\d/.test(k.pre) ? k.pre.trim() : '•') : null, el)
+}
+function caret(el) {
+  const s = getSelection(); if (!s.rangeCount || !el.contains(s.anchorNode)) return null
+  const r = s.getRangeAt(0), n = (node, o) => { const x = document.createRange(); x.selectNodeContents(el); x.setEnd(node, o); return x.toString().length }
+  return { a: n(r.startContainer, r.startOffset), b: n(r.endContainer, r.endOffset) }
+}
+const show = (el, a) => { for (const p of el.querySelectorAll('.pc')) p.classList.toggle('on', a >= +p.dataset.s && a <= +p.dataset.e) }
+function put(el, a) {
+  el.focus({ preventScroll: true }); show(el, a)
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n, left = a, to = [el, 0]
+  while ((n = w.nextNode())) { to = [n, Math.min(left, n.length)]; if (left <= n.length) break; left -= n.length }
+  getSelection().setBaseAndExtent(...to, ...to); el.scrollIntoView({ block: 'nearest' })
+}
+const lineIs = (i, l, group) => { const b = [...S.body]; b.splice(i, 1, ...l); save(whole(S.front, b), group) }
+scroll.addEventListener('input', (e) => {
+  const el = e.target.closest('.el'); if (!el || e.isComposing) return
+  const i = el._i, s = el.textContent, a = caret(el)?.a ?? 0, was = kindOf(S.body[i])
+  lineIs(i, [s], `line:${i}:${S.turn}`)
+  if (i === 0 && s === '---' && !S.front) return start('dash')
+  if (JSON.stringify(was) !== JSON.stringify(kindOf(s))) draw({ line: i, at: a }); else { el.innerHTML = line(s, i).lastChild.innerHTML; put(el, a) }
+  slash(document.querySelectorAll('.el')[i])
+})
+scroll.addEventListener('keydown', (e) => {
+  const el = e.target.closest?.('.el'); if (!el || !live() || slashKeys(e) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+  const i = el._i, s = S.body[i], c = caret(el), k = kindOf(s); if (!c) return
+  if (e.key === 'Enter') { e.preventDefault(); if (k.t === 'li' && s === k.pre) { lineIs(i, ['']); return draw({ line: i, at: 0 }) } const pre = k.t === 'li' && c.a >= k.pre.length ? k.pre.replace(/\d+/, (n) => +n + 1) : ''; lineIs(i, [s.slice(0, c.a), pre + s.slice(c.b)]); draw({ line: i + 1, at: pre.length }) }
+  if (e.key === 'Backspace' && c.a === c.b) {
+    if (k.pre && c.a === k.pre.length) { e.preventDefault(); lineIs(i, [s.slice(c.a)]); draw({ line: i, at: 0 }) }
+    else if (c.a === 0) { e.preventDefault(); if (!i) return; const p = S.body[i - 1], b = [...S.body]; b.splice(i - 1, 2, p + s); save(whole(S.front, b)); draw({ line: i - 1, at: p.length }) }
+  }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const up = e.key === 'ArrowUp', r = getSelection().getRangeAt(0).getBoundingClientRect(), o = el.getBoundingClientRect()
+    if (r.height && !(up ? r.top - o.top < 26 : o.bottom - r.bottom < 22)) return
+    if (up && !i) { if (S.rows.length && !S.folded) { e.preventDefault(); goTo({ row: S.rows.length - 1, part: 'value' }) } else if (S.rows.length) { e.preventDefault(); goTo({ head: true }) } return }
+    const n = document.querySelectorAll('.el')[i + (up ? -1 : 1)]; if (n) { e.preventDefault(); put(n, Math.min(n.textContent.length, Math.max(kindOf(S.body[n._i]).pre?.length ?? 0, c.a))) }
+  }
+})
+document.addEventListener('selectionchange', () => { const el = document.activeElement?.closest?.('.el'), c = el && live() && caret(el); if (c && !down) show(el, c.a) })
+scroll.addEventListener('focusout', (e) => { const el = e.target.closest('.el'); if (el) { show(el, -1); closeSlash() } })
+scroll.addEventListener('scroll', () => { closeSlash(); if (nm) spot($('names'), nm.inp) })
+scroll.addEventListener('mousedown', (e) => { if (e.target.id === 'doc' && live()) { e.preventDefault(); const b = $('props')?.getBoundingClientRect(), first = document.querySelector('.el').getBoundingClientRect(); if (!b && e.clientY < first.top) put(document.querySelector('.el'), 0); else if (e.clientY > first.bottom) put([...document.querySelectorAll('.el')].at(-1), 0) } })
+
+// ── The / menu: Properties is new in it ──
+const ADD = [['Properties', '---', 'at the top'], ['Table', '▦', '| … |'], ['Checklist', '☑', '- [ ]'], ['List', '•', '-', '- '], ['Numbered list', '1.', '1.', '1. '], ['Heading 1', 'H1', '#', '# '], ['Heading 2', 'H2', '##', '## '], ['Code block', '‹›', '```'], ['Quote', '❝', '>'], ['Picture', '▣', '![ ]'], ['Rule', '—', '---', '---']]
+let sl = null
+function slash(el) {
+  const t = el?.textContent ?? ''; if (!t.startsWith('/')) return closeSlash()
+  const q = t.slice(1).toLowerCase(), hits = ADD.filter((a) => a[0].toLowerCase().includes(q)); if (!hits.length) return closeSlash()
+  sl = { el, hits, i: 0 }
+  $('slash').replaceChildren(...hits.map((a, i) => h('div', { role: 'option', 'aria-selected': String(!i), onmousedown: (e) => { e.preventDefault(); pick(i) }, onpointermove: () => mark(i) }, h('span', { class: 'g', 'aria-hidden': 'true' }, a[1]), h('span', { class: 't' }, a[0] === 'Properties' && S.rows.length ? 'Property' : a[0]), h('span', { class: 'm' }, a[2]))))
+  $('slash').hidden = false; spot($('slash'), el)
+}
+const mark = (i) => { sl.i = i; [...$('slash').children].forEach((x, k) => x.setAttribute('aria-selected', String(k === i))); $('slash').children[i].scrollIntoView({ block: 'nearest' }) }
+function closeSlash() { $('slash').hidden = true; sl = null }
+function pick(k) {
+  const a = sl.hits[k], i = sl.el._i; closeSlash()
+  if (a[0] === 'Properties') { lineIs(i, [''], S.group); return S.bad ? draw() : start('slash') }
+  if (!a[3]) { lineIs(i, [''], S.group); draw({ line: i, at: 0 }); return toast(`${a[0]} is as in “Markdown”`) }
+  lineIs(i, [a[3]], S.group); draw({ line: i, at: a[3].length })
+}
+function slashKeys(e) {
+  if (!sl) return false
+  const n = sl.hits.length
+  if (e.key === 'ArrowDown') mark((sl.i + 1) % n); else if (e.key === 'ArrowUp') mark((sl.i - 1 + n) % n); else if (e.key === 'Enter' || e.key === 'Tab') pick(sl.i); else if (e.key === 'Escape') closeSlash(); else return false
+  e.preventDefault(); return true
+}
+
+// ── The file's text ──
+/** The lines of `b` that are not in `a`, and those of `a` that are gone. */
+function diff(a, b) {
+  a = a.split('\n'); b = b.split('\n')
+  const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+  const out = []; let i = 0, j = 0
+  while (i < n || j < m) { if (i < n && j < m && a[i] === b[j]) { i++; j++ } else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) out.push({ out: a[i++] }); else out.push({ in: b[j], at: j++ }) }
+  return out
+}
+const views = new Set()
+function view(host, label, pad) {
+  const box = h('div', { 'aria-hidden': 'true' }), ta = h('textarea', { 'aria-label': label, spellcheck: 'false', 'data-part': 'source' }), v = { host, ta, box }
+  ta.addEventListener('input', () => { S.ask = S.draft = null; save(ta.value, `file:${S.turn}`); if (S.mode !== 'source') draw(null) })
+  ta.addEventListener('focus', () => S.turn++)
+  host.replaceChildren(h('div', { class: 'src' }, box, ta)); views.add(v); return v
+}
+function paint() {
+  const d = S.undo.length ? diff(S.undo.at(-1), S.text) : [], fresh = new Set(d.map((x) => x.at)), l = S.text.split('\n'), end = S.front ? S.front.length + 1 : -1
+  const col = (s, i) => { const m = i > 0 && i < end && KEY.exec(s); return i === end || (i === 0 && end > 0) || (i < end && /^\s*#/.test(s)) ? `<span class="d">${esc(s)}</span>` : m ? `<span class="k">${esc(m[1])}</span>${esc(s.slice(m[1].length))}` : i > end && /^#/.test(s) ? `<span class="h">${esc(s)}</span>` : esc(s) }
+  for (const v of views) { if (!v.host.isConnected || !v.ta.isConnected) { views.delete(v); continue } if (v.ta.value !== S.text) v.ta.value = S.text; v.box.replaceChildren(...l.map((s, i) => h('div', { class: `ln${fresh.has(i) ? ' new' : ''}` }, h('i', {}, String(i + 1)), h('span', { class: 'x', html: col(s, i) })))) }
+  const same = !d.length
+  $('last').replaceChildren(...(same ? [h('p', {}, S.undo.length ? 'Nothing: the text is as it was.' : 'Nothing yet. Every other line stays as it is, always.')] : d.slice(0, 14).map((x) => (x.out !== undefined ? h('div', { class: 'out' }, `− ${x.out}`) : h('div', { class: 'in' }, `+ ${x.in}`)))))
+}
+function drawSource(a = 1, b = 0) {
+  const v = view($('scroll'), 'Source'); paint()
+  const l = S.text.split('\n'), at = l.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), to = b >= a ? l.slice(0, b).join('\n').length : at
+  v.ta.focus({ preventScroll: true }); v.ta.setSelectionRange(at, to); $('scroll').scrollTop = Math.max(0, v.box.children[a - 1].offsetTop - 160)
+}
+/** To Source, with a row's lines selected. */
+function source(a, b) { S.mode = 'source'; around(); drawSource(a, b) }
+
+// ── Around it ──
+function mode(m) { S.mode = m; S.draft = S.ask = S.edit = null; around(); if (m === 'source') drawSource(); else { draw(null); $('scroll').scrollTop = 0 } }
+function around() {
+  const path = DOCS[S.doc].path, name = path.split('/').pop()
+  $('pg').dataset.mode = S.mode
+  $('tools').replaceChildren(h('div', { class: 'seg', role: 'group', 'aria-label': 'Show as' }, [['live', 'Live'], ['source', 'Source'], ['read', 'Reading']].map(([m, l]) => h('button', { type: 'button', 'aria-pressed': String(S.mode === m), onclick: () => mode(m) }, l))))
+  $('bar').replaceChildren(h('b', {}, 'harbor-api'), h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': 'false' }, status('waiting'), agentMark('claude'), 'webhooks'), h('button', { type: 'button', class: 'tb', role: 'tab', 'aria-selected': 'true' }, icon('file'), name))
+  $('vh').replaceChildren(h('span', { class: 'where', title: path }, path.slice(0, -name.length), h('b', {}, name)), h('span', { class: 'saved', id: 'saved', role: 'status' }, 'Saved'), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'al-ghost al-small wide', onclick: () => toast('Open with… is as today') }, 'Open with…'), h('button', { type: 'button', class: 'al-ghost al-icon al-small', 'aria-label': 'Close', title: 'Close', onclick: () => toast('It closes here') }, icon('close')))
+  for (const r of document.querySelectorAll('.rv-seg input[name="Show"]')) r.checked = r.value === S.mode
+}
+function open(doc) { Object.assign(S, { doc, undo: [], redo: [], group: null, folded: false, hint: {} }); if (S.mode === 'source') S.mode = 'live'; take(DOCS[doc].text); $('how').textContent = DOCS[doc].how; mode(S.mode); paint() }
+document.addEventListener('keydown', (e) => {
+  const mod = e.metaKey || e.ctrlKey
+  if (mod && e.code === 'KeyZ') { e.preventDefault(); return e.shiftKey ? back(S.redo, S.undo) : back(S.undo, S.redo) }
+  if (mod && e.code === 'KeyE' && !e.shiftKey) { e.preventDefault(); mode(S.mode === 'source' ? 'live' : 'source') }
+})
+const seg = (name, opts, now, on) => h('fieldset', { class: 'rv-seg', onchange: (e) => on(e.target.value) }, h('legend', { class: 'al-sr' }, name), opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === now }), l)))
+const phone = (on) => document.body.toggleAttribute('data-phone', on)
+$('review').replaceWith(reviewStrip({ page: 'Properties', extra: [
+  seg('Document', [['usual', 'Usual'], ['many', 'Many'], ['none', 'None'], ['broken', 'Broken']], S.doc, open), seg('Show', [['live', 'Live'], ['read', 'Reading']], S.mode, mode),
+  h('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, h('input', { type: 'checkbox', checked: params.get('phone') === '1', onchange: (e) => phone(e.target.checked) }), 'Phone')] }))
+phone(params.get('phone') === '1')
+$('keylist').append(...KEYS.flatMap(([k, t]) => [h('dt', {}, k), h('dd', {}, t)]))
+view($('file'), 'The file’s text'); open(S.doc)
+</script>
+</body>
+</html>
