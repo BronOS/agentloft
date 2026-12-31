@@ -25,10 +25,10 @@ brew install --cask bronos/tap/agentloft
 
 **On a Linux server**, there is nothing to do first: the desktop app connects over SSH and offers to install it there.
 
-Then choose a project's folder and start an agent from the + menu. You need
-[Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex/cli) installed; there is more under
-[What it needs](#what-it-needs). agentloft has no account of its own. Your agents use the sign-in, the model and the settings
-that they already have.
+Then choose a project's folder and start an agent from the + menu. If there is no agent on that computer yet, agentloft offers to
+install [Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex/cli) with its maker's own
+command; there is more under [What it needs](#what-it-needs). agentloft has no account of its own. Your agents use the sign-in,
+the model and the settings that they already have.
 
 ## What you do with it
 
@@ -141,7 +141,7 @@ You can write your own in TypeScript: [Writing a plugin](docs/plugins/guide.md).
 - **A Mac:** Apple silicon and macOS 13 or newer.
 - **Linux, a computer or a server:** x86-64 or ARM64, with glibc 2.28 or newer. Ubuntu 22.04, Debian 12 and AlmaLinux 9 are among
   those tried.
-- **Agents:** Claude Code, Codex or both, installed and signed in.
+- **Agents:** Claude Code, Codex or both. agentloft can install them, and you sign in with your own account.
 
 To update on a Mac: `brew upgrade --cask agentloft`, then open the app again. It asks before it restarts the background service.
 

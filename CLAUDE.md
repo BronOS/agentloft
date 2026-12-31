@@ -80,7 +80,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
 - `daemon/src/agents/`: agents (ADR 0033), by part: `status` (the claim's view and the one precedence), `gate` (the
   send gate and the draft's keys), `hook` (the per-terminal hook queues), `start` and `checks` (launch, resume, restart,
   the launch checks), `home` and `skills` (the folders core builds), `detect` (the adapters' cached answers), `reply`,
-  `bin` (`<data>/bin/`, first on every terminal's PATH, holding only the daemon's own `aloft`).
+  `bin` (`<data>/bin/`, first on every terminal's PATH, holding only the daemon's own `aloft`), `install/` (an agent's program installed
+  by its maker's own command, and why it was not; ADR 0082, `client/src/agents/install/`).
   `daemon/src/handlers/agents/` are their methods. On disk: `<data>/agents/<adapter>/homes/<terminal>/` and
   `<data>/agents/<adapter>/skills/<project>/<hash>/`.
 - `daemon/src/browser/`: the Browser: `address` (what was typed, and what is kept), `files` (the file server, on ports
@@ -123,6 +124,8 @@ design system, the v1 findings), and every Step 3 screen follows it.
   the test daemon and the helpers of `client/e2e/` from this checkout, so a change of a helper's name there breaks them.
 - `testkit/stand-in-agent/`: a program that plays a coding agent in a pty (plain, `--as claude`, `--as codex`) for
   the tests, so no test runs a real CLI; see its README.
+- `testkit/stand-in-installer/`: a script that plays the makers' installers (the knob `installer`; it puts the stand-in agent into the
+  test's own home, or fails as told), so no test runs a real one; see its README.
 - `testkit/inbox-feed/`: the contract `inbox-feed` (`docs/plugins/inbox-feed.md`) for the tests of both sides: good and bad
   examples, and a small reader that follows a source's list. `plugin/` is the least that opens an item as Inbox
   does (the specs of Gmail's repository use it).
@@ -274,6 +277,15 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
   (`no_forbidden_flag_for_any_grants`, `the_deny_list_is_never_shorter`, `daemon/src/plugins/deno/tests.rs`).
 - The file fence is one function, property-tested: nothing resolves outside the granted folder
   (`nothing_resolves_outside_the_root`, `daemon/src/plugins/fence_tests.rs`).
+- An agent is installed only by a command that is a constant of the daemon's, chosen by the agent's id, and only for an owner's window:
+  no guest, plugin, agent or local shell (`the_makers_commands_are_fixed`, `daemon/src/agents/install/tests.rs`; `only_an_owner_s_device_installs`,
+  `daemon/src/access/tests.rs`; `only_the_person_s_window_installs`, `daemon/tests/agents_install.rs`).
+- Install approves only agentloft's own plugin of the picked agent, by the stage whose words were shown, and in the desktop app only with the
+  system dialog's yes to that stage (`an_install_approves_the_plugin_shown_and_no_other`, `daemon/tests/agents_install.rs`;
+  `client/src/agents/install/approval.test.tsx`).
+- An installer's tab, and an agent's tab whose run started signed out, are never a guest's, whatever is shared
+  (`an_installer_and_a_sign_in_are_never_a_guest_s`, `daemon/src/access/tests.rs`; `an_install_and_its_sign_in_never_reach_a_guest`,
+  `daemon/tests/agents_install.rs`).
 - The guest closure never widens by a hidden plugin (`the_closure_never_widens_by_a_hidden_plugin`,
   `the_closure_is_closed`, `daemon/src/plugins/closure_tests.rs`).
 - `ctx.net.server` reaches only the origin the person saved in a `server` setting, never agentloft's own ports here, a redirect's target or
@@ -371,6 +383,6 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
 - A change of the network settings cuts only the connections older than it (`daemon/tests/network.rs`).
 - No provider in any agent type (`no_agent_type_names_a_provider`), and an adapter's env reaches only its agent's
   environment (`an_agent_s_secret_reaches_only_its_environment`, `daemon/tests/no_secret_anywhere.rs`).
-- Tests never reach the real `claude` or `codex`: a test daemon finds programs on a system-only PATH with the
+- Tests never reach the real `claude` or `codex`, nor a maker's installer: a test daemon finds programs on a system-only PATH with the
   stand-in's shims first (`loginPath`, `daemon/tests/common/mod.rs`), and an e2e run fails unless both names resolve
   to the shims (`guardShims`, `client/e2e/fixture.ts`).

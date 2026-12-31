@@ -45,6 +45,15 @@ If the server has no agentloft, the app offers to install it, and offers an upda
 - An agentloft that you reach by a link, not over SSH, is updated on its own computer.
 - To remove it: `~/.local/share/agentloft/bin/aloft service uninstall` on the server.
 
+A new server has no coding agent yet. Open a project there, and agentloft offers to install Claude Code, Codex or both:
+
+- It runs the maker's own command, which you see first, in a tab. The server needs `curl` and access to the internet for this,
+  and no administrator password.
+- The agent then opens in that tab and asks you to sign in. The link it shows opens in the browser of your own computer.
+  For Codex, first allow device code login in the security settings of ChatGPT.
+- The program goes into `~/.local/bin`. agentloft finds it there. For your own `ssh` sessions you may have to add that folder to your PATH:
+  agentloft shows the line for it.
+
 
 - **My SSH setup** does what `ssh` does in your terminal. **A key file** uses that key. **A password** is asked for at each
   connection, as agentloft does not keep it.
