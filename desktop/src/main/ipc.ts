@@ -5,7 +5,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Approve, NetworkSettings, ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import { daemonId, parseReport, webOrigin } from './daemons.ts'
-import { MAX_SEEN, type Named } from './updates.ts'
+import type { Named } from './updates.ts'
 
 /** The project window's verbs (`sdk/src/bridge.ts`), and the first-run page's two. */
 /** What a folder from the system's picker is for: a plugin to add, or a project to open. */
@@ -183,7 +183,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'seeUpdate':
       return args.length === 1 && typeof args[0] === 'string' && STAGE.test(args[0]) ? [args[0]] : null
     case 'confirmUpdates': {
-      if (args.length !== 1 || !Array.isArray(args[0]) || !args[0].length || args[0].length > MAX_SEEN) return null
+      // As many as there are plugins: main asks in several questions, and each must be one it read.
+      if (args.length !== 1 || !Array.isArray(args[0]) || !args[0].length) return null
       const all = args[0].map(namedUpdate)
       return all.every((n) => n !== null) ? [all] : null
     }

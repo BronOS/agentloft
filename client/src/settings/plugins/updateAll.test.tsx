@@ -1,8 +1,9 @@
+import { ConnectionClosed } from '@agentloft/sdk/client.ts'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeApi, PERMS, plugin, staged } from './fixtures.ts'
 import type { PluginApi, Staged } from './shapes.ts'
-import { UpdateAll } from './UpdateAll.tsx'
+import { summary, UpdateAll } from './UpdateAll.tsx'
 import { KEEP, KEEP_MS, UpdateRound, type System } from './updateAll.ts'
 
 beforeAll(() => {
@@ -23,6 +24,7 @@ const some = (...ids: string[]) => ids.map((id) => plugin({ id, name: id.toUpper
 function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({}), over: Partial<PluginApi> = {}) {
   const times = new Map<string, number>()
   const open = new Map<string, string>()
+  const versions = new Map(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => [id, '1.0.0']))
   const f = fakeApi({
     stage: async (source) => {
       const id = 'plugin' in source ? source.plugin : ''
@@ -45,14 +47,28 @@ function daemon(change: (id: string, time: number) => Partial<Staged> = () => ({
       const id = open.get(stage)
       if (!id) throw new Error('no such stage: stage it again')
       open.delete(stage)
+      versions.set(id, '1.1.0')
       return { plugin: plugin({ id, name: id.toUpperCase(), version: '1.1.0' }) }
     },
+    list: async () => ({ plugins: [...versions].map(([id, version]) => plugin({ id, version })), secrets: { backend: 'keyfile', state: 'ready' } }),
     ...over,
   })
-  return { ...f, open, did: (name: string) => f.calls.filter((c) => c[0] === name).map((c) => c[1]) }
+  return { ...f, open, versions, did: (name: string) => f.calls.filter((c) => c[0] === name).map((c) => c[1]) }
 }
 const refuse = (words: string): never => {
   throw new Error(words)
+}
+
+const lost = () => Promise.reject(new ConnectionClosed())
+const full = () => Promise.reject(new Error('the disk is full'))
+/** How a round of one plugin ends when its approval goes this way. */
+async function end(approve: (d: ReturnType<typeof daemon>) => PluginApi['approve'], over: Partial<PluginApi> = {}) {
+  const d = daemon()
+  const r = new UpdateRound({ ...d.api, approve: approve(d), ...over }, some('a'), null)
+  await r.read()
+  await r.run()
+  expect(r.step).toBe('done')
+  return { at: r.rows[0]!.at, now: r.rows[0]!.now, says: summary(r.rows, r.step) }
 }
 
 describe('a round of updates', () => {
@@ -168,6 +184,27 @@ describe('a round of updates', () => {
     expect(r.rows.map((x) => x.at)).toEqual(['cannot', 'cannot', 'updated'])
   })
 
+  it('one taken off meanwhile, or that takes kinds of file, is in no batch, in a browser too', async () => {
+    const d = daemon((id) => (id === 'a' ? { installed: undefined as never } : id === 'b' ? { takes: ['Opens .sh files, instead of Editor'] } : {}))
+    const r = new UpdateRound(d.api, some('a', 'b', 'c'), null)
+    await r.read()
+    expect(r.rows.map((x) => [x.id, x.at])).toEqual([['a', 'cannot'], ['b', 'cannot'], ['c', 'ready']])
+    await r.run()
+    expect(d.did('approve')).toEqual([{ stage: 'c-1' }])
+    expect(d.open.size).toBe(0)
+  })
+
+  it('at the end the daemon says what is installed, and what it did not say is not claimed', async () => {
+    expect(await end(() => full)).toEqual({ at: 'not', now: '1.0.0', says: 'Nothing was updated. Not updated: A.' })
+    // Another window installed a version meanwhile, or took it off.
+    expect(await end((d) => () => (d.versions.set('a', '1.0.5'), full()))).toMatchObject({ at: 'not', now: '1.0.5' })
+    expect(await end((d) => () => (d.versions.delete('a'), full()))).toMatchObject({ at: 'not', now: null })
+    // The connection closed: the daemon went on to the end, or may still be at it.
+    expect(await end((d) => () => (d.versions.set('a', '1.1.0'), lost()))).toMatchObject({ at: 'updated', says: '1 plugin updated.' })
+    expect(await end(() => lost)).toEqual({ at: 'not', now: undefined, says: 'Not confirmed: A.' })
+    expect(await end(() => full, { list: lost })).toEqual({ at: 'not', now: undefined, says: 'Not confirmed: A.' })
+  })
+
   it('left while it reads, it lets every stage go, the ones that come later too', async () => {
     const d = daemon()
     const r = new UpdateRound(d.api, some('a', 'b', 'c'), null)
@@ -215,6 +252,19 @@ describe('Update all', () => {
     fireEvent.click(last)
     await wait()
     expect(closed).toBe(1)
+  })
+
+  it('says "Stays at" only of what the daemon confirmed', async () => {
+    const d = daemon(undefined, { approve: full, list: lost })
+    render(<UpdateAll plugins={some('a')} api={d.api} confirm={null} onClose={cleanup} />)
+    await wait()
+    await wait(1000)
+    fireEvent.click(button())
+    await wait()
+    await wait()
+    expect(screen.getByText('Was at 1.0.0')).toBeTruthy()
+    expect(screen.getByText('Not confirmed')).toBeTruthy()
+    expect(screen.queryByText(/Stays at/)).toBeNull()
   })
 
   it('Not now lets the stages go', async () => {

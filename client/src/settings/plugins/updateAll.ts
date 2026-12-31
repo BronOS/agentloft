@@ -2,6 +2,7 @@
 // app once more, to the system: ADR 0081) and each is updated by its own approval. One that cannot be read, is not allowed or
 // fails stops no other.
 
+import { ConnectionClosed } from '@agentloft/sdk/client.ts'
 import { why } from '../../context.ts'
 import type { Confirm } from './Approve.tsx'
 import type { PluginApi, PluginInfo, Staged } from './shapes.ts'
@@ -17,7 +18,12 @@ export interface UpdateRow {
   at: 'reading' | 'ready' | 'cannot' | 'waiting' | 'updating' | 'updated' | 'not'
   /** What the person sees and says yes to. */
   staged?: Staged
-  why?: string
+  why?: string | undefined
+  /** At the end, for one not updated: the version the daemon says is installed, `null` for none; absent when it did not say, or
+   * may still be at it. */
+  now?: string | null
+  /** The daemon was asked to install it, and the connection closed before it answered. */
+  unsure?: boolean
 }
 
 export type Step = 'reading' | 'ready' | 'asking' | 'updating' | 'done'
@@ -104,7 +110,12 @@ export class UpdateRound {
       const staged = await this.stage(id)
       if (this.gone) return this.drop(staged)
       const next = staged.plugin.version
-      const alone = staged.downgrade || staged.oldData !== undefined || (this.system !== null && !(await this.seen(staged)))
+      // Taken off by another client meanwhile: this would be a new install, which has choices of its own.
+      if (!staged.installed) {
+        this.drop(staged)
+        throw new Error('It is not installed any more')
+      }
+      const alone = staged.downgrade || !!staged.takes?.length || staged.oldData !== undefined || (this.system !== null && !(await this.seen(staged)))
       if (this.gone) return this.drop(staged)
       if (alone) {
         // A question of its own, which one yes for all cannot answer.
@@ -113,14 +124,15 @@ export class UpdateRound {
       } else {
         if (this.kept.size < KEEP) this.kept.set(id, { staged, at: this.now() })
         else this.drop(staged)
-        change = { at: 'ready', next, staged, ...(staged.installed ? { was: staged.installed.version } : {}) }
+        change = { at: 'ready', next, staged, was: staged.installed.version }
       }
     } catch (e) {
       change = { at: 'cannot', why: why(e) }
     }
     const all = this.rows.map((r) => (r.id === id ? { ...r, ...change } : r))
     if (all.some((r) => r.at === 'reading')) return this.show(all)
-    this.step = all.some((r) => r.at === 'ready') ? 'ready' : 'done'
+    if (!all.some((r) => r.at === 'ready')) return this.finish(all)
+    this.step = 'ready'
     // All read: the ones that ask for more come first, where they are seen without scrolling.
     this.show([...all.filter(asks), ...all.filter((r) => !asks(r))])
   }
@@ -146,8 +158,7 @@ export class UpdateRound {
       try {
         yes = await this.system.ask(todo.map((r) => named(r.staged!)))
       } catch (e) {
-        this.step = 'done'
-        return all({ at: 'not', why: why(e) })
+        return this.finish(this.rows.map((r) => (r.at === 'ready' ? { ...r, at: 'not', why: why(e) } : r)))
       }
       if (this.gone) return
       if (!yes) {
@@ -158,13 +169,33 @@ export class UpdateRound {
     }
     this.step = 'updating'
     all({ at: 'waiting' })
-    for (const [i, r] of todo.entries()) {
+    for (const r of todo) {
       if (this.gone) return
       this.set(r.id, { at: 'updating' })
-      const change = await this.updateOne(r.id, r.staged!)
-      if (i === todo.length - 1) this.step = 'done'
-      this.set(r.id, change)
+      this.set(r.id, await this.updateOne(r.id, r.staged!))
     }
+    await this.finish(this.rows)
+  }
+
+  /** The end: what is installed now is the daemon's word, since another window may have updated one, or the daemon gone on after the
+   * connection closed. */
+  private async finish(rows: readonly UpdateRow[]) {
+    if (rows.some((r) => r.at !== 'updated')) {
+      try {
+        const versions = new Map((await this.api.list()).plugins.map((p) => [p.id, p.version]))
+        rows = rows.map((r) => {
+          if (r.at === 'updated') return r
+          const now = versions.get(r.id) ?? null
+          if (now === r.next && now !== r.was) return { ...r, at: 'updated', why: undefined }
+          return now === r.was && r.unsure ? r : { ...r, now }
+        })
+      } catch {
+        // No answer: the rows say that it is not known.
+      }
+    }
+    this.step = 'done'
+    // New rows in any case: they are what shows the step.
+    this.show([...rows])
   }
 
   private async updateOne(id: string, seen: Staged): Promise<Partial<UpdateRow>> {
@@ -184,7 +215,7 @@ export class UpdateRound {
       return { at: 'updated', next: plugin.version }
     } catch (e) {
       if (staged) this.drop(staged)
-      return { at: 'not', why: why(e) }
+      return { at: 'not', why: why(e), unsure: e instanceof ConnectionClosed }
     }
   }
 

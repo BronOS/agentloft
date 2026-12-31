@@ -24,6 +24,8 @@ const systemUpdates: System | null =
   bridge?.seeUpdate && bridge.confirmUpdates && bridge.approveUpdate ? { see: bridge.seeUpdate, ask: bridge.confirmUpdates, approve: bridge.approveUpdate } : null
 
 const count = (n: number) => `${n} ${n === 1 ? 'plugin' : 'plugins'}`
+/** Where one that was not updated is, by the daemon's last word. */
+const place = (r: UpdateRow) => (r.now === undefined ? `Was at ${r.was}` : r.now === null ? 'Not installed any more' : r.now === r.was ? `Stays at ${r.was}` : `Now at ${r.now}`)
 const names = (rows: readonly UpdateRow[]) => new Intl.ListFormat('en').format(rows.map((r) => r.name))
 
 /** The line over the list: how far it is, and what to look at. */
@@ -36,7 +38,8 @@ export function summary(rows: readonly UpdateRow[], step: Step): string {
     const [now] = at('updating')
     return now ? `Updating ${now.name}…` : 'Updating…'
   }
-  if (step === 'done') return [updated.length ? `${count(updated.length)} updated.` : 'Nothing was updated.', ...(not.length ? [`Not updated: ${names(not)}.`] : [])].join(' ')
+  const [sure, unsure] = [not.filter((r) => r.now !== undefined), not.filter((r) => r.now === undefined)]
+  if (step === 'done') return [updated.length ? `${count(updated.length)} updated.` : unsure.length ? '' : 'Nothing was updated.', ...(sure.length ? [`Not updated: ${names(sure)}.`] : []), ...(unsure.length ? [`Not confirmed: ${names(unsure)}.`] : [])].filter(Boolean).join(' ')
   const ready = at('ready')
   const more = ready.filter(asks)
   const rest = ready.length - more.length
@@ -132,9 +135,9 @@ function Row({ r, done }: { r: UpdateRow; done: boolean }): ReactNode {
         <PluginIcon icon={r.icon} plugin={r.id} />
         <div className="t">
           <b>{r.name}</b>
-          <small>{r.at === 'not' || (done && r.at === 'cannot') ? `Stays at ${r.was}` : `${r.was} to ${r.next}`}</small>
+          <small>{done && r.at !== 'updated' ? place(r) : `${r.was} to ${r.next}`}</small>
         </div>
-        <State at={done && r.at === 'cannot' ? 'not' : r.at} />
+        <State at={done && r.at === 'cannot' ? 'not' : r.at} unsure={r.unsure || done ? r.now === undefined : false} />
       </div>
       {r.why ? <p className="up-why">{r.why}</p> : null}
       {s ? (
@@ -152,7 +155,7 @@ function Row({ r, done }: { r: UpdateRow; done: boolean }): ReactNode {
   )
 }
 
-function State({ at }: { at: UpdateRow['at'] }): ReactNode {
+function State({ at, unsure }: { at: UpdateRow['at']; unsure: boolean }): ReactNode {
   if (at === 'updated')
     return (
       <span className="al-chip" data-tone="ok">
@@ -162,7 +165,7 @@ function State({ at }: { at: UpdateRow['at'] }): ReactNode {
   if (at === 'cannot' || at === 'not')
     return (
       <span className="al-chip" data-tone="error">
-        {at === 'not' ? 'Not updated' : 'Can’t update'}
+        {at === 'cannot' ? 'Can’t update' : unsure ? 'Not confirmed' : 'Not updated'}
       </span>
     )
   const words = { reading: 'Reading…', ready: '', waiting: 'Waiting', updating: 'Updating…' }[at]

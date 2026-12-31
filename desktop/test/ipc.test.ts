@@ -210,5 +210,7 @@ test('Update all: the page names stages and their manifests, and nothing else', 
     assert.equal(argsOf('approveUpdate', [bad]), null, JSON.stringify(bad))
     assert.equal(argsOf('confirmUpdates', [[one, bad]]), null, JSON.stringify(bad))
   }
-  for (const bad of [[], [[]], [one], [Array.from({ length: 65 }, () => one)]]) assert.equal(argsOf('confirmUpdates', bad), null)
+  // However many plugins have an update: main asks in several questions.
+  assert.equal(argsOf('confirmUpdates', [Array.from({ length: 65 }, () => one)])?.length, 1)
+  for (const bad of [[], [[]], [one]]) assert.equal(argsOf('confirmUpdates', bad), null)
 })
