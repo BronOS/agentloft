@@ -17,6 +17,8 @@ use common::{Daemon, Folder, SYSTEM_PATH, Ws, credential, redeem, secret, tcp, u
 const WAIT: Duration = Duration::from_secs(30);
 /// What the stand-in's sign-in screen shows.
 const LINK: &str = "SECRET-LINK";
+/// What the stand-in shows once it runs.
+const READY: &str = "stand-in claude session";
 
 struct World {
     folder: Folder,
@@ -96,6 +98,23 @@ impl World {
                 return v;
             }
             assert!(Instant::now() < deadline, "{what}: last {v}\n{}", self.d.stderr.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn until_ended(&mut self, terminal: &Value) {
+        let deadline = Instant::now() + WAIT;
+        while self.tabs().await.iter().any(|t| &t["terminal"] == terminal && t["state"]["kind"] == "running") {
+            assert!(Instant::now() < deadline, "{:?}", self.tabs().await);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Until `guest` sees that tab, and no other.
+    async fn until_shown(&mut self, guest: &mut Watched, terminal: &Value) {
+        let deadline = Instant::now() + WAIT;
+        while guest.sees().await != [terminal.clone()] {
+            assert!(Instant::now() < deadline, "{:?}\n{}", self.tabs().await, self.d.stderr.lock().unwrap());
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
@@ -350,14 +369,17 @@ async fn a_program_that_turns_up_later_is_found() {
     w.opened(&tab, "claude").await;
 }
 
-/// Closing the tab stops the installer, and the next one has its turn; nothing of an install outlives the daemon.
+/// Closing the tab stops the installer and gives up the one that waited; nothing of an install outlives the daemon.
 #[tokio::test]
 async fn an_install_ends_with_its_tab_and_with_the_daemon() {
     let mut w = World::new("inst-close", "wait", true).await;
     let tab = w.install(&["claude", "codex"]).await;
     assert!(w.owner.call("terminal.close", json!({"terminal": tab})).await.get("result").is_some());
-    w.until_no_job("claude").await;
-    w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
+    for agent in ["claude", "codex"] {
+        w.until_no_job(agent).await;
+    }
+    assert!(w.tabs().await.is_empty(), "nothing started in its place");
+    w.install(&["codex"]).await;
     w.restart().await;
     assert!(w.tabs().await.is_empty(), "its tab is gone");
     assert!(w.agent("codex").await.get("installing").is_none());
@@ -564,12 +586,175 @@ async fn a_signed_in_agent_shows_to_a_guest_by_itself() {
     assert!(made.unwrap().status.success());
     let mut guest = w.guest("all", json!([])).await;
     let tab = w.open("claude").await;
-    let deadline = Instant::now() + WAIT;
-    while guest.sees().await != [tab.clone()] {
-        assert!(Instant::now() < deadline, "{:?}\n{}", w.tabs().await, w.d.stderr.lock().unwrap());
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    w.until_shown(&mut guest, &tab).await;
     assert!(guest.ws.seen.iter().any(|t| t.contains("\"tab.changed\"") || t.contains("\"layout.changed\"")), "told");
+}
+
+/// Claude Code there and signed in, its `auth status` as `.status` in the home says: `wait` (until `.status-go` is there),
+/// `fails`, or a number of seconds. Every one asked is a line of `.status-asked`.
+fn claude_with_a_status(home: &Path, status: &str) {
+    std::fs::write(home.join(".status"), status).unwrap();
+    std::fs::write(home.join(".claude-signed-in"), "").unwrap();
+    let made = std::process::Command::new(home.join("installer")).arg("claude").env("HOME", home).output();
+    assert!(made.unwrap().status.success());
+    let (program, inner) = (home.join(".local/bin/claude"), home.join("claude-inner"));
+    std::fs::rename(&program, &inner).unwrap();
+    let wrapper = r#"#!/bin/sh
+if [ "$*" = 'auth status' ]; then
+  echo asked >> "$HOME/.status-asked"
+  how=$(cat "$HOME/.status")
+  case $how in
+    wait) while [ ! -e "$HOME/.status-go" ]; do sleep 0.1; done ;;
+    fails) echo 'it broke' >&2; exit 3 ;;
+    *) sleep "$how" ;;
+  esac
+fi
+exec "$HOME/claude-inner" "$@"
+"#;
+    std::fs::write(&program, wrapper).unwrap();
+    executable(&program);
+}
+
+/// The person's agent starts while its check still runs: only a guest waits for the answer.
+#[tokio::test]
+async fn a_start_does_not_wait_for_the_check_a_guest_waits_for() {
+    let mut w = World::new("inst-check-slow", "ok", false).await;
+    claude_with_a_status(&w.folder.0, "wait");
+    w.approve("agentloft.claude").await;
+    let mut guest = w.guest("all", json!([])).await;
+    let tab = w.open("claude").await;
+    let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+    owner.shows(&tab, READY).await;
+    assert!(!w.folder.0.join(".status-go").exists(), "nothing answered yet");
+    guest.listen().await;
+    assert!(guest.sees().await.is_empty(), "{:?}", guest.ws.seen);
+    std::fs::write(w.folder.0.join(".status-go"), "").unwrap();
+    w.until_shown(&mut guest, &tab).await;
+}
+
+/// A check that fails or never answers is no yes, whatever the agent said long ago and whatever it says later: somebody may
+/// have signed in on that very screen. A guest is not even told of the tab, until Run again, whose own check is a yes.
+#[tokio::test]
+async fn a_run_whose_check_did_not_answer_stays_the_person_s() {
+    for how in ["fails", "wait"] {
+        let mut w = World::new("inst-check-none", "ok", false).await;
+        let home = w.folder.0.clone();
+        claude_with_a_status(&home, "0");
+        w.approve("agentloft.claude").await;
+        w.until_agent("claude", "signed in", |a| a["state"] == "ready").await;
+        // Signed out behind agentloft's back, so its new tab opens with a sign-in.
+        std::fs::remove_file(home.join(".claude-signed-in")).unwrap();
+        std::fs::write(home.join(".status"), how).unwrap();
+        let mut guest = w.guest("all", json!([])).await;
+        let tab = w.open("claude").await;
+        let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+        owner.shows(&tab, LINK).await;
+        // Longer than an adapter has to answer.
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        std::fs::write(home.join(".status"), "0").unwrap();
+        w.types(&tab, "\r").await;
+        owner.shows(&tab, READY).await;
+        w.until_agent("claude", "signed in again", |a| a["state"] == "ready").await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(guest.listen().await, 0, "{how}: {:?}", guest.ws.seen);
+        assert!(guest.sees().await.is_empty(), "{how}: {:?}", guest.ws.seen);
+        assert_eq!(w.tabs().await[0]["signIn"], true, "{how}");
+
+        w.types(&tab, "exit 1\r").await;
+        w.until_ended(&tab).await;
+        let again = w.owner.call("terminal.restart", json!({"terminal": tab})).await;
+        assert!(again.get("result").is_some(), "{again}");
+        w.until_shown(&mut guest, &tab).await;
+        assert!(!guest.holds(LINK), "{how}: {:?}", guest.ws.seen);
+    }
+}
+
+/// A yes that comes long after the start may be the person's own sign-in on that screen, also when the check was made before
+/// it, and also when the agent was signed in when it was last asked.
+#[tokio::test]
+async fn a_yes_that_comes_late_shows_a_guest_nothing() {
+    for signed_in_before in [true, false] {
+        let mut w = World::new("inst-check-late", "ok", false).await;
+        let home = w.folder.0.clone();
+        claude_with_a_status(&home, "0");
+        if !signed_in_before {
+            std::fs::remove_file(home.join(".claude-signed-in")).unwrap();
+        }
+        w.approve("agentloft.claude").await;
+        let was = if signed_in_before { "ready" } else { "notSignedIn" };
+        w.until_agent("claude", "asked", |a| a["state"] == was).await;
+        let _ = std::fs::remove_file(home.join(".claude-signed-in"));
+        std::fs::write(home.join(".status"), "6").unwrap();
+        let mut guest = w.guest("all", json!([])).await;
+        let tab = w.open("claude").await;
+        let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+        owner.shows(&tab, LINK).await;
+        w.types(&tab, "\r").await;
+        owner.shows(&tab, READY).await;
+        w.until_agent("claude", "signed in", |a| a["state"] == "ready").await;
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert_eq!(guest.listen().await, 0, "{signed_in_before}: {:?}", guest.ws.seen);
+        assert!(guest.sees().await.is_empty(), "{signed_in_before}: {:?}", guest.ws.seen);
+    }
+}
+
+/// Several agents that wait for a sign-in are asked about together: a plugin may start so many programs a minute, and a
+/// start needs one.
+#[tokio::test]
+async fn agents_that_wait_for_a_sign_in_are_asked_about_together() {
+    let mut w = World::new("inst-check-many", "ok", false).await;
+    let home = w.folder.0.clone();
+    claude_with_a_status(&home, "0");
+    std::fs::remove_file(home.join(".claude-signed-in")).unwrap();
+    w.approve("agentloft.claude").await;
+    for _ in 0..4 {
+        w.open("claude").await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    let asked = || std::fs::read_to_string(home.join(".status-asked")).unwrap().lines().count();
+    let before = asked();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert!(asked() - before <= 3, "{} in ten seconds", asked() - before);
+}
+
+/// The next installer starts only once the closed one is gone, also one that does not go at the first word.
+#[tokio::test]
+async fn an_installer_starts_once_the_closed_one_has_stopped() {
+    let mut w = World::new("inst-stop", "stubborn", true).await;
+    for agent in ["claude", "claude", "codex"] {
+        let tab = w.install(&[agent]).await;
+        let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+        owner.shows(&tab, "it does not stop").await;
+        w.close(&tab).await;
+    }
+    w.mode("wait");
+    let tab = w.install(&["claude"]).await;
+    let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+    owner.shows(&tab, "stand-in installer").await;
+    let overlap = std::fs::read_to_string(w.folder.0.join(".installer-overlap")).unwrap_or_default();
+    assert_eq!(overlap, "", "one ran still");
+}
+
+/// The answer names the tab's project: another window may have asked first, in another project.
+#[tokio::test]
+async fn an_install_answers_with_its_tab_s_project() {
+    let mut w = World::new("inst-where", "wait", true).await;
+    let tab = w.install(&["claude"]).await;
+    std::fs::create_dir(w.folder.0.join("other")).unwrap();
+    let other = w.owner.call("project.add", json!({"folder": w.folder.0.join("other")})).await["result"]["id"].clone();
+    let mut ask = w.ask(&["claude"]);
+    ask["project"] = other;
+    let answer = w.owner.call("agents.install", ask).await;
+    assert_eq!(answer["result"], json!({"terminal": tab, "project": w.project}));
+}
+
+/// A program that is replaced while it fails its check is another file: it is not held against the new one.
+#[tokio::test]
+async fn a_program_replaced_during_its_check_is_not_known_as_broken() {
+    let mut w = World::new("inst-replaced", "replaced", true).await;
+    w.install(&["claude"]).await;
+    assert_eq!(w.trouble("claude").await["trouble"], "broken");
+    assert_eq!(w.agent("claude").await["found"], true);
 }
 
 /// Its tab closed while it says "installed", about to open or waiting for its plugin: the install is over, and the agent
@@ -588,7 +773,7 @@ async fn a_tab_closed_once_it_is_installed_ends_the_install() {
     }
 }
 
-/// An installer that never ends is not ended: the windows hear that it takes long, and closing its tab lets the next one go.
+/// An installer that never ends is not ended: the windows hear that it takes long, and closing its tab ends it.
 #[tokio::test]
 async fn an_installer_that_takes_long_is_said_and_left_alone() {
     let mut w = World::new("inst-long", "wait", true).await;
@@ -602,8 +787,9 @@ async fn an_installer_that_takes_long_is_said_and_left_alone() {
     assert_eq!(w.tabs().await[0]["state"]["kind"], "running");
     assert_eq!(w.agent("codex").await["installing"]["state"], "next");
     w.close(&tab).await;
-    w.until_no_job("claude").await;
-    w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
+    for agent in ["claude", "codex"] {
+        w.until_no_job(agent).await;
+    }
 }
 
 /// Closed before anything of the installer was looked at: the same.
@@ -619,7 +805,7 @@ async fn a_tab_closed_at_once_ends_the_install() {
 }
 
 /// Closed while the new program is asked for its version: it is not installed in a tab that is gone, and the one that
-/// waited has its turn.
+/// waited is given up with it, so another install starts at once.
 #[tokio::test]
 async fn a_tab_closed_during_the_check_ends_the_install() {
     let mut w = World::new("inst-check", "slow", true).await;
@@ -632,9 +818,11 @@ async fn a_tab_closed_during_the_check_ends_the_install() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     w.mode("wait");
     w.close(&tab).await;
-    w.until_no_job("claude").await;
-    let codex = w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
-    assert_ne!(codex["installing"]["terminal"], tab);
+    for agent in ["claude", "codex"] {
+        w.until_no_job(agent).await;
+    }
+    let codex = w.install(&["codex"]).await;
+    assert!(codex.is_u64() && codex != tab, "{codex}");
 }
 
 /// Its plugin comes on some other way than by the tab's own button: the agent opens all the same.

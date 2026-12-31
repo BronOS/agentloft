@@ -25,6 +25,8 @@ const tabs = [tab(1, 'zsh'), tab(2, 'pnpm dev', { kind: 'command', argv: ['pnpm'
 const box = (n: number) => screen.getByRole('checkbox', { name: new RegExp(`t${n}$`) }) as HTMLInputElement
 const made = { invite: 'i1', link: 'http://localhost:7433/join#secret-secret-secret', expiresAt: '2026-12-15T21:00:00Z' }
 
+const show = (some: ReturnType<typeof tab>[]) => renderInApp(<InviteDialog project={project} tabs={some} open onClose={() => {}} />, { tabs: some })
+
 function open() {
   return renderInApp(<InviteDialog project={project} tabs={tabs} open onClose={() => {}} />, {
     tabs,
@@ -91,10 +93,21 @@ describe('InviteDialog', () => {
 
   it('does not offer a file opened in a terminal program', () => {
     const some = [tab(1, 'zsh'), tab(2, 'notes.md', { kind: 'command', file: { path: 'notes.md' } })]
-    renderInApp(<InviteDialog project={project} tabs={some} open onClose={() => {}} />, { tabs: some })
+    show(some)
     fireEvent.click(screen.getByLabelText('Only these tabs'))
     expect(screen.getAllByRole('checkbox')).toHaveLength(1)
     expect(screen.queryByText('notes.md')).toBeNull()
+  })
+
+  it('names the agents no guest is shown, and what shares them', () => {
+    const one = show([tab(1, 'zsh'), tab(2, 'Claude Code', { signIn: true })])
+    expect(screen.getByText('“Claude Code” is not shown to guests: its screen may hold a sign-in. Run it again to share it.')).toBeTruthy()
+    one.unmount()
+    const two = show([tab(1, 'Codex', { signIn: true }), tab(2, 'Claude Code', { signIn: true })])
+    expect(screen.getByText(/^“Codex” and “Claude Code” are not shown to guests: .* Run them again to share them\.$/)).toBeTruthy()
+    two.unmount()
+    show([tab(1, 'zsh')])
+    expect(screen.queryByText(/not shown to guests/)).toBeNull()
   })
 })
 

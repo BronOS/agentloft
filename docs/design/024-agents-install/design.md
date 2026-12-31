@@ -14,16 +14,20 @@ Approved by Oleg on 2026-12-31 with the mock-up, `docs/ux/screens/agents-install
    says so and has a Start button, and the agent opens as soon as the plugin is on, however that came.
 5. Not found: `reason.rs` gathers the facts, and the strip above the tab says what to do. The daemon goes on looking every ten seconds
    when the installer ended well. Try again runs in the same tab. An installer that runs for ten minutes: the strip says so, and what stops it.
+   Closing the tab of an installer that runs asks first; that, or closing a failed one's, drops the agents that waited for it.
 6. Every run of an agent starts with `TabInfo.signIn`, which hides it from guests, until the check made for it says that it is signed in
-   (`detect::RunCheck`). The agent is signed out: it stays, and the steps of its sign-in above it (`words.ts`), other ones for a person
-   at that computer than for one elsewhere. The daemon asks the adapter every few seconds until it is signed in.
+   (`detect::RunCheck`). The agent's start does not wait for that check, only the guests' view does. The agent is signed out: it stays,
+   and the steps of its sign-in above it (`words.ts`), other ones for a person at that computer than for one elsewhere. The daemon asks
+   the adapter every few seconds until it is signed in. That is for the person's windows alone: only the run's own check, within three
+   seconds of its start, ever shows it to a guest. The dialog that shares a project names the agents' tabs it hides (`InviteDialog.tsx`).
 
 ## The jobs
 
 One task (`tend`) follows all jobs. An exit, a closed tab, a plugin that came on, or ten seconds without any of these only wake it; it then
 looks anew at how things are (`step`) and does the one next thing. What takes long (the program's `--version`, the look for a reason, the
 agent's start) is done without the lock on the jobs, and counts only if its job still stands as it did. A job ends in `Inner::end` and nowhere
-else, so no order of events can leave one behind that blocks the others.
+else, by its own number and run, so no order of events can leave one behind that blocks the others, and none ends another's. A closed
+installer stays in `Inner::stopping` until it is gone; the next install waits for it (`Installs::stopped`).
 
 ## Where things are
 

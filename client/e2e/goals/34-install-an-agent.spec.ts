@@ -63,7 +63,9 @@ test('both are installed, one after the other, and each opens where its installe
   await expect(screen(page)).toContainText('stand-in installer: claude')
   // Its ✕ asks before it stops an install.
   await page.getByRole('button', { name: 'Close Install Claude Code' }).click()
-  await page.getByRole('dialog', { name: 'Stop installing Claude Code?' }).getByRole('button', { name: 'Keep it open' }).click()
+  const stop = page.getByRole('dialog', { name: 'Stop installing Claude Code?' })
+  await expect(stop).toContainText('Closing this tab stops the installer. You can install it again at any time.')
+  await stop.getByRole('button', { name: 'Keep it open' }).click()
   go()
 
   expect(await approved()).toEqual([
@@ -142,11 +144,9 @@ test('Not now is kept, and Install stays in the + menu, the start dialog and Set
   await expect(strip(second, /^Installing Codex on /)).toContainText('Claude Code is next')
   await expect(tabRow(second).getByRole('tab')).toHaveCount(1)
 
-  // Closing the tab stops it, and the one that waited has its turn. With that one closed too, nothing is on its way.
-  for (const agent of ['Codex', 'Claude Code']) {
-    await second.getByRole('button', { name: `Close Install ${agent}` }).click()
-    await second.getByRole('button', { name: 'Close and stop' }).click()
-  }
+  // Closing the tab stops it, and gives up the one that waited.
+  await second.getByRole('button', { name: 'Close Install Codex' }).click()
+  await second.getByRole('button', { name: 'Close and stop' }).click()
   await expect(question(page)).toBeVisible()
 })
 

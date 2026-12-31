@@ -5,7 +5,16 @@ set -eu
 agent=$1 stand_in=$2 state=$3 fixtures=$4
 mode=$(cat "$HOME/.installer-mode" 2>/dev/null || echo ok)
 bin=$HOME/.local/bin
+# One that starts while another still runs says so, in .installer-overlap.
+last=$(cat "$HOME/.installer-pid" 2>/dev/null || true)
+if [ -n "$last" ] && kill -0 "$last" 2>/dev/null; then echo "$last" >> "$HOME/.installer-overlap"; fi
+echo $$ > "$HOME/.installer-pid"
 echo "stand-in installer: $agent ($mode)"
+if [ "$mode" = stubborn ]; then
+  trap '' HUP TERM INT
+  echo 'it does not stop'
+  while :; do sleep 0.1; done
+fi
 if [ "$mode" = wait ]; then
   while [ ! -e "$HOME/.installer-go" ]; do sleep 0.1; done
 fi
@@ -19,6 +28,7 @@ mkdir -p "$bin"
 version=''
 [ "$mode" != broken ] || version='exit 1'
 [ "$mode" != slow ] || version='sleep 3'
+[ "$mode" != replaced ] || version='[ -e "$HOME/.replaced" ] || { : > "$HOME/.replaced"; echo "# another file" >> "$0"; exit 1; }'
 # Signed out until Enter is pressed on its sign-in screen; Codex keeps that in its home, as the real one does.
 if [ "$agent" = claude ]; then
   kept='$HOME/.claude-signed-in' status='auth status' no='{"loggedIn": false}'

@@ -122,9 +122,9 @@ describe('a computer with no agent', () => {
     expect(closed).toHaveBeenCalled()
   })
 
-  it('that another window installs already, in another project, shows there', async () => {
+  it('that another window installs already, in another project, shows there, though this one has not heard of the tab', async () => {
     vi.useFakeTimers()
-    const r = await mount(<InstallDialog agent={codex} project={project} onClose={() => {}} />, [claude, codex], { terminal: 9 }, [tab(9, 'Install Codex', { project: 'p2', install: 'codex' })])
+    const r = await mount(<InstallDialog agent={codex} project={project} onClose={() => {}} />, [claude, codex], { terminal: 9, project: 'p2' })
     act(() => void vi.advanceTimersByTime(ARM_MS))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install Codex' })))
     expect(r.showTab).toHaveBeenCalledWith('p2', 9)

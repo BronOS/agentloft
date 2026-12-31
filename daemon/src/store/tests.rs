@@ -389,3 +389,35 @@ fn only_menlo_becomes_the_built_in_font() {
         assert_eq!(setting(&store, "termFont"), serde_json::json!(migrated), "{stored}");
     }
 }
+
+// ── Schema 25 ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/// A store of 0.12.1 with agent tabs in it opens: they are there as they were, none an installer's.
+#[test]
+fn a_store_of_0_12_1_keeps_its_agent_tabs() {
+    use crate::ports::{Launch, Model as _, Records as _};
+    use agentloft_protocol::TerminalId;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_with(dir.path(), &migrate::MIGRATIONS[..24]).unwrap();
+    let sql = format!(
+        "{PROJECT};
+         INSERT INTO terminals (id, project_id, kind, argv_json, title, opened_by, created_at, agent) VALUES
+             (1, 'p_one', 'agent', NULL, 'Claude Code', '{{}}', 0, 'claude'),
+             (2, 'p_one', 'command', '[\"top\"]', NULL, '{{}}', 0, NULL),
+             (3, 'p_one', 'agent', NULL, 'reviewer', '{{}}', 0, 'codex');
+         INSERT INTO agents (terminal_id, adapter, agent, origin_json, isolated, session, run, label, mark, typed) VALUES
+             (1, 'agentloft.claude', 'claude', '{{\"kind\":\"owner\"}}', 0, 's-1', 4, 'Claude Code', 'C', 1),
+             (3, 'agentloft.codex', 'codex', '{{\"kind\":\"owner\"}}', 0, NULL, 1, 'Codex', 'X', 0);"
+    );
+    store.write(|tx| tx.execute_batch(&sql)).unwrap();
+    drop(store);
+    let d = crate::domain::SqlDomains::open(dir.path(), std::sync::Arc::new(crate::ports::SystemClock)).unwrap();
+    assert!(migrate::backup_path(&dir.path().join(DB_FILE), 24).exists(), "a backup first");
+    let tabs = d.terminal_records();
+    assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3].map(TerminalId));
+    assert!(tabs.iter().all(|t| t.install.is_none()), "{tabs:?}");
+    assert!(matches!(&tabs[0].launch, Launch::Agent { agent, .. } if agent.0 == "claude"), "{:?}", tabs[0]);
+    assert_eq!(tabs[2].title.as_deref(), Some("reviewer"));
+    let row = d.agent_row(TerminalId(1)).unwrap();
+    assert_eq!((row.run, row.typed, row.session.is_some()), (4, true, true));
+}

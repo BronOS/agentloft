@@ -856,13 +856,29 @@ pub(crate) fn kept_tab(r: &Rig, row: AgentRow) -> TerminalId {
         Ok(crate::ports::Created::New(t)) => {
             assert!(t.sign_in, "until its run is known to be signed in");
             let run = r.d.agent_row(t.id).unwrap().run;
-            r.d.set_sign_in(t.id, run + 1, false, false);
+            r.d.show_run(t.id, run + 1, false);
             assert!(r.state.tab(t.id).unwrap().sign_in, "another run's word is not this one's");
-            r.d.set_sign_in(t.id, run, false, false);
+            r.d.show_run(t.id, run, false);
             t.id
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// That no guest may see a run is kept with the run, before its program starts: a store that refuses starts nothing.
+#[tokio::test]
+async fn a_run_that_cannot_be_kept_private_does_not_start() {
+    let r = rig(false, Backends::default(), Default::default());
+    let id = kept_tab(&r, kept_row(AgentOrigin::Owner, Some("s-1"), 4, None));
+    let refuse = "CREATE TEMP TRIGGER t BEFORE UPDATE OF sign_in ON terminals BEGIN SELECT RAISE(ABORT, 'full'); END";
+    r.d.store().write(|tx| tx.execute_batch(refuse)).unwrap();
+    r.hosts.inner.reply("agent.launch", Ok(serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 5"]})));
+    let adapter = adapter_for(&r.state, &AgentId(AGENT.into()), &r.p).unwrap();
+    let (row, size) = (r.d.agent_row(id).unwrap(), ((80, 24), Default::default()));
+    let started = start_run(&r.state, &adapter, id, &r.p, r.folder.path(), row, None, size, 5, None).await;
+    assert!(matches!(started, Err(Refused::Unavailable(_))), "{started:?}");
+    assert!(r.log.spawns().is_empty());
+    assert_eq!(r.d.agent_row(id).unwrap().run, 4, "the tab is as its last run left it");
 }
 
 fn why(r: &Rig, id: TerminalId) -> (agentloft_protocol::TabState, Option<agentloft_protocol::AgentNote>) {

@@ -710,10 +710,14 @@ pub trait Records: Send + Sync {
     fn become_agent(&self, _id: TerminalId, _launch: Launch, _title: &str, _row: AgentRow) -> Result<(), DomainError> {
         Err(DomainError::Invalid("agents are not kept here".into()))
     }
-    /// Whether run `run` of an agent's tab may show a sign-in: no guest sees it from here on, or it may again. Nothing
-    /// when the tab has another run by now. Guests who watch are cut, and the change is told when `tell` (never of a tab
-    /// not announced yet).
-    fn set_sign_in(&self, _id: TerminalId, _run: u32, _on: bool, _tell: bool) {}
+    /// A new run of an agent's tab, before its program starts: its row, and that no guest sees the tab until
+    /// [`Records::show_run`], in one commit. Guests who watch are cut, and the change is told when `tell` (never of a tab
+    /// not announced yet). An error: nothing has changed, and nothing may start.
+    fn begin_run(&self, _id: TerminalId, _row: AgentRow, _tell: bool) -> Result<(), DomainError> {
+        Err(DomainError::Invalid("agents are not kept here".into()))
+    }
+    /// Guests may see run `run` of an agent's tab: it shows no sign-in. Nothing when the tab has another run by now.
+    fn show_run(&self, _id: TerminalId, _run: u32, _tell: bool) {}
     /// The program of `agent` that did not answer after its install, as [`Records::set_broken`] kept it.
     fn broken(&self, _agent: &str) -> Option<String> {
         None

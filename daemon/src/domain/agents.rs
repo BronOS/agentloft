@@ -301,18 +301,36 @@ impl SqlDomains {
 
     /// Replaces an agent tab's row: committed, then memory. Isolation never goes once set (sticky for the tab's
     /// life). Refused for a tab that is not an agent's.
-    pub(crate) fn put_agent_row(&self, id: TerminalId, mut row: AgentRow) -> Result<(), DomainError> {
+    pub(crate) fn put_agent_row(&self, id: TerminalId, row: AgentRow) -> Result<(), DomainError> {
         let _emit = self.emitting();
+        self.put_row(id, row, false)
+    }
+
+    /// A guest's list says whether it sees tab `id`: the whole layout, then the ones who watch it. Under the emit mutex.
+    pub(super) fn tell_guests_view(&self, project: &agentloft_protocol::ProjectId, id: TerminalId) {
+        self.send_layout(project);
+        self.send_tab(id);
+    }
+
+    /// Replaces tab `id`'s row; `private`: and hides the tab from guests, in the same commit. Under the emit mutex.
+    pub(super) fn put_row(&self, id: TerminalId, mut row: AgentRow, private: bool) -> Result<(), DomainError> {
         let before = self.read().agents.get(&id).cloned().ok_or(DomainError::NotFound)?;
         row.isolated |= before.isolated;
         row.typed |= before.typed;
         let row = row.fail_closed();
         self.store.transact(|tx| {
             save(tx, id, &row)?;
+            if private {
+                tx.execute("UPDATE terminals SET sign_in = 1 WHERE id = ?1", [id.0])?;
+            }
             Ok::<_, DomainError>(())
         })?;
-        if let Some(slot) = self.write().agents.get_mut(&id) {
+        let mut m = self.write();
+        if let Some(slot) = m.agents.get_mut(&id) {
             *slot = row;
+        }
+        if private && let Some(record) = m.terminals.iter_mut().find(|t| t.id == id) {
+            record.sign_in = true;
         }
         Ok(())
     }

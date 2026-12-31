@@ -44,7 +44,7 @@ export function useInstall(project: ProjectInfo | null): {
           if (other && !which.some((a) => a.id === other.id)) toast(`${namesOf(which)} ${which.length > 1 ? 'are' : 'is'} next, after ${other.label}`)
         } else {
           // Asked for by two windows, it runs once, in the project of the first: this window goes there.
-          const at = findTab(model, r.terminal)?.project ?? project.id
+          const at = r.project ?? project.id
           if (!win) await go({ project: at, terminal: r.terminal })
           else if (at === project.id) win.actions.opened(r.terminal)
           else win.actions.showTab(at, r.terminal)

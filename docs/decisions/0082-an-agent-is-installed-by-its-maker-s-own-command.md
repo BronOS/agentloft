@@ -29,17 +29,24 @@ no internet, or no curl, the pipe still ends with 0.
   window shows the line that would add it, to copy.
 - **The agent takes the installer's tab**: the same terminal, the next run. It asks for a sign-in on its own screen, with agentloft's steps
   above it. agentloft reads, keeps and logs no link, code or key.
-- **One installer at a time on a computer.** Others wait. Closing the tab of the one that runs stops it, and the next has its turn. A failed one
-  holds the others until the person tries again or takes the other one instead; closing its tab gives them up with it. One that runs
-  for ten minutes is said to take long, and never ended: a slow download is no fault. All of it is memory: a restart of the daemon stops an install and takes its tab away.
+- **One installer at a time on a computer.** Others wait. A failed one holds the others until the person tries again or takes the other
+  one instead. Closing the tab of one that runs or has failed gives up those that waited, so nothing is left that blocks another install;
+  the next one starts only once the closed one has really stopped, and says so when that takes long. One that runs for ten minutes is said
+  to take long, and never ended: a slow download is no fault, and closing its tab ends it. An install goes on when the window that asked
+  for it goes: the person pressed Install. All of it is memory: a restart of the daemon stops an install and takes its tab away.
 - **A guest sees neither.** An installer's tab is the owner's alone, whatever is shared, as a file in a terminal program is: not the
   screen, the title or that there is one. So is every run of an agent, until a check made for that very run says that it is signed in:
-  what the adapter said before may be long past. The check begins with the run, so a tab of an agent that is signed in shows to guests a
-  moment later, by itself. One whose person signed in on its screen stays theirs for the whole run, since what the screen showed is in its
-  history; Run again makes it a tab as any other. All this is kept across a restart of the daemon. An adapter that does not know whether its
-  agent is signed in: for the two bundled ones that is a no; for another plugin's it is no obstacle, or its tabs could never be shared.
+  what the adapter said before may be long past. The check begins with the run, and the agent does not wait for it, so a tab of an agent
+  that is signed in shows to guests a moment later, by itself. Only a yes that arrives within three seconds of the start counts. A later
+  one may be the person's own sign-in on that screen, whose words stay in the tab's history; so after no answer, a slow one or a no, that
+  run stays the person's for its life. The price: a signed-in agent on a slow computer may stay hidden from guests. The dialog that shares
+  a project names such tabs; Run again checks anew. That a run is hidden is kept with the run before its program starts, or it does not
+  start, and holds across a restart of the daemon. An adapter that does not know whether its agent is signed in: for the two bundled ones
+  that is a no; for another plugin's it is no obstacle, or its tabs could never be shared.
 - **A first sign-in of Codex is kept.** Its home is a folder of agentloft's per terminal, with a link to the person's
   `~/.codex/auth.json` (ADR 0037). Before there is one, the link is made all the same, or the sign-in would go with the tab.
+- **The installer runs as the person's own terminal would**: by their login shell, whose profile decides the PATH, and in their home
+  folder. agentloft leaves relative folders out of the PATH it hands on; what the profile adds is the person's.
 - **Whether an agent is there is core's own look** (the PATH's folders, nothing run), as its plugin does not run before its approval.
 - **The home folder as a project**: a program that lies inside a project is refused to a plugin, so that a repository cannot give it one.
   Where the project is the home folder, or holds it, that would refuse `~/.local/bin`; for the two bundled adapters it does not count.

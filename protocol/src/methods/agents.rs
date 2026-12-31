@@ -246,6 +246,10 @@ pub struct AgentsInstallResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub terminal: Option<TerminalId>,
+    /// That tab's project: another window may have asked for the same install first, in another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub project: Option<ProjectId>,
 }
 
 pub struct AgentsInstall;

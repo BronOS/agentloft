@@ -184,14 +184,14 @@ async fn detect(state: &State, adapter: &Adapter) -> Result<Detected, String> {
 /// The last quiet check of each adapter: when it began and what it said (none: it failed).
 type Asked = Arc<tokio::sync::Mutex<Option<(Instant, Option<Detected>)>>>;
 
-/// [`refresh`] without "checking" in the windows, for a check nobody asked for: they hear only of another answer. When the
-/// check that answered began, never before the call, and what it said. Callers who come while one runs share the next.
-async fn ask_quietly(state: &State, adapter: &Adapter) -> (Instant, Option<Detected>) {
+/// [`refresh`] without "checking" in the windows, for a check nobody asked for: they hear only of another answer. A check that
+/// began at most `age` ago answers for this one, also one that still runs.
+async fn ask_quietly(state: &State, adapter: &Adapter, age: Duration) -> Option<Detected> {
     let called = Instant::now();
     let asked: Asked = state.detect.lock().asked.entry(adapter.id().clone()).or_default().clone();
     let mut last = asked.lock().await;
-    if let Some(shared) = last.as_ref().filter(|(began, _)| *began >= called) {
-        return shared.clone();
+    if let Some((_, said)) = last.as_ref().filter(|(began, _)| *began + age >= called) {
+        return said.clone();
     }
     let began = Instant::now();
     let said = detect(state, adapter).await.ok();
@@ -202,7 +202,7 @@ async fn ask_quietly(state: &State, adapter: &Adapter) -> (Instant, Option<Detec
         }
     }
     *last = Some((began, said.clone()));
-    (began, said)
+    said
 }
 
 /// How often an agent whose person has not signed in is asked about again, and for how long that often.
@@ -211,67 +211,59 @@ const SIGN_IN_SOON: u32 = 120;
 /// Nobody signs in on a new tab's screen, in a browser and back, faster than this.
 const SIGN_IN_TAKES: Duration = Duration::from_secs(3);
 
-/// The check made for one run of an agent (ADR 0082). It begins before the run's program does, so that what it says is not
-/// what the person did on that screen.
-pub struct RunCheck {
-    started: Instant,
-    /// The agent was signed in when it was last asked, before this run.
-    before: bool,
-    first: tokio::task::JoinHandle<(Instant, Option<Detected>)>,
-}
+/// The check made for one run of an agent (ADR 0082), begun with the run: how long after that its answer came, and the
+/// answer.
+pub struct RunCheck(tokio::task::JoinHandle<(Duration, Option<Detected>)>);
 
 impl RunCheck {
     pub fn begin(state: &Arc<State>, adapter: &Adapter) -> RunCheck {
-        let before = cached(state.records.as_ref(), adapter.id()).is_some_and(|d| d.signed_in == Some(true));
-        let (s, a) = (state.clone(), adapter.clone());
-        RunCheck { started: Instant::now(), before, first: tokio::spawn(async move { ask_quietly(&s, &a).await }) }
+        let (s, a, started) = (state.clone(), adapter.clone(), Instant::now());
+        RunCheck(tokio::spawn(async move {
+            let said = ask_quietly(&s, &a, Duration::ZERO).await;
+            (started.elapsed(), said)
+        }))
     }
+}
 
-    /// Whether a guest may see the run, by the first answer about it, whose check began at `began`. An agent that somebody
-    /// signed in since the run began may have shown how: that run stays the person's.
-    fn shows(&self, signed_in: bool, began: Instant) -> bool {
-        signed_in && (self.before || began.saturating_duration_since(self.started) < SIGN_IN_TAKES)
-    }
+/// Whether a guest may see a run, by the answer of its own check, which came `after` its start. Only a yes that came before
+/// anybody can have signed in on that screen counts, whatever the agent said earlier: a check that asks before the sign-in
+/// may still answer after it.
+fn may_be_shown(adapter: &PluginId, after: Duration, said: Option<&Detected>) -> bool {
+    after < SIGN_IN_TAKES && said.is_some_and(|d| is_signed_in(adapter, d))
 }
 
 /// Whether `d` says that the agent is signed in. An adapter may not know: for the agents agentloft installs that is no yes;
 /// for another plugin's it is, or no tab of it could ever be shared.
-fn is_signed_in(adapter: &Adapter, d: &Detected) -> bool {
-    d.signed_in.unwrap_or_else(|| crate::agents::install::of_plugin(adapter.id()).is_none())
+fn is_signed_in(adapter: &PluginId, d: &Detected) -> bool {
+    d.signed_in.unwrap_or_else(|| crate::agents::install::of_plugin(adapter).is_none())
 }
 
-/// Follows run `run` of `id`, which no guest sees yet: they do once `check` said that its agent was signed in as it began.
-/// One that is not is asked about until it is or the run ends: every window shows an agent that is ready as soon as it is.
-/// Only the adapter's yes or no is read, never the screen.
+/// Follows run `run` of `id`, which no guest sees yet: they do if its own `check` allows it, and else never. An agent that is
+/// not signed in is asked about until it is or the run ends, for the person's windows alone: they show it as ready as soon as
+/// it is. Only the adapter's yes or no is read, never the screen.
 pub async fn follow_sign_in(
     state: std::sync::Weak<State>,
     adapter: Adapter,
     id: agentloft_protocol::TerminalId,
     run: u32,
-    mut check: RunCheck,
+    check: RunCheck,
 ) {
-    let mut answered = false;
-    for n in 0.. {
-        let (began, said) = if n == 0 {
-            let Ok(first) = (&mut check.first).await else { return };
-            first
-        } else {
-            tokio::time::sleep(if n < SIGN_IN_SOON { SIGN_IN_EVERY } else { SIGN_IN_EVERY * 12 }).await;
-            let Some(s) = state.upgrade() else { return };
-            if !s.terminal(id).is_some_and(|l| l.run == run && l.exited().is_none()) {
-                return;
-            }
-            ask_quietly(&s, &adapter).await
-        };
-        let Some(said) = said else { continue };
-        let signed_in = is_signed_in(&adapter, &said);
-        if !std::mem::replace(&mut answered, true) && check.shows(signed_in, began) {
-            let Some(s) = state.upgrade() else { return };
-            s.records.set_sign_in(id, run, false, true);
-        }
-        if signed_in {
+    let Ok((after, mut said)) = check.0.await else { return };
+    if may_be_shown(adapter.id(), after, said.as_ref()) {
+        let Some(s) = state.upgrade() else { return };
+        s.records.show_run(id, run, true);
+    }
+    for n in 1.. {
+        if said.is_some_and(|d| is_signed_in(adapter.id(), &d)) {
             return;
         }
+        tokio::time::sleep(if n < SIGN_IN_SOON { SIGN_IN_EVERY } else { SIGN_IN_EVERY * 12 }).await;
+        let Some(s) = state.upgrade() else { return };
+        if !s.terminal(id).is_some_and(|l| l.run == run && l.exited().is_none()) {
+            return;
+        }
+        // One check for all the tabs that wait: a plugin may start only so many programs a minute, and a start needs one.
+        said = ask_quietly(&s, &adapter, SIGN_IN_EVERY).await;
     }
 }
 
@@ -406,21 +398,20 @@ mod tests {
         }
     }
 
-    /// A yes counts for a run when nobody can have signed in on its screen meanwhile.
-    #[tokio::test]
-    async fn a_run_shows_only_by_a_yes_that_is_not_its_own_doing() {
-        let check = |before| RunCheck {
-            started: Instant::now(),
-            before,
-            first: tokio::spawn(async { (Instant::now(), None) }),
-        };
-        let late = Instant::now() + SIGN_IN_TAKES * 2;
-        assert!(check(false).shows(true, Instant::now()), "signed in as it began");
-        assert!(!check(false).shows(true, late), "signed in since, for all that is known");
-        assert!(check(true).shows(true, late), "it was before, and is");
-        for before in [true, false] {
-            assert!(!check(before).shows(false, Instant::now()));
-        }
+    /// A yes counts for a run when it came before anybody can have signed in on its screen; no answer is no yes.
+    #[test]
+    fn a_run_shows_only_by_a_yes_that_is_not_its_own_doing() {
+        let (bundled, other) = (PluginId("agentloft.claude".into()), PluginId("some.agent".into()));
+        let said = |signed_in| Some(Detected { signed_in, ..detected() });
+        let shows = |plugin, after, said: Option<Detected>| may_be_shown(plugin, after, said.as_ref());
+        let late = SIGN_IN_TAKES;
+        assert!(shows(&bundled, Duration::ZERO, said(Some(true))), "signed in as it began");
+        assert!(!shows(&bundled, late, said(Some(true))), "signed in since, for all that is known");
+        assert!(!shows(&bundled, Duration::ZERO, said(Some(false))));
+        assert!(!shows(&bundled, Duration::ZERO, None), "it failed, or did not answer");
+        assert!(!shows(&bundled, Duration::ZERO, said(None)), "not known");
+        assert!(shows(&other, Duration::ZERO, said(None)), "or no tab of it could ever be shared");
+        assert!(!shows(&other, late, said(None)));
     }
 
     #[test]

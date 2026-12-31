@@ -199,32 +199,41 @@ impl Records for SqlDomains {
         Ok(())
     }
 
-    fn set_sign_in(&self, id: TerminalId, run: u32, on: bool, tell: bool) {
+    fn begin_run(&self, id: TerminalId, row: AgentRow, tell: bool) -> Result<(), DomainError> {
+        let _emit = self.emitting();
+        let shown = self.read().terminals.iter().find(|t| t.id == id && !t.sign_in).map(|t| t.project.clone());
+        self.put_row(id, row, true)?;
+        let Some(project) = shown else { return Ok(()) };
+        if tell {
+            self.tell_guests_view(&project, id);
+        }
+        if let Some(w) = self.wired.get() {
+            w.live.cut_guests(id);
+        }
+        Ok(())
+    }
+
+    fn show_run(&self, id: TerminalId, run: u32, tell: bool) {
         let _emit = self.emitting();
         if self.read().agents.get(&id).is_none_or(|a| a.run != run) {
             return;
         }
-        // Not kept: a guest is refused all the same while the daemon runs.
+        // Not kept: no guest sees it after a restart of the daemon, until its next run.
         let kept = self.store.transact(|tx| {
-            tx.execute("UPDATE terminals SET sign_in = ?1 WHERE id = ?2", params![on, id.0])?;
+            tx.execute("UPDATE terminals SET sign_in = 0 WHERE id = ?1", [id.0])?;
             Ok::<_, DomainError>(())
         });
         if let Err(e) = kept {
-            eprintln!("store: terminal {}: whether its agent is signed in was not kept: {e:?}", id.0);
+            eprintln!("store: terminal {}: that its agent is signed in was not kept: {e:?}", id.0);
         }
         let project = {
             let mut m = self.write();
-            let Some(record) = m.terminals.iter_mut().find(|t| t.id == id && t.sign_in != on) else { return };
-            record.sign_in = on;
+            let Some(record) = m.terminals.iter_mut().find(|t| t.id == id && t.sign_in) else { return };
+            record.sign_in = false;
             record.project.clone()
         };
-        // A guest's list says whether it sees the tab: the whole layout, then the ones who watch it.
         if tell {
-            self.send_layout(&project);
-            self.send_tab(id);
-        }
-        if on && let Some(w) = self.wired.get() {
-            w.live.cut_guests(id);
+            self.tell_guests_view(&project, id);
         }
     }
 

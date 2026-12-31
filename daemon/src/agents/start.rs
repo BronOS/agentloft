@@ -595,21 +595,25 @@ pub async fn start_run(
     if let Some(s) = prepared.session {
         row.session = Some(s);
     }
-    state.records.put_agent(id, row.clone()).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
+    // Signed out, it starts with its sign-in, whatever its adapter said before: no guest sees this run, from before its first
+    // word, until a check made for it says that it is signed in (ADR 0082). Kept with the run, or it does not start.
+    let was = state.tab(id).is_some_and(|t| t.sign_in);
+    let told = given_up.is_none();
+    state.records.begin_run(id, row.clone(), told).map_err(|e| Refused::Unavailable(format!("{e:?}")))?;
+    // Nothing new was shown: the tab is as the last run left it.
+    let undo = || {
+        if !was {
+            state.records.show_run(id, run, told);
+        }
+    };
     state.resumes.forget(id);
     // Its first hook may come before `started_with` below.
     let _starting = state.agents.starting(id, run);
-    // Signed out, it starts with its sign-in, whatever its adapter said before: no guest sees this run, from before its first
-    // word, until a check made for it says that it is signed in (ADR 0082).
-    let was = state.tab(id).is_some_and(|t| t.sign_in);
-    let told = given_up.is_none();
-    state.records.set_sign_in(id, run, true, told);
     let check = detect::RunCheck::begin(state, adapter);
     let live = state
         .spawn_program(id, project, Some(prepared.argv), prepared.env, dir.to_path_buf(), size, run)
         .map_err(|e| {
-            // Nothing new was shown: the tab is as the last run left it.
-            state.records.set_sign_in(id, run, was, told);
+            undo();
             Refused::Unavailable(e)
         })?;
     row.leader = leader_of(&live);
@@ -628,7 +632,7 @@ pub async fn start_run(
             state.agents.ended(id, run);
         }
         state.records.run_exited(id, run);
-        state.records.set_sign_in(id, run, was, told);
+        undo();
         return Err(Refused::Unavailable(e));
     }
     // Only now: until this run took the tab, a guest would have seen the last one.

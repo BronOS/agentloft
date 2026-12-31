@@ -43,7 +43,8 @@ pub fn register(r: &mut Router<State>) {
         async move {
             let size = super::terminal::size(p.cols, p.rows)?;
             let ask = install::Ask { project: p.project, agents: p.agents, by, size, colours };
-            Ok(AgentsInstallResult { terminal: install::install(&state, ask).await? })
+            let (terminal, project) = install::install(&state, ask).await?.unzip();
+            Ok(AgentsInstallResult { terminal, project })
         }
         .boxed()
     });

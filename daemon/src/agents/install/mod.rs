@@ -111,6 +111,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(10);
 const SHOWN: Duration = Duration::from_millis(1500);
 /// How long an installer runs before the person is told that it takes long. It is never ended for that.
 const SLOW: Duration = Duration::from_secs(600);
+/// How long the next installer waits for one whose tab was closed, before the person is told so: far longer than the kill
+/// that ends a program takes.
+const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long the program may take to answer `--version`: its first start, on a small server.
 const VERSION_WAIT: Duration = Duration::from_secs(30);
 
@@ -145,6 +148,8 @@ fn argv(shell: &str, line: &str) -> Vec<String> {
 /// One agent the person asked for.
 #[derive(Debug, Clone)]
 struct Job {
+    /// Its own number: a later install of the same agent is another job.
+    nr: u64,
     known: &'static Known,
     project: ProjectId,
     by: Identity,
@@ -153,6 +158,8 @@ struct Job {
     state: InstallState,
     /// The tab its installer runs in, and which run of it.
     tab: Option<(TerminalId, u32)>,
+    /// How that run ended, once it has.
+    exit: Option<Exit>,
     /// Since when its installer runs.
     since: Option<Instant>,
     slow: bool,
@@ -184,6 +191,10 @@ struct Seen {
 #[derive(Default)]
 struct Inner {
     jobs: Vec<Job>,
+    /// How many jobs there have been.
+    count: u64,
+    /// The installers whose tabs were closed, until they are known to have stopped.
+    stopping: Vec<(&'static Known, Exit)>,
     seen: HashMap<&'static str, Seen>,
     not_now: Option<bool>,
     /// [`tend`] runs.
@@ -191,12 +202,16 @@ struct Inner {
 }
 
 impl Inner {
-    /// The one end of a job. Those that waited have their turn, unless the person gave up one that had failed and held them, or
-    /// nothing starts here.
-    fn end(&mut self, known: &'static Known, why: End) {
-        let Some(at) = self.jobs.iter().position(|j| j.known == known) else { return };
+    /// The one end of `job`, and of no other: what was begun for it may come to its end after a new one took its place. Those
+    /// that waited have their turn, unless the person closed the tab before its agent was there, which gives them up with it,
+    /// or nothing starts here.
+    fn end(&mut self, job: &Job, why: End) {
+        let Some(at) = self.jobs.iter().position(|j| (j.nr, j.tab) == (job.nr, job.tab)) else { return };
         let gone = self.jobs.remove(at);
-        if why == End::NotStarted || (why == End::Closed && gone.state == InstallState::Failed) {
+        if let Some(exit) = gone.exit.filter(|e| e.borrow().is_none()) {
+            self.stopping.push((gone.known, exit));
+        }
+        if why == End::NotStarted || (why == End::Closed && gone.state != InstallState::Installed) {
             self.jobs.retain(|j| j.state != InstallState::Next);
         }
     }
@@ -258,17 +273,32 @@ impl Installs {
         self.lock().jobs.iter().any(|j| j.known.plugin == plugin.0)
     }
 
-    /// Changes `known`'s job, if it is there.
-    fn change(&self, known: &'static Known, f: impl FnOnce(&mut Job)) {
-        if let Some(j) = self.lock().jobs.iter_mut().find(|j| j.known == known) {
+    /// Changes `job`, if it is there still.
+    fn change(&self, job: &Job, f: impl FnOnce(&mut Job)) {
+        if let Some(j) = self.lock().jobs.iter_mut().find(|j| (j.nr, j.tab) == (job.nr, job.tab)) {
             f(j);
         }
         self.ticked();
     }
 
-    fn end(&self, known: &'static Known, why: End) {
-        self.lock().end(known, why);
+    fn end(&self, job: &Job, why: End) {
+        self.lock().end(job, why);
         self.ticked();
+    }
+
+    /// Waits until every installer whose tab was closed has stopped: two that write to the same places never run at once.
+    /// Under the turn.
+    async fn stopped(&self, wait: Duration) -> Result<(), HandlerError> {
+        let stopping = self.lock().stopping.clone();
+        let deadline = tokio::time::Instant::now() + wait;
+        for (known, mut exit) in stopping {
+            if tokio::time::timeout_at(deadline, exit.wait_for(Option::is_some)).await.is_err() {
+                let why = format!("the installer of {} is still being stopped: try again in a moment", known.label);
+                return Err(HandlerError::failed(why));
+            }
+        }
+        self.lock().stopping.clear();
+        Ok(())
     }
 }
 
@@ -305,8 +335,8 @@ fn stand_in(knobs: &crate::plugins::knobs::Knobs) -> Result<Option<&StandIn>, Ha
 
 /// Installs `ask.agents`, one after the other: the first at once unless another's installer runs. One that failed is tried
 /// again in its own tab; asking for others alone gives it up. One that is installed opens as soon as its plugin is on.
-/// Answers the tab of the one of them that runs now.
-pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>, HandlerError> {
+/// Answers the tab of the one of them that runs now, and that tab's project.
+pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<(TerminalId, ProjectId)>, HandlerError> {
     let mut asked: Vec<&'static Known> = Vec::new();
     for id in &ask.agents {
         let k =
@@ -329,10 +359,11 @@ async fn install_now(
     state: &Arc<State>,
     ask: Ask,
     asked: Vec<&'static Known>,
-) -> Result<Option<TerminalId>, HandlerError> {
+) -> Result<Option<(TerminalId, ProjectId)>, HandlerError> {
     let _turn = state.installs.turn.lock().await;
     look(state).await;
     end_closed(state);
+    state.installs.stopped(STOP_WAIT).await?;
     let mut given_up = None;
     {
         let mut inner = state.installs.lock();
@@ -350,15 +381,18 @@ async fn install_now(
                     inner.jobs.insert(0, again);
                 }
                 false => {
-                    given_up = inner.jobs[at].tab.map(|(t, _)| t);
-                    let known = inner.jobs[at].known;
-                    inner.end(known, End::Instead);
+                    let failed = inner.jobs[at].clone();
+                    given_up = failed.tab.map(|(t, _)| t);
+                    inner.end(&failed, End::Instead);
                 }
             }
         }
         for k in &asked {
             if new(&inner, k) && !here(&inner, k) {
+                inner.count += 1;
+                let nr = inner.count;
                 inner.jobs.push(Job {
+                    nr,
                     known: k,
                     project: ask.project.clone(),
                     by: ask.by.clone(),
@@ -366,6 +400,7 @@ async fn install_now(
                     colours: ask.colours,
                     state: InstallState::Next,
                     tab: None,
+                    exit: None,
                     since: None,
                     slow: false,
                     trouble: None,
@@ -385,7 +420,7 @@ async fn install_now(
     started?;
     let inner = state.installs.lock();
     let running = inner.jobs.iter().find(|j| j.state == InstallState::Running && asked.contains(&j.known));
-    Ok(running.and_then(|j| j.tab).map(|(id, _)| id))
+    Ok(running.and_then(|j| Some((j.tab?.0, j.project.clone()))))
 }
 
 /// Starts the first one that waits, unless one runs, a failed one holds the others or an installed one is about to open.
@@ -408,11 +443,12 @@ fn start_next(state: &Arc<State>) -> Result<(), HandlerError> {
     };
     match run(state, &job) {
         Ok(tab) => {
-            state.installs.change(job.known, |j| j.tab = Some(tab));
+            let exit = state.terminal(tab.0).filter(|l| l.run == tab.1).map(|l| l.terminal.on_exit());
+            state.installs.change(&job, |j| (j.tab, j.exit) = (Some(tab), exit));
             Ok(())
         }
         Err(e) => {
-            state.installs.end(job.known, End::NotStarted);
+            state.installs.end(&job, End::NotStarted);
             Err(e)
         }
     }
@@ -450,9 +486,8 @@ fn end_closed(state: &State) -> bool {
     let tabs = state.model.terminal_records();
     let open = |id: TerminalId| !state.is_leaving(id) && tabs.iter().any(|r| r.id == id);
     let mut inner = state.installs.lock();
-    let closed: Vec<_> =
-        inner.jobs.iter().filter(|j| j.tab.is_some_and(|(id, _)| !open(id))).map(|j| j.known).collect();
-    closed.iter().for_each(|k| inner.end(k, End::Closed));
+    let closed: Vec<_> = inner.jobs.iter().filter(|j| j.tab.is_some_and(|(id, _)| !open(id))).cloned().collect();
+    closed.iter().for_each(|j| inner.end(j, End::Closed));
     !closed.is_empty()
 }
 
@@ -541,7 +576,7 @@ async fn step(state: &Arc<State>, looked: &mut Instant, told: &mut Option<Told>)
         if let Some(adapter) = adapter_on(state, job)
             && take_place(state, job, &adapter).await
         {
-            state.installs.end(job.known, End::Opened);
+            state.installs.end(job, End::Opened);
             return Then::Again;
         }
     }
@@ -561,7 +596,7 @@ async fn step(state: &Arc<State>, looked: &mut Instant, told: &mut Option<Told>)
                 }
                 let left = slow.saturating_sub(job.since.map(|s| s.elapsed()).unwrap_or_default());
                 if left.is_zero() && !job.slow {
-                    state.installs.change(job.known, |j| j.slow = true);
+                    state.installs.change(job, |j| j.slow = true);
                     return Then::Again;
                 }
                 wait = Then::Wait { exit: Some(exit), at_most: if job.slow { LOOK_AGAIN } else { left } };
@@ -599,8 +634,10 @@ async fn verdict(state: &State, known: &'static Known, code: Option<i32>) -> Res
 /// Whether the program at `path` answers. One that does not is as good as none until its file changes, for every daemon
 /// after this one too: Install stays offered.
 async fn answers(state: &State, known: &'static Known, path: &Path) -> Result<(), Trouble> {
+    // Taken first: a file that is replaced meanwhile is not the one that did not answer.
+    let asked = stamp(path);
     let said = reason::answers(path, state.install_env()).await;
-    let broken = said.is_err().then(|| stamp(path)).flatten();
+    let broken = said.is_err().then_some(asked).flatten();
     if state.records.broken(known.id) != broken
         && let Err(e) = state.records.set_broken(known.id, broken.as_deref())
     {
@@ -620,10 +657,12 @@ fn stamp(path: &Path) -> Option<String> {
 async fn settle(state: &Arc<State>, job: &Job, found: Result<(), Trouble>) {
     let _turn = state.installs.turn.lock().await;
     look(state).await;
-    if end_closed(state) || !state.installs.lock().jobs.iter().any(|j| (j.tab, j.state) == (job.tab, job.state)) {
+    if end_closed(state)
+        || !state.installs.lock().jobs.iter().any(|j| (j.nr, j.tab, j.state) == (job.nr, job.tab, job.state))
+    {
         return;
     }
-    state.installs.change(job.known, |j| {
+    state.installs.change(job, |j| {
         (j.state, j.trouble, j.help) = match found {
             Ok(()) => (InstallState::Installed, None, None),
             Err((trouble, help)) => (InstallState::Failed, Some(trouble), help),

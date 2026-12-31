@@ -1849,7 +1849,11 @@ export type AgentsInstallResult = {
 /**
  * The tab of the install that runs now, when it is one of these; absent when they all wait for another.
  */
-terminal?: TerminalId, };
+terminal?: TerminalId, 
+/**
+ * That tab's project: another window may have asked for the same install first, in another one.
+ */
+project?: ProjectId, };
 
 export type AgentsCheckParams = { 
 /**
