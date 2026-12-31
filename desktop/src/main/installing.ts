@@ -4,6 +4,7 @@
 import type { Packages } from './packages.ts'
 import { hostOf, nameIn, PLATFORM_NAMES, platformOf, type SshSpec, type Wrong } from './ssh.ts'
 import type { Ask, Installer } from './tunnels.ts'
+import { isRelease, older, type Offer } from './update.ts'
 
 export type InstallStep = 'download' | 'copy' | 'start' | 'signin'
 
@@ -21,7 +22,8 @@ const untold = new Map<string, string>()
 /** How often the page hears of bytes. */
 const EVERY_MS = 100
 
-export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tell: (p: Progress) => void }) {
+/** `own`: this app's release. `update`: the person has said yes to it already. */
+export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tell: (p: Progress) => void; own?: string | null; update?: Offer }) {
   const host = hostOf(d.spec.to)
   let current: InstallStep | null = null
   let stops: string | null = null
@@ -42,11 +44,16 @@ export function installing(d: { spec: SshSpec; ask: Ask; packages: Packages; tel
 
   const installer: Installer = {
     async offer(bare, gone) {
+      if (d.update) {
+        if (!isRelease(bare.release)) return { text: `The agentloft on ${host} is not a release, so this app does not replace it. Nothing was changed there.`, asks: true }
+        // Somebody else has brought it meanwhile.
+        if (!older(d.own ?? null, bare.release)) return 'current'
+      }
       const platform = platformOf(bare, d.spec)
       if (typeof platform !== 'string') return platform
       const kind = PLATFORM_NAMES[platform]
       if (!(await d.packages.has(platform))) return { text: `${bare.old ? `The agentloft on ${host} is older than this app` : `${host} has no agentloft`}, and this app was built without a package for ${kind}.`, field: 'to', asks: true }
-      if ((await d.ask({ kind: 'install', host, old: bare.old }, false, gone)) === null) return null
+      if (!d.update && (await d.ask({ kind: 'install', host, old: bare.old }, false, gone)) === null) return null
       let found = await d.packages.here(platform)
       if (gone.aborted) return null
       d.tell({ step: 'begin', host, old: bare.old, kind, steps: [...(found ? [] : ['download' as const]), 'copy', 'start', 'signin'] })

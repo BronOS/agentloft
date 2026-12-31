@@ -25,15 +25,16 @@ import { quit as quitFlow, whatStops, within } from './quit.ts'
 import { holding, leaving, LOSE_TEXT, mayGo as askToGo, portMover } from './leaving.ts'
 import { HERE, knownList, plainName, type KnownList } from './daemons.ts'
 import { remotes, type Win } from './remotes.ts'
-import { keysIn, parseForm, type Question, type SshSpec, type Wrong } from './ssh.ts'
+import { CANCELLED, hostOf, keysIn, parseForm, PLATFORM_NAMES, type Platform, type Question, type SshSpec, type Wrong } from './ssh.ts'
 import { tunnels, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
+import { follow, placeFor, placeNow, places, type Places } from './places.ts'
 import { lastPress } from './presses.ts'
 import { openInSystem, reveal } from './shell.ts'
-import { outdated, replace, UPDATE } from './update.ts'
-import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type Saved, type Unload, type WindowKind } from './windows.ts'
+import { nextToAsk, offerFor, older, outdated, replace, UPDATE, type Offer } from './update.ts'
+import { localOrigin, makeWindow, onScreen, readSaved, startUrl, windowSaver, permitted, projectOf, requestAllowed, type OwnPage, type Saved, type Unload, type WindowKind } from './windows.ts'
 
 const { app, BrowserWindow: Windows, Menu, dialog, ipcMain, protocol, screen, session } = electron
 
@@ -90,6 +91,11 @@ let known: KnownList
 let far: ReturnType<typeof remotes>
 let ssh: Tunnels
 let releases: Packages
+/** Where each project's window was, read before the first window opens. */
+let kept: Places
+/** The release this app is, and the systems it has a package for; null for a build that is none. */
+let ownRelease: string | null = null
+const carried = new Set<Platform>()
 /** Whether this computer has a daemon of its own, running or not. */
 let installed = false
 /** Windows remembered from the last run that wait for the local daemon: kept in what is saved meanwhile. */
@@ -129,10 +135,13 @@ function pageMayAttach(url: string, params: Record<string, string>): boolean {
 }
 
 function open(kind: WindowKind): BrowserWindow {
+  // One that signs in is hidden only until it is in.
+  if (kind.kind === 'project' && (!kind.hidden || kind.link) && !kind.bounds) Object.assign(kind, lastPlace(kind.remote, kind.project))
   const hold = (e: Unload) =>
     holding(e, () => (givenUp.has(id) ? 1 : dialog.showMessageBoxSync(w, LOSE_TEXT)), () => {
       // The next close asks the page to save again, and a Quit that this stopped is over.
       goes = false
+      place.closes(false)
       stay(id)
     })
   const w =
@@ -142,24 +151,30 @@ function open(kind: WindowKind): BrowserWindow {
   const id = w.webContents.id
   // First run is over once a project window is there.
   wins.set(id, { window: w, kind, at: Date.now() })
-  if (kind.kind === 'project' && !kind.hidden) closeAppPage()
+  // The one that connects or updates goes when that is done.
+  if (kind.kind === 'project' && !kind.hidden && !underway) closeAppPage()
+  if (kind.kind === 'project' && kind.remote) setImmediate(proposeUpdate)
   w.on('focus', () => {
     const r = wins.get(id)
     if (r) r.at = Date.now()
   })
-  const changed = () => {
-    if (kind.kind === 'project' && kind.hidden) return
-    broadcastWindows()
-    void saveWindows()
-    far.watch()
-  }
-  w.webContents.on('did-navigate-in-page', changed)
+  const place = follow(w, {
+    ending: () => quitting || stopping,
+    hidden: () => kind.kind === 'project' && kind.hidden === true,
+    note: () => notePlace(id),
+    save: () => void saveWindows(),
+    tell: () => {
+      broadcastWindows()
+      far.watch()
+    },
+  })
+  w.webContents.on('did-navigate-in-page', place.changed)
   w.webContents.on('did-navigate', () => {
     texts.gone(id)
     // Another page now: nothing said of the one before is about it.
     givenUp.delete(id)
     cameFrom.delete(id)
-    changed()
+    place.changed()
   })
   w.webContents.on('render-process-gone', (_e, d) => {
     texts.gone(id)
@@ -170,8 +185,9 @@ function open(kind: WindowKind): BrowserWindow {
   let goes = false
   let asking = false
   w.on('close', (e) => {
+    place.asked()
     // The app's own end has asked every page already.
-    if (goes || quitting || stopping || !texts.pages().includes(id)) return
+    if (goes || quitting || stopping || !texts.pages().includes(id)) return place.closes(true)
     e.preventDefault()
     if (asking) return
     asking = true
@@ -181,13 +197,12 @@ function open(kind: WindowKind): BrowserWindow {
       if (yes && !w.isDestroyed()) w.close()
     })
   })
-  w.on('moved', changed)
-  w.on('resized', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
   w.on('enter-full-screen', () => w.webContents.send(EVENTS.fullScreen, true))
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
   w.on('closed', () => {
     wins.delete(id)
+    if (kind.kind === 'firstRun') setImmediate(proposeUpdate)
     texts.gone(id)
     givenUp.delete(id)
     cameFrom.delete(id)
@@ -197,7 +212,7 @@ function open(kind: WindowKind): BrowserWindow {
       for (const r of wins.values()) r.window.destroy()
       return
     }
-    if (!stopping && !quitting) changed()
+    place.closed()
   })
   return w
 }
@@ -275,14 +290,37 @@ let saver: ReturnType<typeof windowSaver> | null = null
 async function saveWindows(now = false): Promise<void> {
   saver ??= windowSaver(join(userData(), 'windows.json'))
   if (stopping && wins.size === 0) return saver.flush()
-  const open = projectWindows().map(({ window, project, remote }): Saved => ({ project, bounds: window.getBounds(), ...(remote ? { daemon: remote } : {}) }))
+  const open = [...wins].flatMap(([id]) => savedNow(id) ?? [])
   const list = [...open, ...waitingHere].slice(0, MAX_WINDOWS)
   if (!now) return saver.save(list)
-  return saver.flush(list)
+  // The one used last is noted last, so it comes first.
+  for (const [id] of [...wins].toSorted(([, a], [, b]) => a.at - b.at)) notePlace(id)
+  await Promise.all([saver.flush(list), kept.flush()])
 }
 
 /** Writes a save still waiting, and nothing new: the windows as they were last remembered. */
-const pendingSave = (): Promise<void> => saver?.flush() ?? Promise.resolve()
+const pendingSave = async (): Promise<void> => void (await Promise.all([saver?.flush(), kept.flush()]))
+
+/** A project window as it is remembered; null for any other. */
+function savedNow(id: number): Saved | null {
+  const r = wins.get(id)
+  if (!r || r.kind.kind !== 'project' || !visible(r)) return null
+  const { remote, filled } = r.kind
+  return { project: projectOf(r.window.webContents.getURL()), ...placeNow(r.window, filled), ...(remote ? { daemon: remote } : {}) }
+}
+
+/** Keeps where this window is as its project's place. */
+function notePlace(id: number): void {
+  const s = savedNow(id)
+  if (s?.bounds && s.project !== null) kept.note({ ...s, project: s.project, bounds: s.bounds })
+}
+
+/** Where a new window for this project goes; nothing for the default. One more window on a project does not cover the one
+ * that is there. */
+function lastPlace(daemon: string | undefined, project: ProjectId | null): Pick<Saved, 'bounds' | 'filled'> {
+  const p = placeFor(kept.all(), daemon, project)
+  return !p || projectWindows().some((w) => w.remote === daemon && w.project === p.project) ? {} : comesBack(p)
+}
 
 async function savedWindows(): Promise<Saved[]> {
   return readSaved(join(userData(), 'windows.json'))
@@ -427,7 +465,7 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     const saved = waitingHere.filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
     waitingHere = []
     if (saved.length === 0 && (windows === 'show' || projectWindows().length === 0)) open({ kind: 'project', project: null, port: m.port })
-    for (const s of saved) if (projectWindows().length < MAX_WINDOWS) open({ kind: 'project', project: s.project, port: m.port, bounds: inReach(s.bounds) })
+    for (const s of saved) if (projectWindows().length < MAX_WINDOWS) open({ kind: 'project', project: s.project, port: m.port, ...comesBack(s) })
   }
   daemonsChanged()
 }
@@ -435,6 +473,12 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
 /** A remembered place, when some display still has it. */
 function inReach(b: Saved['bounds']): Saved['bounds'] {
   return b && onScreen(b, screen.getAllDisplays().map((d) => d.workArea)) ? b : undefined
+}
+
+/** A remembered window's place, as a new one takes it. */
+function comesBack(s: Saved): Pick<Saved, 'bounds' | 'filled'> {
+  const bounds = inReach(s.bounds)
+  return { ...(bounds ? { bounds } : {}), ...(s.filled ? { filled: s.filled } : {}) }
 }
 
 /** Moves the windows on this computer's daemon to the port it has now. */
@@ -516,9 +560,15 @@ async function boot(): Promise<void> {
   far.start()
   // Each on its own daemon; one that does not answer says so in its window. None waits for this computer's.
   for (const s of saved)
-    if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, bounds: inReach(s.bounds) })
-  await bootHere()
+    if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, ...comesBack(s) })
+  booted = false
+  try {
+    await bootHere()
+  } finally {
+    booted = true
+  }
   far.watch()
+  proposeUpdate()
 }
 
 /** No daemon here: the first start asks where agentloft runs, unless the app has another computer's already. */
@@ -537,8 +587,7 @@ type Main = NonNullable<Awaited<ReturnType<typeof connectMain>>>
 
 /** The daemon that runs, or the app's own newer one in its place, once the person says so. */
 async function upToDate(m: Main, socket: string): Promise<Main> {
-  const own = await readFile(join(dirname(bins.daemon), 'VERSION'), 'utf8').then((v) => v.trim(), () => null)
-  if (!outdated(own, m.release) || !(await ask(dialog, null, UPDATE, mac))) return m
+  if (!outdated(ownRelease, m.release) || !(await ask(dialog, null, UPDATE, mac))) return m
   const wrong = await replace(m.client, scratch ? null : await serviceStatus(bins.aloft, env), { ...startDeps(), run })
   if (wrong !== null) await dialog.showMessageBox({ type: 'error', message: 'agentloft was not updated', detail: wrong })
   // The new one, or the earlier one that runs again.
@@ -564,7 +613,7 @@ async function bootHere(windows: 'restore' | 'show' = 'restore'): Promise<void> 
 // ── the daemons ──
 
 /** The app's own window: the first start, Connect, Install, the list of daemons. One at a time. */
-function appPage(page: AppPage): void {
+function appPage(page: OwnPage): void {
   const r = [...wins.values()].find((w) => w.kind.kind === 'firstRun' && !w.window.isDestroyed())
   if (!r) return void open({ kind: 'firstRun', page })
   // It is connecting, and may show a question of `ssh`'s: nothing takes that away.
@@ -611,6 +660,36 @@ function daemonsChanged(): void {
   }, 200)
 }
 
+/** This computer's own daemon has been found or started, with what the app asks about it. */
+let booted = false
+/** The servers the app has asked about in this run. Not kept: the next start is when this computer's own is asked about
+ * again too. */
+const proposed = new Set<string>()
+
+/** Asks about the next server that runs an older version, if the person has a window on one. Later is until the app is
+ * started again. */
+function proposeUpdate(): void {
+  const busy = !booted || quitting || stopping || underway || [...wins.values()].some((r) => r.kind.kind === 'firstRun')
+  const on = nextToAsk(far.servers(), proposed, busy)
+  if (on) askUpdate(on)
+}
+
+/** Shows the question whether to update a server, on the app's page. */
+function askUpdate(on: string): void {
+  // What is under way there goes on.
+  if (!underway) {
+    updating = on
+    proposed.add(on)
+  }
+  appPage('update')
+}
+
+/** The same, asked for by hand in a list of daemons. */
+function updateDaemon(id: string): void {
+  if (!far.servers().some((s) => s.origin === id && s.offer)) throw new Error('this app has no update for that daemon')
+  askUpdate(id)
+}
+
 async function openDaemon(id: string): Promise<void> {
   if (id !== HERE) {
     if (!known.get(id)) throw new Error('the app does not have that daemon')
@@ -644,6 +723,8 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
     else appPage('daemons')
   }
   await far.forget(id)
+  // Not when the person went back to a text there.
+  if (!known.get(id)) kept.forget(id)
 }
 
 /** New clients the system's notification was shown for, in this run. */
@@ -783,6 +864,10 @@ const handlers: Handlers = {
     byHand(e, active)
     await forgetDaemon(e, id)
   },
+  updateDaemon: async (e, ...[id, active]: [string, boolean]) => {
+    byHand(e, active)
+    updateDaemon(id)
+  },
   appPage: async (e, ...[page, active]: [AppPage, boolean]) => {
     byHand(e, active)
     if (page === 'reconnect') {
@@ -915,6 +1000,8 @@ async function firstRunStart(e: IpcMainInvokeEvent, ...[how]: [How]): Promise<vo
 
 /** The server the app's page connects again. */
 let reconnecting: string | null = null
+/** The server the app's page asks about, or updates. */
+let updating: string | null = null
 /** The app's page is making a connection. */
 let underway = false
 /** What `ssh` asks now, and who waits for the answer. One at a time: one connection is made at a time. */
@@ -945,7 +1032,7 @@ const askThere: Ask = (q: Question, again, gone) =>
   })
 
 /** Runs one connection from the app's page: the page closed gives it up, and once it is there the page goes. */
-async function connecting(e: IpcMainInvokeEvent, spec: SshSpec, run: (i: Installer) => Promise<Wrong | null>): Promise<Wrong | null> {
+async function connecting(e: IpcMainInvokeEvent, spec: SshSpec, run: (i: Installer) => Promise<Wrong | null>, update?: Offer): Promise<Wrong | null> {
   const page = Windows.fromWebContents(e.sender)
   // The page closed or loaded anew: nobody is there for it any more.
   const wc = page?.webContents
@@ -956,6 +1043,8 @@ async function connecting(e: IpcMainInvokeEvent, spec: SshSpec, run: (i: Install
     spec,
     ask: askThere,
     packages: releases,
+    own: ownRelease,
+    ...(update ? { update } : {}),
     tell: (p) => {
       if (!e.sender.isDestroyed()) e.sender.send(EVENTS.installing, p)
     },
@@ -995,6 +1084,20 @@ const firstRun: FirstRunHandlers = {
     const spec = on && known.get(on)?.ssh
     return on && spec ? connecting(e, spec, (i) => far.reconnect(on, askThere, i)) : { text: 'No window asked for it.' }
   },
+  updating: async () => {
+    const to = updating && known.get(updating)?.ssh?.to
+    return to ? hostOf(to) : null
+  },
+  update: async (e) => {
+    const on = updating
+    const spec = on && known.get(on)?.ssh
+    const offer = far.servers().find((s) => s.origin === on)?.offer
+    if (!on || !spec || !offer) return { text: 'It has this app’s version by now, or is not connected.' }
+    return connecting(e, spec, async (i) => {
+      const yes = await askThere({ kind: 'install', host: hostOf(spec.to), old: true, works: true, ...offer }, false, new AbortController().signal)
+      return yes === null ? CANCELLED : far.update(on, askThere, i)
+    }, offer)
+  },
   cancelConnect: async () => cancelConnect(),
   answer: async (_e, ...[id, value]: [number, string | null]) => {
     if (question?.id === id) question.answer(value)
@@ -1023,6 +1126,7 @@ const firstRun: FirstRunHandlers = {
     if (projectWindows().length > 0) closeAppPage()
   },
   forgetDaemon: handlers.forgetDaemon,
+  updateDaemon: handlers.updateDaemon,
   close: async (e) => Windows.fromWebContents(e.sender)?.close(),
 }
 
@@ -1118,6 +1222,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     own = await keeper(userData(), mac)
     known = await knownList(userData())
+    kept = await places(userData())
     releases = packages({
       carried: env.AGENTLOFT_PACKAGES || (app.isPackaged ? join(process.resourcesPath, 'packages') : resolve(app.getAppPath(), '../target/dist')),
       cache: join(userData(), 'packages'),
@@ -1126,12 +1231,17 @@ if (!app.requestSingleInstanceLock()) {
       // request out but to the daemon.
       fetch: (url, init) => session.fromPartition('packages').fetch(url, init),
     })
+    ownRelease = await readFile(join(dirname(bins.daemon), 'VERSION'), 'utf8').then((v) => v.trim(), () => null)
+    for (const p of Object.keys(PLATFORM_NAMES) as Platform[]) if (await releases.has(p)) carried.add(p)
     ssh = tunnels({
       ssh: 'ssh',
       aloft: bins.aloft,
       env: childEnv(env),
       config: env.AGENTLOFT_SSH_CONFIG,
-      changed: (on, up) => far.tunnel(on, up),
+      changed: (on, up) => {
+        far.tunnel(on, up)
+        if (up) proposeUpdate()
+      },
     })
     electron.powerMonitor.on('resume', () => ssh.hurry())
     app.on('will-quit', () => ssh.stopAll())
@@ -1149,6 +1259,8 @@ if (!app.requestSingleInstanceLock()) {
       serveApp,
       leaving: (page) => texts.ask(page),
       mayGo,
+      offer: (has, spec) => offerFor(ownRelease, has, spec, carried),
+      older: (release) => older(ownRelease, release),
       changed: daemonsChanged,
       newClient: (daemon, computer, client) => newClient(daemon, computer, client),
     })

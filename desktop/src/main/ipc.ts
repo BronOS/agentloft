@@ -20,11 +20,11 @@ export function folderDialog(purpose: FolderPurpose): { title: string; buttonLab
   return { ...FOLDER_DIALOGS[purpose] }
 }
 
-export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
+export const VERBS = ['ticket', 'confirmWiden', 'openProject', 'openWindow', 'openLink', 'windows', 'quit', 'loginItem', 'setLoginItem', 'chooseFolder', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'updateDaemon', 'appPage', 'savesText', 'textSaved', 'report', 'openInSystem', 'reveal'] as const
 /** The smaller bridge of a window on another computer's daemon: nothing of this computer's folders, approvals, login item
  * or sign-in (docs/design/017-remote §7), and none of its files or apps. */
-export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'appPage', 'savesText', 'textSaved', 'report']
-export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'close'] as const
+export const REMOTE_VERBS: readonly Verb[] = ['openProject', 'openWindow', 'openLink', 'windows', 'quit', 'lastPress', 'fullScreen', 'clientSettings', 'setClientSettings', 'daemons', 'openDaemon', 'forgetDaemon', 'updateDaemon', 'appPage', 'savesText', 'textSaved', 'report']
+export const FIRST_RUN_VERBS = ['start', 'connect', 'connectSsh', 'reconnecting', 'reconnect', 'updating', 'update', 'cancelConnect', 'answer', 'keys', 'chooseKey', 'daemons', 'openDaemon', 'forgetDaemon', 'updateDaemon', 'close'] as const
 export type FirstRunVerb = (typeof FIRST_RUN_VERBS)[number]
 export type Verb = (typeof VERBS)[number]
 
@@ -160,6 +160,8 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
     case 'savesText':
     case 'reconnecting':
     case 'reconnect':
+    case 'updating':
+    case 'update':
     case 'cancelConnect':
     case 'keys':
     case 'chooseKey':
@@ -198,6 +200,7 @@ export function argsOf(verb: string, args: unknown[]): unknown[] | null {
       return args.length === 2 && typeof args[0] === 'boolean' && isFolderPurpose(args[1]) ? [args[0], args[1]] : null
     case 'openDaemon':
     case 'forgetDaemon':
+    case 'updateDaemon':
       // The preload adds whether the person's click or key is behind it.
       return args.length === 2 && daemonId(args[0]) && typeof args[1] === 'boolean' ? [args[0], args[1]] : null
     case 'appPage':

@@ -33,6 +33,8 @@ export interface DaemonRow {
   current: boolean
   /** Its version beside the app's, when they differ. */
   version: 'older' | 'newer' | null
+  /** The app can bring its own version there: which version it has, and which comes. An older app does not say. */
+  update?: { was: string; comes: string } | null
 }
 
 /** What a page of another computer's daemon tells the app: main holds no key of its own there. */
@@ -91,6 +93,9 @@ export interface AppWindow {
   openDaemon?(id: string): Promise<void>
   /** Forgets that daemon here, after the system's own question. */
   forgetDaemon?(id: string): Promise<void>
+  /** Shows the app's own question whether to update agentloft on that server; only during a click or a key press. An older
+   * app has not this. */
+  updateDaemon?(id: string): Promise<void>
   /** Opens a page of the app's own, which alone connects and installs. */
   appPage?(page: AppPage): Promise<void>
   /** The page keeps typed text: from now on the app asks it to save before the window goes (closed, quit, or moved to

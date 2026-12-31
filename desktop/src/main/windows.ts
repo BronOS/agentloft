@@ -16,12 +16,18 @@ import { partition, webOrigin } from './daemons.ts'
 import { guestRequestAllowed, isWeb, lockGuest, passSwitchKey } from './pages.ts'
 import { watchPresses } from './presses.ts'
 
-/** `terminal`: the project's tab it opens on. `remote`: the origin of another computer's daemon, whose window it is
+/** A window that fills the screen: in full screen, or maximised. */
+export type Filled = 'screen' | 'max'
+
+/** `terminal`: the project's tab it opens on. `filled`: what it is to become once it shows, gone when it has. `remote`: the origin of another computer's daemon, whose window it is
  * (`port` is then unused). `hidden`: nobody sees it; it only reports how that daemon is. `link`: the one-time link it
  * signs in with. */
 export type WindowKind =
-  | { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle; remote?: string; hidden?: boolean; link?: string }
-  | { kind: 'firstRun'; page?: AppPage }
+  | { kind: 'project'; project: ProjectId | null; port: number; terminal?: number; bounds?: Rectangle; filled?: Filled; remote?: string; hidden?: boolean; link?: string }
+  | { kind: 'firstRun'; page?: OwnPage }
+
+/** The app's own pages: those a window may open, and the one that updates a server, which main opens. */
+export type OwnPage = AppPage | 'update'
 
 /** The one origin a project window belongs to. */
 /** The local daemon's origin, as a URL writes it: port 80 is left out. */
@@ -182,7 +188,9 @@ export function projectOf(url: string): ProjectId | null {
 /** A remembered window. */
 export interface Saved {
   project: ProjectId | null
+  /** In full screen or maximised, those it goes back to. */
   bounds?: Rectangle
+  filled?: Filled
   /** Another computer's daemon, by its origin; none: this computer's. */
   daemon?: string
 }
@@ -238,7 +246,7 @@ export function windowSaver(path: string, write: (path: string, list: readonly S
 }
 
 /** `windows.json` from disk: only when it is small (32 windows fit in a few KB), else nothing is remembered. */
-export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]> {
+export async function readSaved(path: string, max = 64 * 1024, most = MOST_OPEN): Promise<Saved[]> {
   let f
   try {
     f = await open(path, 'r')
@@ -249,7 +257,7 @@ export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]>
     if ((await f.stat()).size > max) return []
     const buf = Buffer.alloc(max + 1)
     const { bytesRead } = await f.read(buf, 0, buf.length, 0)
-    return bytesRead > max ? [] : parseSaved(buf.subarray(0, bytesRead).toString('utf8'))
+    return bytesRead > max ? [] : parseSaved(buf.subarray(0, bytesRead).toString('utf8'), most)
   } catch {
     return []
   } finally {
@@ -257,8 +265,11 @@ export async function readSaved(path: string, max = 64 * 1024): Promise<Saved[]>
   }
 }
 
-/** `windows.json`, read strictly: at most 32 windows; anything else is dropped. */
-export function parseSaved(text: string): Saved[] {
+/** As many project windows as `windows.json` has. */
+const MOST_OPEN = 32
+
+/** `windows.json`, read strictly: at most `most` windows; anything else is dropped. */
+export function parseSaved(text: string, most = MOST_OPEN): Saved[] {
   let v: unknown
   try {
     v = JSON.parse(text)
@@ -268,16 +279,42 @@ export function parseSaved(text: string): Saved[] {
   if (!Array.isArray(v)) return []
   const n = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && Math.abs(x) < 100_000
   const out: Saved[] = []
-  for (const w of v.slice(0, 32)) {
+  for (const w of v.slice(0, most)) {
     if (typeof w !== 'object' || w === null) continue
-    const { project, bounds, daemon } = w as { project?: unknown; bounds?: Record<string, unknown>; daemon?: unknown }
+    const { project, bounds, filled, daemon } = w as { project?: unknown; bounds?: Record<string, unknown>; filled?: unknown; daemon?: unknown }
     if (daemon !== undefined && (typeof daemon !== 'string' || webOrigin(daemon) !== daemon)) continue
     if (project !== null && !(typeof project === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(project))) continue
     const size = (x: unknown) => n(x) && (x as number) > 0
     const b = bounds && n(bounds.x) && n(bounds.y) && size(bounds.width) && size(bounds.height) ? (bounds as unknown as Rectangle) : undefined
-    out.push({ project, ...(b ? { bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : {}), ...(daemon ? { daemon } : {}) })
+    out.push({ project, ...(b ? { bounds: { x: b.x, y: b.y, width: b.width, height: b.height } } : {}), ...(filled === 'screen' || filled === 'max' ? { filled } : {}), ...(daemon ? { daemon } : {}) })
   }
   return out
+}
+
+/** macOS takes one window at a time into full screen, and leaves another asked for meanwhile as it is. */
+let turn: Promise<void> = Promise.resolve()
+
+/** Makes a window that shows fill the screen again; done once it does, or has not for `ms`. */
+export function fill(w: Pick<BrowserWindow, 'isDestroyed' | 'maximize' | 'setFullScreen' | 'once'>, how: Filled, ms = 3000): Promise<void> {
+  const go = () =>
+    new Promise<void>((done) => {
+      if (w.isDestroyed()) return done()
+      const timer = setTimeout(done, ms)
+      const over = () => {
+        clearTimeout(timer)
+        done()
+      }
+      w.once('closed', over)
+      if (how === 'max') {
+        w.once('maximize', over)
+        w.maximize()
+      } else {
+        w.once('enter-full-screen', over)
+        w.setFullScreen(true)
+      }
+    })
+  if (how === 'max') return go()
+  return (turn = turn.then(go))
 }
 
 export interface Made {
@@ -334,6 +371,7 @@ export function makeWindow(o: WindowKind, preload: string, args: string[] = [], 
   else w.setSize(size.width, size.height)
   w.once('ready-to-show', () => {
     if (o.kind !== 'project' || !o.hidden) w.show()
+    if (o.kind === 'project' && !o.hidden && o.filled) void fill(w, o.filled).then(() => delete o.filled)
   })
   // Before the first load, so whoever watches it misses nothing.
   made?.(w)

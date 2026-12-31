@@ -15,7 +15,7 @@ const projects = (n: number) => `${n} project${n === 1 ? '' : 's'}`
 export function daemonLine(d: DaemonRow): string {
   if (d.state === 'none') return 'No daemon installed'
   const state = d.state === 'away' ? 'not answering' : d.state === 'notAllowed' ? 'does not allow this app any more' : d.state === 'asks' ? 'needs you to sign in again' : d.id === 'here' ? 'running' : 'connected'
-  const version = d.version ? `${d.version} than this app` : null
+  const version = d.update ? `version ${d.update.was}, older than this app` : d.version ? `${d.version} than this app` : null
   return [d.id === 'here' ? null : d.url, state, d.state === 'answering' ? projects(d.projects) : null, version].filter(Boolean).join(' · ')
 }
 
@@ -49,6 +49,11 @@ export function Daemons({ app = appWindow }: { app?: AppWindow | null }) {
                 Open
               </button>
             )}
+            {d.update ? (
+              <button type="button" className="al-small" aria-label={`Update ${d.name}`} onClick={() => run(app?.updateDaemon?.(d.id))}>
+                Update…
+              </button>
+            ) : null}
             {d.id === 'here' ? null : (
               <button type="button" className="al-small al-danger" aria-label={`Remove ${d.name}`} onClick={() => run(app?.forgetDaemon?.(d.id))}>
                 Remove

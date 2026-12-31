@@ -44,6 +44,57 @@ test('windows come back', async () => {
   }
 })
 
+test('a project’s window comes back where it was, also in full screen, after it was closed and after a restart', async () => {
+  const sb = sandbox()
+  const port = await freePort()
+  const d = await daemon(sb, port)
+  try {
+    const s = await shell(sb)
+    const p = await s.call('project.add', { folder: mkdtempSync(join(sb.dir, 'p-')) })
+    s.close()
+    let app = await launch(sb)
+    let first = await windowAt(app, `http://localhost:${port}/`)
+    const at = `http://localhost:${port}/p/${p.id}`
+    const bounds = { x: 60, y: 70, width: 900, height: 640 }
+    const now = () =>
+      app.evaluate(({ BrowserWindow }, id) => {
+        const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))
+        return w ? { bounds: w.getNormalBounds(), full: w.isFullScreen() } : null
+      }, p.id)
+    const close = async () => {
+      await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.close(), p.id)
+      await expect.poll(now).toBeNull()
+    }
+    await openProject(first, p.id)
+    await windowAt(app, at)
+    await app.evaluate(({ BrowserWindow }, [b, id]) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.setBounds(b), [bounds, p.id] as const)
+    await close()
+    await openProject(first, p.id)
+    await windowAt(app, at)
+    await expect.poll(now).toEqual({ bounds, full: false })
+
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`/p/${id}`))!.setFullScreen(true), p.id)
+    await expect.poll(async () => (await now())?.full).toBe(true)
+    await close()
+    await app.close()
+    app = await launch(sb)
+    first = await windowAt(app, `http://localhost:${port}/`)
+    await openProject(first, p.id)
+    await windowAt(app, at)
+    await expect.poll(now, { timeout: 10_000 }).toEqual({ bounds, full: true })
+
+    // Open when the app ends, it comes back by itself, the same.
+    await app.close()
+    app = await launch(sb)
+    await windowAt(app, at)
+    await expect.poll(now, { timeout: 10_000 }).toEqual({ bounds, full: true })
+    await app.close()
+  } finally {
+    d.stdin?.end()
+    sb.done()
+  }
+})
+
 test('Open in a new window opens one more window onto the same project', async () => {
   const sb = sandbox()
   const port = await freePort()

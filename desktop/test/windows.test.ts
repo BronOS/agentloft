@@ -5,7 +5,7 @@ import { linkTarget } from '../src/main/ipc.ts'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { frameMayShow, frameOf, guard, mayShow, remoteRequestAllowed, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
+import { fill, frameMayShow, frameOf, guard, mayShow, remoteRequestAllowed, onScreen, parseSaved, readSaved, windowSaver, permitted, preferences, projectOf, requestAllowed, startUrl } from '../src/main/windows.ts'
 
 const P = { kind: 'project' as const, project: 'p1', port: 7433 }
 
@@ -139,6 +139,7 @@ test('windows.json is read strictly', () => {
   ])
   assert.deepEqual(parseSaved('[{"project":"../x"},{"project":"p2","bounds":{"x":"1"}},3]'), [{ project: 'p2' }])
   assert.deepEqual(parseSaved('nope'), [])
+  assert.deepEqual(parseSaved('[{"project":"p1","filled":"screen"},{"project":"p2","filled":"max"},{"project":"p3","filled":"half"}]'), [{ project: 'p1', filled: 'screen' }, { project: 'p2', filled: 'max' }, { project: 'p3' }])
   assert.equal(projectOf('http://localhost:7433/p/p%2D1/t/4'), 'p-1')
   assert.equal(projectOf('http://localhost:7433/settings'), null)
 })
@@ -275,4 +276,18 @@ test('only a page of this computer’s daemon has a say in whether its window go
     assert.deepEqual(did, held)
     assert.equal(goes, remote !== undefined)
   }
+})
+
+test('windows go into full screen one after the other, and one that never gets there holds up nobody for long', async () => {
+  const did: string[] = []
+  const win = (name: string, answers: boolean) => {
+    const w = new EventEmitter()
+    const enter = (how: string, said: string) => (did.push(`${name} ${how}`), answers && setImmediate(() => (did.push(`${name} is`), w.emit(said))))
+    return Object.assign(w, { isDestroyed: () => false, setFullScreen: () => enter('full', 'enter-full-screen'), maximize: () => enter('max', 'maximize') }) as never
+  }
+  await Promise.all([fill(win('a', true), 'screen'), fill(win('b', false), 'screen', 20), fill(win('c', true), 'screen')])
+  assert.deepEqual(did, ['a full', 'a is', 'b full', 'c full', 'c is'])
+  await fill(win('d', true), 'max')
+  assert.deepEqual(did.slice(5), ['d max', 'd is'])
+  await fill(Object.assign(new EventEmitter(), { isDestroyed: () => true }) as never, 'screen')
 })

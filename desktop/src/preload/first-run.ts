@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('agentloftFirstRun', {
   /** The server a window asked to connect again, and doing so. */
   reconnecting: () => ipcRenderer.invoke('agentloft-first-run:reconnecting'),
   reconnect: () => ipcRenderer.invoke('agentloft-first-run:reconnect'),
+  /** The server the page was opened to update, by its name; and doing so, once the person says yes. */
+  updating: () => ipcRenderer.invoke('agentloft-first-run:updating'),
+  update: () => ipcRenderer.invoke('agentloft-first-run:update'),
   cancelConnect: () => ipcRenderer.invoke('agentloft-first-run:cancelConnect'),
   /** What `ssh` asks meanwhile: `{ id, q, again }`, or null once it no longer waits. */
   onQuestion: (cb: (q: unknown) => void) => {
@@ -35,6 +38,7 @@ contextBridge.exposeInMainWorld('agentloftFirstRun', {
   daemons: () => ipcRenderer.invoke('agentloft-first-run:daemons'),
   openDaemon: (id: unknown) => ipcRenderer.invoke('agentloft-first-run:openDaemon', id, navigator.userActivation.isActive),
   forgetDaemon: (id: unknown) => ipcRenderer.invoke('agentloft-first-run:forgetDaemon', id, navigator.userActivation.isActive),
+  updateDaemon: (id: unknown) => ipcRenderer.invoke('agentloft-first-run:updateDaemon', id, navigator.userActivation.isActive),
   close: () => ipcRenderer.invoke('agentloft-first-run:close'),
   onDaemons: (cb: (rows: unknown) => void) => {
     const handler = (_e: IpcRendererEvent, rows: unknown) => cb(rows)
