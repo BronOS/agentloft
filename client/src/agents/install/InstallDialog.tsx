@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { ArmedButton } from '../../ui/armed.tsx'
 import { Dialog } from '../../ui/dialog.tsx'
 import { Maker, Plan } from './Plan.tsx'
+import { AlsoApproves, useApproval } from './useApproval.tsx'
 import { useInstall } from './useInstall.ts'
 import { useComputer } from './words.ts'
 
@@ -12,7 +13,14 @@ export function InstallDialog({ agent, project, onClose }: { agent: AgentInfo; p
   const computer = useComputer()
   const { install } = useInstall(project)
   const [busy, setBusy] = useState(false)
+  const approval = useApproval(project, [agent])
   if (!computer) return null
+  const go = async () => {
+    setBusy(true)
+    const yes = await approval.approve([agent])
+    if (yes.length && (await install(yes))) onClose()
+    else setBusy(false)
+  }
   return (
     <Dialog
       open
@@ -24,20 +32,16 @@ export function InstallDialog({ agent, project, onClose }: { agent: AgentInfo; p
           <button type="button" data-autofocus onClick={onClose}>
             Cancel
           </button>
-          <ArmedButton
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              void install([agent]).then((done) => (done ? onClose() : setBusy(false)))
-            }}
-          >
+          <ArmedButton key={approval.shown} disabled={busy || !approval.ready} onClick={() => void go()}>
             Install {agent.label}
           </ArmedButton>
         </>
       }
     >
       <Plan agent={agent} computer={computer} />
-      <Maker agents={[agent]} />
+      <Maker agents={[agent]}>
+        <AlsoApproves agents={[agent]} approval={approval} />
+      </Maker>
     </Dialog>
   )
 }

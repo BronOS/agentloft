@@ -42,8 +42,8 @@ export function Plan({ agent, computer }: { agent: AgentInfo; computer: Computer
   )
 }
 
-/** Whose program it is. */
-export function Maker({ agents }: { agents: readonly AgentInfo[] }): ReactNode {
+/** Whose program it is; under it what Install approves. */
+export function Maker({ agents, children }: { agents: readonly AgentInfo[]; children?: ReactNode }): ReactNode {
   return (
     <div className="ai-maker">
       <p>
@@ -52,6 +52,7 @@ export function Maker({ agents }: { agents: readonly AgentInfo[] }): ReactNode {
           : 'This is the maker’s own installer and program, not agentloft’s. It runs in a tab, so you see all it does.'}{' '}
         No administrator password is needed.
       </p>
+      {children}
     </div>
   )
 }

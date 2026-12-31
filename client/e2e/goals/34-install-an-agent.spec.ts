@@ -11,7 +11,7 @@ import type { ProjectId } from '@agentloft/sdk/protocol.gen.ts'
 import type { Page } from '@playwright/test'
 import { startDaemon, type Daemon } from '../fixture.ts'
 import { joinAsGuest, signIn } from '../pages.ts'
-import { BUNDLED, BUNDLED_ROOTS } from './agent-helpers.ts'
+import { BUNDLED_ROOTS } from './agent-helpers.ts'
 import { expect, screen, test } from './helpers.ts'
 import { freshProject, menu, tabRow } from './layout-helpers.ts'
 
@@ -26,16 +26,15 @@ test.beforeEach(async () => {
   daemon = await startDaemon({ noAgents: true, keepStderr: true, plugins: { bundledRoots: BUNDLED_ROOTS } })
   owner = await daemon.trusted()
   project = (await freshProject(daemon, owner, 'harbor', 0)).project
-  for (const { plugin } of BUNDLED) {
-    const { stage } = await owner.call('plugin.stage', { source: { kind: 'bundled', id: plugin } })
-    await owner.call('plugin.approve', { stage, enableIn: project })
-  }
 })
 test.afterEach(() => daemon?.stop())
 
 const question = (page: Page) => page.getByRole('form', { name: /^Which agents do you want on / })
 const strip = (page: Page, title: string | RegExp) => page.getByRole('main').locator('.ai-strip').filter({ has: page.locator('b', { hasText: title }) })
 const tab = (page: Page, name: string) => tabRow(page).getByRole('tab', { name: new RegExp(`${name}$`) })
+/** The agents' plugins that are approved, and where they are on. */
+const approved = async () =>
+  (await owner.call('plugin.list', {})).plugins.filter((p) => /claude|codex/.test(p.id)).map((p) => [p.id, p.source.kind, p.on]).toSorted()
 async function pick(page: Page, ...labels: string[]) {
   for (const l of labels) await question(page).getByRole('checkbox', { name: l }).check()
 }
@@ -52,6 +51,11 @@ test('both are installed, one after the other, and each opens where its installe
   await pick(page, 'Claude Code', 'Codex')
   // The command stands there before anything runs, as the daemon has it.
   for (const a of (await owner.call('agents.list', {})).agents) await expect(question(page).getByText(a.installer!.command, { exact: true })).toBeVisible()
+  // So does what Install approves: the daemon's own words for agentloft's plugin of each.
+  await question(page).getByText('Install also approves agentloft’s plugin for Claude Code and Codex').click()
+  await expect(question(page).locator('.perms li[data-tone="run"]').filter({ hasText: 'claude' }).first()).toBeVisible()
+  await expect(question(page).locator('.perms li[data-tone="run"]').filter({ hasText: 'codex' }).first()).toBeVisible()
+  expect(await approved(), 'nothing is approved before the press').toEqual([])
   await question(page).getByRole('button', { name: 'Install both' }).click()
 
   await expect(strip(page, /^Installing Claude Code on /)).toContainText('Codex is next, in a tab of its own.')
@@ -61,6 +65,11 @@ test('both are installed, one after the other, and each opens where its installe
   await page.getByRole('button', { name: 'Close Install Claude Code' }).click()
   await page.getByRole('dialog', { name: 'Stop installing Claude Code?' }).getByRole('button', { name: 'Keep it open' }).click()
   go()
+
+  expect(await approved()).toEqual([
+    ['agentloft.claude', 'bundled', [project]],
+    ['agentloft.codex', 'bundled', [project]],
+  ])
 
   // Claude Code takes the tab, and asks for a sign-in on its own screen; Codex's tab opens behind it.
   await expect(tab(page, 'Claude Code')).toHaveAttribute('aria-selected', 'true')

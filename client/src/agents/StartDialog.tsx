@@ -12,6 +12,7 @@ import { navigate } from '../router.ts'
 import { effortsOf, STATE_WORDS } from './offers.ts'
 import { Maker, Plan } from './install/Plan.tsx'
 import { isMissing } from './install/state.ts'
+import { AlsoApproves, useApproval } from './install/useApproval.tsx'
 import { useInstall } from './install/useInstall.ts'
 import { useComputer } from './install/words.ts'
 import { ArmedButton } from '../ui/armed.tsx'
@@ -49,6 +50,7 @@ export function StartDialog({
   const busy = a?.installing
   const missing = !!a?.installer && !busy && isMissing(a)
   const known = !!a && a.state !== 'notInstalled' && !off && !missing && !busy
+  const approval = useApproval(project, missing && a ? [a] : [])
   const models = known ? a.models : []
   const efforts = known ? effortsOf(a, modelId) : []
   const hasEffort = efforts.some((e) => e.id !== DEFAULT)
@@ -97,11 +99,13 @@ export function StartDialog({
           </button>
           {missing && a ? (
             <ArmedButton
-              key={a.id}
-              disabled={asking || !computer}
-              onClick={() => {
+              key={approval.shown}
+              disabled={asking || !computer || !approval.ready}
+              onClick={async () => {
                 setAsking(true)
-                void install([a]).then((done) => (done ? onClose() : setAsking(false)))
+                const yes = await approval.approve([a])
+                if (yes.length && (await install(yes))) onClose()
+                else setAsking(false)
               }}
             >
               Install {a.label}
@@ -135,7 +139,9 @@ export function StartDialog({
             {a.label} is not installed on {computer.the} yet. You can install it from here.
           </p>
           <Plan agent={a} computer={computer} />
-          <Maker agents={[a]} />
+          <Maker agents={[a]}>
+            <AlsoApproves agents={[a]} approval={approval} />
+          </Maker>
         </>
       ) : missing ? null : busy && a ? (
         <p className="start-p">{busy.state === 'failed' ? `${a.label} was not installed. Its tab says why.` : `${a.label} is being installed.`}</p>

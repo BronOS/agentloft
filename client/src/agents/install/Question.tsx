@@ -5,6 +5,7 @@ import type { AgentInfo, ProjectInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { useId, useState, type ReactNode } from 'react'
 import { ArmedButton } from '../../ui/armed.tsx'
 import { Maker, Plan } from './Plan.tsx'
+import { AlsoApproves, useApproval } from './useApproval.tsx'
 import { useInstall } from './useInstall.ts'
 import { useComputer } from './words.ts'
 import './install.css'
@@ -28,10 +29,12 @@ export function Question({
   const [busy, setBusy] = useState(false)
   const offered = agents.filter((a) => a.installer)
   const chosen = offered.filter((a) => picked.includes(a.id))
+  const approval = useApproval(project, chosen)
   if (!computer) return null
   const go = async () => {
     setBusy(true)
-    await install(chosen)
+    const yes = await approval.approve(chosen)
+    if (yes.length) await install(yes)
     setBusy(false)
   }
   return (
@@ -73,7 +76,11 @@ export function Question({
             </div>
           ))}
         </fieldset>
-        {chosen.length ? <Maker agents={chosen} /> : null}
+        {chosen.length ? (
+        <Maker agents={chosen}>
+          <AlsoApproves agents={chosen} approval={approval} />
+        </Maker>
+      ) : null}
         <div className="ai-ends">
           {chosen.length ? null : (
             <span className="al-help" id={`${id}-why`}>
@@ -84,7 +91,7 @@ export function Question({
             Not now
           </button>
           {chosen.length ? (
-            <ArmedButton type="submit" key="install" disabled={busy}>
+            <ArmedButton type="submit" key={approval.shown} disabled={busy || !approval.ready}>
               {chosen.length === 1 ? `Install ${chosen[0]!.label}` : chosen.length === 2 && offered.length === 2 ? 'Install both' : `Install ${chosen.length} agents`}
             </ArmedButton>
           ) : (

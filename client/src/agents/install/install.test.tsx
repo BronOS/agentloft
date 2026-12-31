@@ -10,7 +10,7 @@ import { AgentEntryRow } from '../AgentEntryRow.tsx'
 import { readiness } from '../readiness.ts'
 import { InstallDialog } from './InstallDialog.tsx'
 import { Question } from './Question.tsx'
-import { hide, noAgentYet, saidOf } from './state.ts'
+import { noAgentYet, saidOf } from './state.ts'
 import { Strips } from './Strips.tsx'
 import { reason, signInSteps } from './words.ts'
 
@@ -55,7 +55,8 @@ async function mount(ui: React.ReactNode, agents: AgentInfo[], installed: unknow
     projects: [project],
     settings: { newTabMenu: [] } as never,
     plugins: [{ id: 'agentloft.claude', on: ['p1'] }] as never,
-    answer: (m) => (m === 'network.get' ? { settings: {}, computer: 'studio' } : m === 'agents.list' ? { agents } : m === 'agents.install' ? installed : undefined),
+    // Its plugin is not read here: what Install approves is in approval.test.tsx.
+    answer: (m) => (m === 'plugin.stage' ? Promise.reject(new Error('not here')) : m === 'network.get' ? { settings: {}, computer: 'studio' } : m === 'agents.list' ? { agents } : m === 'agents.install' ? installed : undefined),
   })
   await act(async () => {})
   return { ...r, opened }
@@ -84,6 +85,7 @@ describe('a computer with no agent', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Claude Code' }))
     expect(screen.getByText('curl claude | sh')).toBeTruthy()
     expect(screen.getByText('curl codex | sh')).toBeTruthy()
+    await act(async () => {})
     const both = screen.getByRole('button', { name: 'Install both' })
     expect(both.hasAttribute('disabled')).toBe(true)
     act(() => void vi.advanceTimersByTime(ARM_MS))
@@ -164,7 +166,11 @@ describe('above the tab', () => {
     expect(screen.getByText('Sign in to Codex, on its own screen below')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /^Hide: Sign in/ }))
     expect(screen.queryByText('Sign in to Codex, on its own screen below')).toBeNull()
-    hide('advice codex')
+    cleanup()
+    // Hidden for good, and at once.
+    await strips(ready, [], signing)
+    fireEvent.click(screen.getByRole('button', { name: /^Hide: Advice/ }))
+    expect(screen.queryByText(/^Advice: install bubblewrap/)).toBeNull()
     expect(saidOf(signing, [ready])).toBeNull()
   })
 })

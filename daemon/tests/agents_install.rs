@@ -414,6 +414,57 @@ async fn an_install_and_its_sign_in_never_reach_a_guest() {
     assert!(!w.d.stderr.lock().unwrap().contains(LINK));
 }
 
+/// What Install approves (ADR 0082) goes the ordinary way: a stage is agentloft's own plugin for one agent, good once, and
+/// a window of the app's needs the yes of the system's dialog for that very stage. Nothing else passes under the name.
+#[tokio::test]
+async fn an_install_approves_the_plugin_shown_and_no_other() {
+    let mut w = World::new("inst-yes", "ok", false).await;
+    // Neither a plugin that does not ship, nor a folder that says it is the one that does.
+    for id in ["agentloft.nothing", "bronos.claude"] {
+        let no = w.owner.call("plugin.stage", json!({"source": {"kind": "bundled", "id": id}})).await;
+        assert_eq!(no["error"]["code"], "badParams", "{no}");
+    }
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bundled/agentloft.claude/plugin.json");
+    let fake = w.folder.0.join("fake");
+    std::fs::create_dir(&fake).unwrap();
+    std::fs::copy(bundled, fake.join("plugin.json")).unwrap();
+    let no = w.owner.call("plugin.link", json!({"path": fake})).await;
+    assert!(no.get("error").is_some(), "{no}");
+
+    // The app's window: its two stages, and a yes for one of them.
+    let mut shell = unix(&w.d).await;
+    shell.hello("").await;
+    let ticket = shell.call("access.windowTicket", json!({})).await["result"]["ticket"].as_str().unwrap().to_string();
+    let mut window = tcp(&w.d).await;
+    window.hello(&ticket).await;
+    let mut staged = Vec::new();
+    for id in ["agentloft.claude", "agentloft.codex"] {
+        let s = window.call("plugin.stage", json!({"source": {"kind": "bundled", "id": id}})).await["result"].clone();
+        assert_eq!((&s["plugin"]["id"], &s["source"]["kind"]), (&json!(id), &json!("bundled")), "{s}");
+        assert!(!s["permissions"].as_array().unwrap().is_empty(), "it says what it may do");
+        staged.push(s);
+    }
+    let what = json!({"kind": "install", "stage": staged[0]["stage"], "manifestHash": staged[0]["manifestHash"], "enableIn": w.project});
+    let yes = shell.call("access.approve", json!({"what": what})).await["result"]["approval"].clone();
+    let codex = json!({"stage": staged[1]["stage"], "enableIn": w.project, "approval": yes});
+    let no = window.call("plugin.approve", codex).await;
+    assert_eq!(no["error"]["code"], "refused", "a yes to Claude Code is none to Codex: {no}");
+    let bare = window.call("plugin.approve", json!({"stage": staged[0]["stage"], "enableIn": w.project})).await;
+    assert_eq!(bare["error"]["code"], "refused", "no yes: {bare}");
+    for id in ["claude", "codex"] {
+        assert_eq!(w.agent(id).await["state"], "notApproved", "{id}");
+    }
+
+    let yes = shell.call("access.approve", json!({"what": what})).await["result"]["approval"].clone();
+    let claude = json!({"stage": staged[0]["stage"], "enableIn": w.project, "approval": yes});
+    let done = window.call("plugin.approve", claude.clone()).await;
+    assert_eq!(done["result"]["plugin"]["id"], "agentloft.claude", "{done}");
+    let again = window.call("plugin.approve", claude).await;
+    assert_eq!(again["error"]["code"], "refused", "good once: {again}");
+    assert_eq!(w.agent("codex").await["state"], "notApproved");
+    assert_ne!(w.agent("claude").await["state"], "notApproved");
+}
+
 /// "Not now" is the computer's, across restarts, and only an install takes it back.
 #[tokio::test]
 async fn not_now_is_kept_until_an_install() {

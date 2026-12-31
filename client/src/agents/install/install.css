@@ -24,6 +24,9 @@
 .ai-cmd button { flex: none; }
 .ai-maker { display: grid; gap: 8px; margin: 14px 0 0; color: var(--al-fg-muted); font-size: 12.5px; line-height: 1.5; }
 .ai-maker p { margin: 0; }
+.ai-maker summary { width: fit-content; cursor: pointer; border-radius: 3px; }
+.ai-maker details b { display: block; margin: 8px 0 2px; color: var(--al-fg); font-weight: 600; }
+.ai-maker .perms { margin-top: 6px; color: var(--al-fg); }
 .ai-ends { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .ai-ends .al-help { flex: 1 1 200px; font-size: 12px; color: var(--al-fg-muted); }
 .al-dialog .ai-maker { margin: 0; }
