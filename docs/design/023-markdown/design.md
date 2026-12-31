@@ -2,7 +2,7 @@
 
 Status: talked through with Oleg on 2026-12-30, part by part, and the look approved by him the same day as the clickable
 mock-up `docs/ux/screens/markdown.html`. Core's part is built (ADR 0079), not released; the plugin is not built. The plans:
-`docs/plans/20261230-markdown-core.md` first, then the plugin's in its own repository.
+`docs/plans/completed/20261230-markdown-core.md` first, then the plugin's in its own repository.
 
 A `.md` file opens as a document that is read and typed in at once, as in Obsidian's live preview. For the plans, ADRs,
 READMEs and agents' texts in a project, one file at a time. A knowledge base (wiki links, backlinks, search) may follow;

@@ -16,7 +16,7 @@ For a fresh session on any machine. Read `CLAUDE.md` and `docs/design/foundation
    `aloft team fire`, a member in a worktree and Code Mode after the update: no real agent has run them yet.
 3. Then the Markdown plugin (`../agentloft-markdown`), the first one built on `view.file` and `editor.js`. The plugin API stays
    unfrozen until it works. Core's part of it is built on the branch `markdown-core`, not merged or released (ADR 0079,
-   `docs/plans/20261230-markdown-core.md`): a page shows pictures near its file, asks which files are there, follows links,
+   `docs/plans/completed/20261230-markdown-core.md`): a page shows pictures near its file, asks which files are there, follows links,
    saves a pasted picture, keeps a small value, draws the editor without line numbers, gets the places of notes, and takes ⌘B.
    The plugin's release needs core's.
    - Not verified: the desktop app (its window tests were not run; try ⌘B in a document and beside it), Linux.
