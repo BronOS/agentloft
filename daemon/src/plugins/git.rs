@@ -430,7 +430,8 @@ impl SystemGit {
                     "checkout".into(),
                     "--quiet".into(),
                     "--no-recurse-submodules".into(),
-                    "--end-of-options".into(),
+                    // No `--end-of-options`: git 2.43 (Ubuntu 24.04's) counts it as a second commit here and refuses.
+                    // The commit is only hex digits (`commit_ok`), so it is never read as an option.
                     (*commit).into(),
                     "--".into(),
                     ".".into(),
@@ -995,7 +996,7 @@ pub(crate) mod tests {
     }
 
     /// The argv is a snapshot: only https (file in a debug build), no hooks, submodules, filters or prompts, every
-    /// value after `--end-of-options`.
+    /// value after `--end-of-options`, but the checkout's commit (git 2.43 refuses it there).
     #[test]
     fn git_runs_argv_only_with_the_safe_config() {
         let git = SystemGit { git: "/usr/bin/git".into(), home: "/h".into(), allow_file: false };
@@ -1021,7 +1022,7 @@ pub(crate) mod tests {
             text(git.argv(stage, &Step::Checkout { commit: c, into: Path::new("/s/tree") })),
             format!(
                 "{config} --git-dir=/s/repo.git --work-tree=/s/tree checkout --quiet --no-recurse-submodules \
---end-of-options {c} -- ."
+{c} -- ."
             )
         );
         let debug = SystemGit { allow_file: true, ..git };
