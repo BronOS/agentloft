@@ -64,28 +64,37 @@ let given: HTMLElement | null = null
 /** The page in `doc` that has the keys, but for `to`. */
 const pageWithKeys = (doc: Document, to?: HTMLElement) => [...doc.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== to && hasKeys(f))
 
-/** The window's own element that has the keys in place of a page that is not drawn yet. */
-let standIn: HTMLElement | null = null
+const fileOf = (el: HTMLElement) => el.closest<HTMLElement>('[data-file]')?.dataset.file
+/** The window's own element that has the keys in place of a page that is not drawn yet, and the file that page is for: the element
+ * may be out of the document by the time the page is there. */
+let standIn: { el: HTMLElement; file: string | undefined } | null = null
 /** Whether they are on their way still: with that element, or with nothing since it was drawn anew. */
-const onTheWay = ({ activeElement: at, body }: Document) => standIn !== null && (at === standIn || (!standIn.isConnected && (at === null || at === body)))
+const onTheWay = ({ activeElement: at, body }: Document) => standIn !== null && (at === standIn.el || (!standIn.el.isConnected && (at === null || at === body)))
+
+/** This window moves the keys to `to`, in place of a page or the page itself: the page they are taken from by that. A file that
+ * was on its way to them is let go of for another one, and the keys come from the same page still. */
+function takes(to: HTMLElement, again = false): void {
+  const from = pageWithKeys(to.ownerDocument, to)
+  if (from) return void (taken = { from, at: performance.now(), back: false })
+  if (again) return
+  if (!onTheWay(to.ownerDocument)) taken = null
+  else if (taken && fileOf(to) !== standIn?.file) taken = { from: taken.from, at: performance.now(), back: false }
+}
 
 /** Move the keys to an element of this window's that stands in for a page not drawn yet: from another page they are taken by
  * this already, before `giveFrameFocus` brings them to the one they are for. */
 export function giveStandInFocus(el: HTMLElement): void {
-  const from = pageWithKeys(el.ownerDocument)
-  if (from || !onTheWay(el.ownerDocument)) taken = from ? { from, at: performance.now(), back: false, returns: false } : null
-  standIn = el
+  takes(el)
+  standIn = { el, file: fileOf(el) }
   el.focus({ preventScroll: true })
 }
 
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
-  const from = pageWithKeys(frame.ownerDocument, frame)
   // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
   // the page that had the keys before is still the one they were taken from.
   const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
-  // So it is when they come from what stood in for this page.
-  if (from || !(again || onTheWay(frame.ownerDocument))) taken = from ? { from, at: performance.now(), back: false, returns: false } : null
+  takes(frame, again !== null)
   standIn = null
   given = frame
   keys = frame
@@ -103,9 +112,9 @@ export function giveFrameFocus(frame: HTMLElement): void {
 /** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
  * `said`: its page has spoken of the keys since. `left`: they are gone from it. */
 let marked: { frame: HTMLElement; said: boolean; left: boolean } | null = null
-/** The page this window itself took the keys from last, for another. `back`: it has said since that they are there again;
- * `returns`: they are about to go back there. */
-let taken: { from: HTMLElement; at: number; back: boolean; returns: boolean } | null = null
+/** The page this window itself took the keys from last, for another, until the person acts in this window or the keys go
+ * elsewhere in it. `back`: it has said since that they are there again. */
+let taken: { from: HTMLElement; at: number; back: boolean } | null = null
 /** For how long after that a press may still turn out to have been made in the page that had them. */
 const CROSSED_MS = 500
 /** How soon after its press a page has said that the keys came to it with that. */
@@ -121,13 +130,9 @@ const BACK_MS = 50
  */
 export function crossed(frame: unknown, at: number): boolean {
   if (taken === null || taken.from !== frame || (over !== frame && !blind()) || at - taken.at > CROSSED_MS) return false
-  if (taken.returns) return true
-  taken.returns = true
-  const [move, asked] = [taken, performance.now()]
+  const move = taken
   setTimeout(() => {
-    move.returns = false
-    // Moved again meanwhile, back by themselves, or the person went on in this window.
-    if (taken !== move || move.back || here > asked) return
+    if (taken !== move || move.back) return
     giveFrameFocus(move.from)
     taken = null
   }, BACK_MS)
@@ -250,6 +255,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   over = null
   press = null
   keys = null
+  taken = standIn = null
   here = -Infinity
   still = { at: -Infinity, quiet: false }
   touch = win.navigator.maxTouchPoints > 0 || (win.matchMedia?.('(any-pointer: coarse)').matches ?? false)
@@ -344,6 +350,7 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
   const onFocusIn = (e: FocusEvent) => {
     const t = e.target
     if (!(t instanceof win.HTMLElement) || t.matches(FRAME)) return
+    if (t !== standIn?.el) taken = standIn = null
     was = t
     keys = null
     // The focus is back in this window: any move into a frame is over, and a Tab has made its move.
@@ -417,7 +424,12 @@ export function guardFrameFocus(doc: Document = document, o: GuardOptions = {}):
 
   /** An act here, whatever the window does with it: none in a page. Its end too, though WebKit speaks of the beginning alone (measured
    * in 27.2, 2026-12-30: neither the button nor the key going up renews its word or prolongs it): another engine may not. */
-  const onAct = () => void (still = { at: (here = performance.now()), quiet: false })
+  const onAct = (e: Event) => {
+    still = { at: (here = performance.now()), quiet: false }
+    // What the browser speaks of from now on is this one. Not a key let go of, which may have been pressed in a page, nor a press on
+    // that page's own frame: Chrome tells this window of one while the frame is not laid out in its process yet.
+    if ((e.type === 'pointerdown' && e.target !== taken?.from) || e.type === 'keydown') taken = null
+  }
   const ACTS = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup']
   const onPressed = (e: AnimationEvent) => {
     if (e.animationName !== PRESSED || !isFrame(e.target)) return

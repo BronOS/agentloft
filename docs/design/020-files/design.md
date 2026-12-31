@@ -257,7 +257,8 @@ A project plugin with a backend, in the left panel. It uses `ctx.files`, which g
   A press in a page just as the window moves the keys from it to an opened file is that page's still, and the keys go
   back to it: for half a second, once, with the browser's word of the press and the pointer over the page. So it is while
   the file's own page is not drawn yet and its pane has the keys in its place. A page that has them again by itself is not
-  given them once more: the row that was pressed would lose them.
+  given them once more: the row that was pressed would lose them. All of it ends as soon as the person presses or types in
+  the window itself, or the window gives the keys to a terminal or anything else of its own.
 - `rename`: an open pane goes along, and so does what is typed in it. A tab with a file of the new name open refuses it
   (that file is gone from the disk, or the rename would be over it), so two tabs never have one file. A command's
   terminal keeps the path it was started with.

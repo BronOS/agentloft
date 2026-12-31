@@ -369,6 +369,117 @@ it('a press that brought the keys back to its page by itself counts there, and t
   expect(document.activeElement).toBe(term)
 })
 
+const key = (at: Element) => at.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+/** An open file as the window draws it: its pane, and its page in the layer over it. */
+const file = (id: string) => {
+  const box = document.createElement('div')
+  box.className = 'file'
+  box.dataset.file = id
+  box.innerHTML = '<div class="fbody" tabindex="-1"></div>'
+  const layer = document.createElement('div')
+  layer.className = 'vframe'
+  layer.dataset.file = id
+  const page = document.createElement('iframe')
+  layer.append(page)
+  document.body.append(box, layer)
+  return { body: box.firstElementChild as HTMLElement, page }
+}
+
+describe('what ends a press that crossed', () => {
+  let opened: HTMLIFrameElement
+  let pane: HTMLElement
+  beforeEach(() => {
+    ;({ body: pane, page: opened } = file('1'))
+    giveFrameFocus(frame)
+    over(frame)
+  })
+  const moves: [string, () => void][] = [['its pane', () => giveStandInFocus(pane)], ['its page', () => giveFrameFocus(opened)]]
+
+  it.each(moves)('a key typed in this window since the keys went to %s is no press in the page they were taken from', (_to, move) => {
+    move()
+    term.focus()
+    key(term)
+    expect(wentBack(frame)).toBe(false)
+    expect(document.activeElement).toBe(term)
+  })
+
+  it.each(moves)('nor is one typed where they went, %s, without another move', (_to, move) => {
+    move()
+    key(pane)
+    expect(crossed(frame, performance.now())).toBe(false)
+  })
+
+  it('the person who went on in this window is not asked twice: the page’s next message takes nothing either', () => {
+    giveStandInFocus(pane)
+    expect(crossed(frame, performance.now())).toBe(true)
+    vi.advanceTimersByTime(10)
+    term.focus()
+    key(term)
+    vi.advanceTimersByTime(50)
+    expect(wentBack(frame)).toBe(false)
+    expect(document.activeElement).toBe(term)
+  })
+
+  it('keys typed in this window after the page had them back by itself are not its own', () => {
+    giveFrameFocus(opened)
+    expect(crossed(frame, performance.now())).toBe(true)
+    saysHere(frame, true)
+    vi.advanceTimersByTime(50)
+    key(term)
+    expect(crossed(frame, performance.now())).toBe(false)
+  })
+
+  it('a terminal that this window gave the keys meanwhile keeps them', () => {
+    giveStandInFocus(pane)
+    expect(crossed(frame, performance.now())).toBe(true)
+    term.focus()
+    vi.advanceTimersByTime(50)
+    expect(document.activeElement).toBe(term)
+    expect(crossed(frame, performance.now())).toBe(false)
+  })
+
+  it('so does a second file opened while the first is not drawn yet, and a press that crosses with that move counts anew', () => {
+    const second = file('2')
+    for (const to of [() => giveStandInFocus(second.body), () => giveFrameFocus(second.page)]) {
+      giveFrameFocus(frame)
+      giveStandInFocus(pane)
+      expect(crossed(frame, performance.now())).toBe(true)
+      to()
+      const at = document.activeElement
+      vi.advanceTimersByTime(50)
+      expect(document.activeElement).toBe(at)
+      expect(wentBack(frame)).toBe(true)
+      expect(document.activeElement).toBe(frame)
+    }
+  })
+
+  it.each([false, true])('the file’s own page, drawn meanwhile, does not: the press was the later wish (its pane drawn anew: %s)', (anew) => {
+    giveStandInFocus(pane)
+    expect(crossed(frame, performance.now())).toBe(true)
+    if (anew) {
+      pane.blur()
+      pane.remove()
+    }
+    giveFrameFocus(opened)
+    vi.advanceTimersByTime(50)
+    expect(document.activeElement).toBe(frame)
+  })
+
+  it('a press that this window hears of on that very page’s frame ends nothing, one on another page’s does', () => {
+    giveStandInFocus(pane)
+    frame.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    expect(crossed(frame, performance.now())).toBe(true)
+    opened.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    expect(crossed(frame, performance.now())).toBe(false)
+  })
+
+  it('a key let go of in this window, pressed in the page, ends nothing', () => {
+    giveStandInFocus(pane)
+    pane.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
+    expect(wentBack(frame)).toBe(true)
+  })
+})
+
 it('keys given to a page a second time, once its content is drawn, leave the next click where it was made', () => {
   const tree = document.createElement('iframe')
   frame.parentElement!.append(tree)

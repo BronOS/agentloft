@@ -7,6 +7,7 @@ vi.mock('../files/system.ts', () => ({
   },
 }))
 import { MAX_FILES, MAX_PATHS, MAX_PICTURE, openChannel, readPage, type FrameLike, type FromPage, type Inbox, type Init } from './channel.ts'
+import { giveFrameFocus, giveStandInFocus, guardFrameFocus } from './frameFocus.ts'
 
 const INIT: Init = {
   host: 'tab',
@@ -555,6 +556,51 @@ describe('one act of the person’s, one upload', () => {
   })
 })
 
+/** Two pages in the window, and a terminal; the first page has a channel, the keys and the pointer. */
+function pages() {
+  document.body.innerHTML = '<textarea></textarea><div class="pane" tabindex="-1"></div><div class="vframe"><iframe></iframe></div><div class="vframe"><iframe></iframe></div>'
+  const [first, second] = document.querySelectorAll('iframe') as unknown as [HTMLIFrameElement, HTMLIFrameElement]
+  const sent: { transfer?: Transferable[] }[] = []
+  const win = { postMessage: (_m: unknown, _o: string, transfer?: Transferable[]) => void sent.push(transfer ? { transfer } : {}), focus() {} }
+  Object.defineProperty(first, 'contentWindow', { value: win })
+  const word = { isActive: true, hasBeenActive: true }
+  const off = guardFrameFocus(document, { activation: { userActivation: word } })
+  let ready: ((e: MessageEvent) => void) | null = null
+  const got: { m: FromPage; gesture: boolean }[] = []
+  const ch = openChannel({
+    frame: first,
+    nonce: 'n0nce',
+    init: () => INIT,
+    onMessage: (m, gesture) => void got.push({ m, gesture }),
+    onLeft: () => {},
+    inbox: { addEventListener: (_t, l) => void (ready = l), removeEventListener: () => {} },
+    activation: { userActivation: word as UserActivation },
+  })
+  ready!({ source: win, data: { type: 'al-ready', nonce: 'n0nce' }, origin: 'null' } as unknown as MessageEvent)
+  const port = pagePort(sent)
+  giveFrameFocus(first)
+  first.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+  return {
+    first,
+    second,
+    pane: document.querySelector<HTMLElement>('.pane')!,
+    term: document.querySelector('textarea')!,
+    /** What the window makes of a message the page posts now, once the keys had the time to go back. */
+    async says(data: string) {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      port.postMessage({ t: 'msg', data })
+      await vi.waitFor(() => expect(got.at(-1)?.m).toEqual({ t: 'msg', data }))
+      await later(70)
+      return got.at(-1)!.gesture
+    },
+    end() {
+      ch.close()
+      off()
+      document.body.innerHTML = ''
+    },
+  }
+}
+
 describe('a click this window hears of a moment after the page', () => {
   it('waits for the other page’s word that the keys left it, and what follows waits behind it', async () => {
     const p = await page()
@@ -594,6 +640,30 @@ describe('a click this window hears of a moment after the page', () => {
     expect(q.got[0]!.gesture).toBe(false)
     expect(q.keys.crossed, 'the keys stay where they went').toBe(true)
     q.end()
+  })
+
+  describe('with the window’s own guard of the keys', () => {
+    it.each(['pane', 'second'] as const)('a key typed in a terminal, right after a file’s %s got the keys, is no act in the page that had them', async (to) => {
+      const p = pages()
+      if (to === 'pane') giveStandInFocus(p.pane)
+      else giveFrameFocus(p.second)
+      p.term.focus()
+      p.term.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+      for (const data of ['dirs', 'and again']) {
+        expect(await p.says(data)).toBe(false)
+        expect(document.activeElement).toBe(p.term)
+      }
+      p.end()
+    })
+
+    it.each(['pane', 'second'] as const)('a press in the page that crossed with the keys going to a file’s %s is one, and brings them back', async (to) => {
+      const p = pages()
+      if (to === 'pane') giveStandInFocus(p.pane)
+      else giveFrameFocus(p.second)
+      expect(await p.says('open')).toBe(true)
+      expect(document.activeElement).toBe(p.first)
+      p.end()
+    })
   })
 
   it('hears at once where the keys are, also from a page whose press it waits for', async () => {
