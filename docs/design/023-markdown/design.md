@@ -3,6 +3,8 @@
 Status: talked through with Oleg on 2026-12-30, part by part, and the look approved by him the same day as the clickable
 mock-up `docs/ux/screens/markdown.html`. Core's part is in 0.12.0 (ADR 0079); the plugin is `BronOS/agentloft-markdown`, v1.0.0. The plans:
 `docs/plans/completed/20261230-markdown-core.md` first, then the plugin's in its own repository.
+The properties at the top have a mock-up of their own, `docs/ux/screens/markdown-properties.html`, approved on 2026-12-31: rows of a name and a
+value, the type guessed from how the value is written, the file as the only store. Folding them is remembered for all files.
 
 A `.md` file opens as a document that is read and typed in at once, as in Obsidian's live preview. For the plans, ADRs,
 READMEs and agents' texts in a project, one file at a time. A knowledge base (wiki links, backlinks, search) may follow;
