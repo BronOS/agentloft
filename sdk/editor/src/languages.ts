@@ -12,7 +12,7 @@ export const LANGUAGES: readonly LanguageDescription[] = [
   LanguageDescription.of({ name: 'JSON', alias: ['jsonc', 'json5'], extensions: ['json', 'jsonc', 'json5', 'webmanifest'], load: async () => (await import('./languages/json.ts')).json }),
   LanguageDescription.of({ name: 'HTML', extensions: ['html', 'htm', 'xhtml'], load: async () => (await import('./languages/html.ts')).html }),
   LanguageDescription.of({ name: 'CSS', extensions: ['css'], load: async () => (await import('./languages/css.ts')).css }),
-  LanguageDescription.of({ name: 'Markdown', alias: ['md'], extensions: ['md', 'markdown', 'mkd'], load: async () => (await import('./languages/markdown.ts')).markdown(LANGUAGES) }),
+  LanguageDescription.of({ name: 'Markdown', alias: ['md'], extensions: ['md', 'markdown', 'mkd'], load: async () => (await import('./languages/markdown.ts')).markdown(IN_BLOCKS) }),
   LanguageDescription.of({ name: 'Python', alias: ['py'], extensions: ['py', 'pyi', 'pyw'], load: async () => (await import('./languages/python.ts')).python }),
   LanguageDescription.of({ name: 'Rust', alias: ['rs'], extensions: ['rs'], load: async () => (await import('./languages/rust.ts')).rust }),
   LanguageDescription.of({ name: 'Go', alias: ['golang'], extensions: ['go'], load: async () => (await import('./languages/go.ts')).go }),
@@ -23,6 +23,11 @@ export const LANGUAGES: readonly LanguageDescription[] = [
   LanguageDescription.of({ name: 'Shell', alias: shell, extensions: shell, filename: /^\.(?:(?:ba|z)sh(?:rc|_profile|_aliases)|zshenv|zprofile|profile|envrc)$/, load: async () => (await import('./languages/shell.ts')).shell }),
   LanguageDescription.of({ name: 'Dockerfile', alias: ['docker'], extensions: ['dockerfile'], filename: /^(?:docker|container)file(?:\..+)?$/, load: async () => (await import('./languages/dockerfile.ts')).dockerfile }),
 ]
+
+/** The languages of the blocks of code in a Markdown file. */
+const IN_BLOCKS: readonly LanguageDescription[] = LANGUAGES.map((l) =>
+  l.name === 'PHP' ? LanguageDescription.of({ name: l.name, extensions: l.extensions, load: async () => (await import('./languages/php.ts')).phpBlock }) : l,
+)
 
 /** What runs a file whose name says nothing. */
 const RUNS: readonly [RegExp, string][] = [

@@ -1,7 +1,7 @@
 {
   "version": "1.0.0-dev",
   "editor": {
-    "first": 468158,
+    "first": 468299,
     "languages": {
       "css": 55697,
       "dockerfile": 4342,
@@ -10,7 +10,7 @@
       "javascript": 112282,
       "json": 29314,
       "markdown": 214505,
-      "php": 267367,
+      "php": 267703,
       "python": 71854,
       "rust": 111005,
       "shell": 2738,
@@ -23,7 +23,7 @@
     "al.css": "73b7bbe1a97ed1db861b8613dc969c14df1824835c1cb7929e0c914da94a3660",
     "api.json": "037964bd9f979f8dd51e8af8f0324582ed2915a130e1bb4ff96986c770f864f4",
     "editor.d.ts": "24582b302af40afc46f510034b9f838843493c1fe21cd9ef49c889adb1365926",
-    "editor.js": "b793ed9786c14e5e69406c95738e72676890d3d743ef4e1e532d2344a191cd96",
+    "editor.js": "d616f85f1158cb6dfdd9219bc53e99cb0f6e91cea03dc4e67ddf9a1ad3ae386e",
     "editor/LICENSES.txt": "1bddb31c5c6840505ac95dc654facbb5acd343d3ef59597ec9c498660af348f4",
     "editor/chunk-5AMDVQAS.js": "14256562c316914329f67002c69e59f11d273c5374cc5a69e6b89f59ae61ada3",
     "editor/chunk-6YDYFZBX.js": "c49f17d2bb665bb92ab76b089c425ce89ca62c102a2e431f177a67c3e10ee5ef",
@@ -38,7 +38,7 @@
     "editor/javascript-Z2DB2DEX.js": "a67161e4ce3e4a2d88e389be495b41b762810fb69e06ed8e86c15440f4d9aef9",
     "editor/json-AD5WJF2B.js": "15223fa7276982fbdfb10dcc583eb632ac14036c8bbebe82d8cbcc033b7f7d94",
     "editor/markdown-I36NCWY3.js": "7f36b0e21287710e6761cd6cccd732e26755af7b7fdc1df00f8ba8bd363e0c33",
-    "editor/php-HVI2ATDZ.js": "ddefaeaa123ade9280135fe24d829c4229aeb647197d20f60339d267aecdb8ff",
+    "editor/php-LHJWJQOG.js": "4acad56dfdcd7021d3b7ad2197bf182601c39d41502d02494255b3a82f4c6b3d",
     "editor/python-VMDF6U6V.js": "c82683d53626c69b11f6aaf10bd845bf12c5b593136f6837fecf3b8718a93d4d",
     "editor/rust-2DHLNBGH.js": "b6ee3365e12c3a8334fc2d7500d5ab228c2cf71a3f17ac9d9db8e739a7b85781",
     "editor/shell-A55GE3K5.js": "4e0575bc5709aa7da647ef395a7857fd70158a1453515bdfa72adf925557c4fc",

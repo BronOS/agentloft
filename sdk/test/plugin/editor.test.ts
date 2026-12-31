@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { history, moveLineDown, moveLineUp, redo, undo } from '@codemirror/commands'
-import { LanguageDescription } from '@codemirror/language'
+import { ensureSyntaxTree, LanguageDescription } from '@codemirror/language'
+import { highlightTree, tagHighlighter, tags } from '@lezer/highlight'
 import { SearchQuery } from '@codemirror/search'
 import { EditorSelection, EditorState, Text, Transaction, type TransactionSpec } from '@codemirror/state'
 import { EDITOR_MODULES, RELEASES, SDK, releaseFolders, sortVersions } from '../../scripts/release.mjs'
@@ -221,6 +222,36 @@ describe('languages', () => {
       assert.ok(language.parser.parse('a: 1\n').length > 0, l.name)
     }
     assert.equal(LanguageDescription.matchLanguageName(LANGUAGES, 'ts')?.name, 'TypeScript', 'a block of code in Markdown')
+  })
+
+  it('PHP in a block of a Markdown file has its colours with and without its opening tag', async () => {
+    const { language } = await LANGUAGES.find((l) => l.name === 'Markdown')!.load()
+    const of = (state: EditorState) => {
+      const tree = ensureSyntaxTree(state, state.doc.length, 10_000)
+      assert.ok(tree)
+      const got: string[] = []
+      highlightTree(tree, tagHighlighter([{ tag: tags.keyword, class: 'keyword' }, { tag: tags.variableName, class: 'variable' }, { tag: tags.tagName, class: 'tag' }]), (from, to, is) => got.push(`${is} ${state.sliceDoc(from, to)}`))
+      return got
+    }
+    // The language of a block is loaded once it is met, and the text is read again then.
+    const read = async (doc: string) => {
+      const first = EditorState.create({ doc, extensions: language })
+      ensureSyntaxTree(first, doc.length, 10_000)
+      await import('../../editor/src/languages/php.ts')
+      await new Promise((r) => setTimeout(r))
+      return EditorState.create({ doc, extensions: language })
+    }
+    const all = ['keyword return', 'variable $a']
+    assert.deepEqual(of(await read('```php\nreturn $a;\n```\n')), all)
+    assert.deepEqual(of(await read('> ```php\n> return $a;\n> ```\n')), all, 'in a quote')
+    assert.deepEqual(of(await read('```php\n<?php\nreturn $a;\n```\n')), all)
+    assert.deepEqual(of(await read('```php\n<p><?= $a ?></p>\n```\n')), ['tag p', 'variable $a', 'tag p'], 'a page with PHP in it')
+    // The tag is typed into a block that was read before.
+    const state = await read('```php\nreturn $a;\n<p>x</p>\n```\n')
+    of(state)
+    const typed = state.update({ changes: { from: 7, insert: '<?php ?>\n' } }).state
+    assert.deepEqual(of(typed), of(EditorState.create({ doc: typed.doc, extensions: language })))
+    assert.deepEqual(of(typed), ['tag p', 'tag p'])
   })
 })
 
