@@ -199,6 +199,9 @@ agentloft never changes a firewall. The page for people has the lines for nginx 
   project.
 - **At a start** the windows that were open come back, each on its own daemon. One that does not answer says so in
   its window and tries again by itself.
+- **A project's window keeps its place**, per daemon: its bounds, and full screen or maximised. It comes back there at a
+  start and whenever it is opened again, if a screen still has that place; else at the default size. A second window on
+  the same project takes the default. Removing a daemon forgets its places.
 - **A window on another computer gets a smaller bridge:** windows, links, menu commands and full screen. Not tickets,
   approvals, the login item, stopping a daemon or this computer's folders: the page comes from another computer, and
   those are about this one. What changes the app (quit, client settings) needs a click or a key there (ADR 0048). Browser pages show there as they do in a browser, not in a `<webview>`.

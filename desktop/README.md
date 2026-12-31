@@ -19,6 +19,7 @@ quit, and the first run.
   `shell.ts` opens a project's file with the system's app and shows it in Finder or the file manager, after asking the
   daemon where it is and refusing what would run (no window elsewhere has these verbs);
   `pages.ts` decides what a page of the Browser (a `<webview>`, ADR 0042) may be and do;
+  `places.ts` keeps where each project's window was (`places.json`), beside the windows open at the end (`windows.json`);
   `first-run.ts` what a launch does when nothing answers; `environment.ts` what reaches a service or a daemon the app
   starts.
 - `daemons.ts` and `remotes.ts` (in `src/main/`): the daemons on other computers. The first is the list

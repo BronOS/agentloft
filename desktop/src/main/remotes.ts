@@ -14,7 +14,7 @@ import { mayGoForGood } from './leaving.ts'
 import { CANCELLED, hostOf, labelOf, saidWrong, sameServer, type Bare, type Has, type SshSpec, type Wrong } from './ssh.ts'
 import { pickPort, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import type { Offer } from './update.ts'
-import { originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
+import { fill, originFor, permitted, projectOf, remoteRequestAllowed, startUrl, type WindowKind } from './windows.ts'
 
 export type Project = Extract<WindowKind, { kind: 'project' }>
 export interface Win {
@@ -399,6 +399,7 @@ export function remotes(d: RemoteDeps) {
     if (!w.isDestroyed()) {
       w.show()
       w.focus()
+      if (kind.filled) void fill(w, kind.filled).then(() => delete kind.filled)
     }
     d.changed()
     return null

@@ -30,6 +30,7 @@ import { tunnels, type Ask, type Installer, type Tunnels } from './tunnels.ts'
 import { guardGuest, guardSession, mayAttach } from './pages.ts'
 import { installing } from './installing.ts'
 import { packages, type Packages } from './packages.ts'
+import { placeFor, placeNow, places, type Places } from './places.ts'
 import { lastPress } from './presses.ts'
 import { openInSystem, reveal } from './shell.ts'
 import { nextToAsk, offerFor, older, outdated, replace, UPDATE, type Offer } from './update.ts'
@@ -90,6 +91,8 @@ let known: KnownList
 let far: ReturnType<typeof remotes>
 let ssh: Tunnels
 let releases: Packages
+/** Where each project's window was, read before the first window opens. */
+let kept: Places
 /** The release this app is, and the systems it has a package for; null for a build that is none. */
 let ownRelease: string | null = null
 const carried = new Set<Platform>()
@@ -132,10 +135,13 @@ function pageMayAttach(url: string, params: Record<string, string>): boolean {
 }
 
 function open(kind: WindowKind): BrowserWindow {
+  // One that signs in is hidden only until it is in.
+  if (kind.kind === 'project' && (!kind.hidden || kind.link) && !kind.bounds) Object.assign(kind, lastPlace(kind.remote, kind.project))
   const hold = (e: Unload) =>
     holding(e, () => (givenUp.has(id) ? 1 : dialog.showMessageBoxSync(w, LOSE_TEXT)), () => {
       // The next close asks the page to save again, and a Quit that this stopped is over.
       goes = false
+      closes = false
       stay(id)
     })
   const w =
@@ -152,8 +158,11 @@ function open(kind: WindowKind): BrowserWindow {
     const r = wins.get(id)
     if (r) r.at = Date.now()
   })
+  /** It closes: what the system does to it on the way (it leaves full screen) says nothing of its place. */
+  let closes = false
   const changed = () => {
     if (kind.kind === 'project' && kind.hidden) return
+    if (!closes && !quitting && !stopping) notePlace(id)
     broadcastWindows()
     void saveWindows()
     far.watch()
@@ -175,8 +184,13 @@ function open(kind: WindowKind): BrowserWindow {
   let goes = false
   let asking = false
   w.on('close', (e) => {
+    // Its last place, also where no move or resize was heard of. An app that ends has kept them all.
+    if (!quitting && !stopping) {
+      notePlace(id)
+      void saveWindows()
+    }
     // The app's own end has asked every page already.
-    if (goes || quitting || stopping || !texts.pages().includes(id)) return
+    if (goes || quitting || stopping || !texts.pages().includes(id)) return void (closes = true)
     e.preventDefault()
     if (asking) return
     asking = true
@@ -188,6 +202,10 @@ function open(kind: WindowKind): BrowserWindow {
   })
   w.on('moved', changed)
   w.on('resized', changed)
+  w.on('maximize', changed)
+  w.on('unmaximize', changed)
+  w.on('enter-full-screen', changed)
+  w.on('leave-full-screen', changed)
   // The page's title row leaves the window buttons room only while they show: not in full screen.
   w.on('enter-full-screen', () => w.webContents.send(EVENTS.fullScreen, true))
   w.on('leave-full-screen', () => w.webContents.send(EVENTS.fullScreen, false))
@@ -281,14 +299,37 @@ let saver: ReturnType<typeof windowSaver> | null = null
 async function saveWindows(now = false): Promise<void> {
   saver ??= windowSaver(join(userData(), 'windows.json'))
   if (stopping && wins.size === 0) return saver.flush()
-  const open = projectWindows().map(({ window, project, remote }): Saved => ({ project, bounds: window.getBounds(), ...(remote ? { daemon: remote } : {}) }))
+  const open = [...wins].flatMap(([id]) => savedNow(id) ?? [])
   const list = [...open, ...waitingHere].slice(0, MAX_WINDOWS)
   if (!now) return saver.save(list)
-  return saver.flush(list)
+  // The one used last is noted last, so it comes first.
+  for (const [id] of [...wins].toSorted(([, a], [, b]) => a.at - b.at)) notePlace(id)
+  await Promise.all([saver.flush(list), kept.flush()])
 }
 
 /** Writes a save still waiting, and nothing new: the windows as they were last remembered. */
-const pendingSave = (): Promise<void> => saver?.flush() ?? Promise.resolve()
+const pendingSave = async (): Promise<void> => void (await Promise.all([saver?.flush(), kept.flush()]))
+
+/** A project window as it is remembered; null for any other. */
+function savedNow(id: number): Saved | null {
+  const r = wins.get(id)
+  if (!r || r.kind.kind !== 'project' || !visible(r)) return null
+  const { remote, filled } = r.kind
+  return { project: projectOf(r.window.webContents.getURL()), ...placeNow(r.window, filled), ...(remote ? { daemon: remote } : {}) }
+}
+
+/** Keeps where this window is as its project's place. */
+function notePlace(id: number): void {
+  const s = savedNow(id)
+  if (s?.bounds && s.project !== null) kept.note({ ...s, project: s.project, bounds: s.bounds })
+}
+
+/** Where a new window for this project goes; nothing for the default. One more window on a project does not cover the one
+ * that is there. */
+function lastPlace(daemon: string | undefined, project: ProjectId | null): Pick<Saved, 'bounds' | 'filled'> {
+  const p = placeFor(kept.all(), daemon, project)
+  return !p || projectWindows().some((w) => w.remote === daemon && w.project === p.project) ? {} : comesBack(p)
+}
 
 async function savedWindows(): Promise<Saved[]> {
   return readSaved(join(userData(), 'windows.json'))
@@ -433,7 +474,7 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
     const saved = waitingHere.filter((s) => s.project === null || model.projects.some((p) => p.id === s.project))
     waitingHere = []
     if (saved.length === 0 && (windows === 'show' || projectWindows().length === 0)) open({ kind: 'project', project: null, port: m.port })
-    for (const s of saved) if (projectWindows().length < MAX_WINDOWS) open({ kind: 'project', project: s.project, port: m.port, bounds: inReach(s.bounds) })
+    for (const s of saved) if (projectWindows().length < MAX_WINDOWS) open({ kind: 'project', project: s.project, port: m.port, ...comesBack(s) })
   }
   daemonsChanged()
 }
@@ -441,6 +482,12 @@ async function connected(m: { client: Client; port: number }, windows: 'restore'
 /** A remembered place, when some display still has it. */
 function inReach(b: Saved['bounds']): Saved['bounds'] {
   return b && onScreen(b, screen.getAllDisplays().map((d) => d.workArea)) ? b : undefined
+}
+
+/** A remembered window's place, as a new one takes it. */
+function comesBack(s: Saved): Pick<Saved, 'bounds' | 'filled'> {
+  const bounds = inReach(s.bounds)
+  return { ...(bounds ? { bounds } : {}), ...(s.filled ? { filled: s.filled } : {}) }
 }
 
 /** Moves the windows on this computer's daemon to the port it has now. */
@@ -522,7 +569,7 @@ async function boot(): Promise<void> {
   far.start()
   // Each on its own daemon; one that does not answer says so in its window. None waits for this computer's.
   for (const s of saved)
-    if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, bounds: inReach(s.bounds) })
+    if (s.daemon && known.get(s.daemon)) open({ kind: 'project', project: s.project, port: 0, remote: s.daemon, ...comesBack(s) })
   booted = false
   try {
     await bootHere()
@@ -685,6 +732,8 @@ async function forgetDaemon(e: IpcMainInvokeEvent, id: string): Promise<void> {
     else appPage('daemons')
   }
   await far.forget(id)
+  // Not when the person went back to a text there.
+  if (!known.get(id)) kept.forget(id)
 }
 
 /** New clients the system's notification was shown for, in this run. */
@@ -1182,6 +1231,7 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     own = await keeper(userData(), mac)
     known = await knownList(userData())
+    kept = await places(userData())
     releases = packages({
       carried: env.AGENTLOFT_PACKAGES || (app.isPackaged ? join(process.resourcesPath, 'packages') : resolve(app.getAppPath(), '../target/dist')),
       cache: join(userData(), 'packages'),
