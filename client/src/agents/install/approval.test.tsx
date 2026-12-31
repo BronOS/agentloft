@@ -153,15 +153,19 @@ function InTheApp({ confirm, done }: { confirm: Confirm; done: (ids: string[]) =
 
 describe('in the desktop app', () => {
   it('its dialog asks about each stage; a no installs nothing for that agent and says so', async () => {
-    const confirm = vi.fn(async (what: { stage: string }) => (what.stage.endsWith('claude') ? null : 'yes-codex'))
+    const second: (() => void)[] = []
+    const confirm = vi.fn((what: { stage: string }) => (what.stage.endsWith('claude') ? Promise.resolve(null) : new Promise((res) => void second.push(() => res('yes-codex')))))
     const done = vi.fn()
     const r = await mount(<InTheApp confirm={confirm as never} done={done} />)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'go' })))
+    const no = 'Claude Code was not installed: you did not allow agentloft’s plugin for it.'
+    expect(screen.queryByText(no), 'not under the next dialog, where it would go unread').toBeNull()
+    await act(async () => second[0]!())
     expect(confirm.mock.calls.map(([w]) => w)).toEqual(
       ['claude', 'codex'].map((a) => ({ kind: 'install', stage: `stage-agentloft.${a}`, manifestHash: `hash-agentloft.${a}`, enableIn: 'p1' })),
     )
     expect(r.of('plugin.approve')).toEqual([{ stage: 'stage-agentloft.codex', enableIn: 'p1', approval: 'yes-codex' }])
     expect(done).toHaveBeenCalledWith(['codex'])
-    expect(screen.getByText('Claude Code was not installed: you did not allow agentloft’s plugin for it.')).toBeTruthy()
+    expect(screen.getByText(no).closest('[data-tone="error"]'), 'not with the mark of what went well').toBeTruthy()
   })
 })

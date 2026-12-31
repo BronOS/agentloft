@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { answerDialogs, asked, asScript, daemon, exited, freePort, launch, running, sandbox, shell, stubExternal, windowAt, type Sandbox } from './fixture.ts'
+import { answerDialogs, asked, asScript, daemon, exited, freePort, launch, noAgents, running, sandbox, shell, stubExternal, windowAt, type Sandbox } from './fixture.ts'
 
 test.use({ actionTimeout: 8000 })
 
@@ -21,10 +21,12 @@ interface Far {
   done(): Promise<void>
 }
 
-async function farDaemon(): Promise<Far> {
+/** `bare`: with no coding agent on it. */
+async function farDaemon(bare = false): Promise<Far> {
   const sb = sandbox()
   const port = await freePort()
-  let d = await daemon(sb, port)
+  const args = bare ? noAgents(sb) : []
+  let d = await daemon(sb, port, args)
   const origin = `http://far.localhost:${port}`
   const c = await shell(sb)
   await c.call('network.set', { settings: { listen: '127.0.0.1', port, allow: '', publicUrl: origin } })
@@ -46,7 +48,7 @@ async function farDaemon(): Promise<Far> {
       return link
     },
     stop,
-    start: async () => void (d = await daemon(sb, port)),
+    start: async () => void (d = await daemon(sb, port, args)),
     done: async () => {
       await stop()
       sb.done()
@@ -214,6 +216,33 @@ test('a daemon here and one elsewhere: each window on its own, the menu goes bet
   } finally {
     await r.done()
     await far.done()
+  }
+})
+
+test('an agent is installed on the other computer from its window; no dialog of this one, which has no say there', async () => {
+  const sb = sandbox()
+  const far = await farDaemon(true)
+  const app = await launch(sb)
+  try {
+    await answerDialogs(app, 'no')
+    const page = await windowAt(app, 'agentloft-app://first-run/')
+    await page.getByText('Connect to another computer', { exact: true }).first().click()
+    await page.getByRole('button', { name: 'Continue' }).click()
+    const win = await connect(app, page, far)
+    await win.getByRole('checkbox', { name: 'Claude Code' }).check()
+    await expect(win.getByText('Install also approves agentloft’s plugin for Claude Code')).toBeVisible()
+    await win.getByRole('button', { name: 'Install Claude Code' }).click()
+    // Signed in from here: the link it shows opens in this computer's browser, and the steps say so.
+    await expect(win.getByText('Sign in to Claude Code, on its own screen below')).toBeVisible({ timeout: 20_000 })
+    await expect(win.getByText('in the browser of your own computer')).toBeVisible()
+    await shot(win, 'install-agent')
+    expect(existsSync(join(far.sb.home, '.local/bin/claude')), 'there').toBe(true)
+    expect(existsSync(join(sb.home, '.local/bin/claude')), 'not here').toBe(false)
+    expect(await asked(app)).toEqual([])
+  } finally {
+    await app.close().catch(() => {})
+    await far.done()
+    sb.done()
   }
 })
 

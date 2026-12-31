@@ -72,6 +72,9 @@ export function useApproval(project: ProjectInfo, agents: readonly AgentInfo[], 
     of,
     async approve(which) {
       const go: AgentInfo[] = []
+      // Said at the end: the next agent's dialog stands over the window, and may stand there longer than a message does.
+      const refused: AgentInfo[] = []
+      const failed: string[] = []
       for (const a of which) {
         const s = of(a)
         if (!s) {
@@ -82,7 +85,7 @@ export function useApproval(project: ProjectInfo, agents: readonly AgentInfo[], 
         try {
           const approval = confirm ? await confirm({ kind: 'install', stage: s.stage, manifestHash: s.manifestHash, enableIn }) : undefined
           if (approval === null) {
-            toast(`${a.label} was not installed: you did not allow agentloft’s plugin for it.`)
+            refused.push(a)
             continue
           }
           await api.approve({ stage: s.stage, enableIn, ...(approval ? { approval } : {}) })
@@ -91,13 +94,16 @@ export function useApproval(project: ProjectInfo, agents: readonly AgentInfo[], 
           // The stage may be the reason (it is good for a while only): the next try reads the plugin again.
           asked.current.delete(a.id)
           setStages((was) => Object.fromEntries(Object.entries(was).filter(([id]) => id !== a.id)))
-          toast(`${a.label} was not installed: agentloft’s plugin for it was not approved. ${why(e)}`, { error: true })
+          failed.push(`${a.label} was not installed: agentloft’s plugin for it was not approved. ${why(e)}`)
           continue
         }
         go.push(a)
         // On in every project, as after a first start.
         for (const p of model.projects) if (p.id !== project.id) await api.enable(a.plugin, p.id, true).catch(() => {})
       }
+      if (refused.length)
+        toast(`${namesOf(refused)} ${refused.length > 1 ? 'were' : 'was'} not installed: you did not allow agentloft’s plugin for ${refused.length > 1 ? 'them' : 'it'}.`, { error: true })
+      for (const words of failed) toast(words, { error: true })
       return go
     },
   }
