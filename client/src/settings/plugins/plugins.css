@@ -92,7 +92,17 @@ label.check, div.check { display: flex; gap: 8px; align-items: flex-start; }
 .plug-tabs a[aria-current='page'] { color: var(--al-fg); }
 .plug-tabs a[aria-current='page']::after { content: ''; position: absolute; inset: auto 8px -1px; border-bottom: 2px solid var(--al-accent); }
 .pl-update { margin-bottom: 10px; }
-.pl-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+/* The buttons keep their places: the check's words have the line under them, empty or not, and no say in the width. */
+.pl-acts { display: grid; grid-template-columns: auto auto; gap: 4px 8px; }
+.pl-acts output { grid-column: 1 / -1; min-height: 1lh; contain: inline-size; text-align: right; white-space: nowrap; }
+.phead .right:has(.pl-acts) { flex: none; }
+/* A phone: under the title, with the words where the reading starts. */
+@media (max-width: 560px) {
+  .phead:has(.pl-acts) { flex-wrap: wrap; }
+  .phead:has(.pl-acts) > * { flex-basis: 100%; }
+  .phead .right:has(.pl-acts) { margin-left: 0; }
+  .pl-acts output { text-align: left; }
+}
 .pl-item + .pl-item { border-top: 1px solid var(--al-border); }
 .pl-item > .al-notice { margin: 0 14px 12px 124px; }
 /* A phone, or a narrow window beside the nav: the switch and the buttons go under the words. */

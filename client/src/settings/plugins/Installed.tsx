@@ -101,8 +101,9 @@ export function Updates({ plugins, env, open }: { plugins: readonly PluginInfo[]
   )
 }
 
-/** Fetches the index now. What it finds comes as each plugin's own update; the words say how it ended. */
-function CheckUpdates({ api, ready: n }: { api: FlowEnv['api']; ready: number }): ReactNode {
+/** Fetches the index now. What it finds comes as each plugin's own update; the words say how it goes and how it ended.
+ * They have a line of their own under the buttons, there also while it is empty: nothing in the head moves for them. */
+function CheckUpdates({ api, ready: n, children }: { api: FlowEnv['api']; ready: number; children: ReactNode }): ReactNode {
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
   const check = () => {
     if (state === 'busy') return
@@ -115,14 +116,16 @@ function CheckUpdates({ api, ready: n }: { api: FlowEnv['api']; ready: number })
       },
     )
   }
+  const words = { idle: '', busy: 'Checking…', done: n ? `${n === 1 ? '1 update is' : `${n} updates are`} ready.` : 'No updates.' }
   return (
-    <>
-      <output className="al-help">{state === 'done' ? (n ? `${n === 1 ? '1 update is' : `${n} updates are`} ready.` : 'No updates.') : ''}</output>
+    <div className="pl-acts">
       {/* Not `disabled` while it checks: that would take the keyboard's place away. */}
       <button type="button" aria-disabled={state === 'busy'} onClick={check}>
-        {state === 'busy' ? 'Checking…' : 'Check for updates'}
+        Check for updates
       </button>
-    </>
+      {children}
+      <output className="al-help">{words[state]}</output>
+    </div>
   )
 }
 
@@ -188,10 +191,9 @@ export function Installed({
         title="Plugins"
         sub={`${plugins.length} installed.${here ? ` The switch turns a plugin on or off in ${here.name}; its page has the rest.` : ''}`}
         right={
-          <div className="pl-acts">
-            <CheckUpdates api={env.api} ready={plugins.filter((p) => p.update).length} />
+          <CheckUpdates api={env.api} ready={plugins.filter((p) => p.update).length}>
             <AddMenu open={open} trusted={trusted} />
-          </div>
+          </CheckUpdates>
         }
       />
       <PluginTabs at="installed" installed={plugins.length} />

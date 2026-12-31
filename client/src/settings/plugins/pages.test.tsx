@@ -76,7 +76,12 @@ describe('Installed', () => {
     const f = fakeApi()
     const page = (update?: { version: string }) => <Installed plugins={[plugin(update ? { update } : {})]} env={envOf(f.api)} trusted />
     const { rerender } = render(page())
+    const words = document.querySelector('.phead output')!
+    expect(words.textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+    // The button keeps its words, and so its width: how it goes is said beside it, where a screen reader hears it.
+    expect(words.textContent).toBe('Checking…')
+    expect(screen.getByRole('button', { name: 'Check for updates' }).getAttribute('aria-disabled')).toBe('true')
     await settle()
     expect(f.calls).toEqual([['indexList', true]])
     expect(screen.getByText('No updates.')).toBeTruthy()
