@@ -16,7 +16,5 @@ changed on 2026-12-27; the next run has to prove it. Left, each seen before and 
 - macOS, once: `files-api.spec.ts:245`, a click that waited 60 s for a button to be "stable". Its trace shows Chromium
   drawing no frame of the page for those 58 s, after clicks and typing in the same frame had worked: the browser's or
   the machine's, so nothing was changed.
-- The e2e step has 60 minutes now (it was cut at 25, with 528 of 919 tests done on macOS and 608 on Linux). If macOS
-  does not fit in them either, split it in two jobs.
 
 Wait for a state instead of a time where possible.

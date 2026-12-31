@@ -61,13 +61,32 @@ export function onFramePress(fn: (frame: HTMLElement) => void): () => void {
 /** The one frame this window itself is moving the focus into, for that one move. */
 let given: HTMLElement | null = null
 
+/** The page in `doc` that has the keys, but for `to`. */
+const pageWithKeys = (doc: Document, to?: HTMLElement) => [...doc.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== to && hasKeys(f))
+
+/** The window's own element that has the keys in place of a page that is not drawn yet. */
+let standIn: HTMLElement | null = null
+/** Whether they are on their way still: with that element, or with nothing since it was drawn anew. */
+const onTheWay = ({ activeElement: at, body }: Document) => standIn !== null && (at === standIn || (!standIn.isConnected && (at === null || at === body)))
+
+/** Move the keys to an element of this window's that stands in for a page not drawn yet: from another page they are taken by
+ * this already, before `giveFrameFocus` brings them to the one they are for. */
+export function giveStandInFocus(el: HTMLElement): void {
+  const from = pageWithKeys(el.ownerDocument)
+  if (from || !onTheWay(el.ownerDocument)) taken = from ? { from, at: performance.now(), back: false, returns: false } : null
+  standIn = el
+  el.focus({ preventScroll: true })
+}
+
 /** Move the keys into a page's frame: the window's own move, so the guard lets it stay. */
 export function giveFrameFocus(frame: HTMLElement): void {
-  const from = [...frame.ownerDocument.querySelectorAll<HTMLElement>(FRAME)].find((f) => f !== frame && hasKeys(f))
+  const from = pageWithKeys(frame.ownerDocument, frame)
   // Given a second time, once its content is drawn: the document's word of it is worth as little as after the first, and
   // the page that had the keys before is still the one they were taken from.
   const again = marked?.frame === frame && frame.ownerDocument.activeElement === frame ? marked : null
-  if (from || !again) taken = from ? { from, at: performance.now() } : null
+  // So it is when they come from what stood in for this page.
+  if (from || !(again || onTheWay(frame.ownerDocument))) taken = from ? { from, at: performance.now(), back: false, returns: false } : null
+  standIn = null
   given = frame
   keys = frame
   since()
@@ -84,20 +103,34 @@ export function giveFrameFocus(frame: HTMLElement): void {
 /** The frame that got the keys by its element, which `activeElement` stays on whatever page the person clicks in next.
  * `said`: its page has spoken of the keys since. `left`: they are gone from it. */
 let marked: { frame: HTMLElement; said: boolean; left: boolean } | null = null
-/** The page this window itself took the keys from last, for another. */
-let taken: { from: HTMLElement; at: number } | null = null
+/** The page this window itself took the keys from last, for another. `back`: it has said since that they are there again;
+ * `returns`: they are about to go back there. */
+let taken: { from: HTMLElement; at: number; back: boolean; returns: boolean } | null = null
 /** For how long after that a press may still turn out to have been made in the page that had them. */
 const CROSSED_MS = 500
+/** How soon after its press a page has said that the keys came to it with that. */
+const BACK_MS = 50
 
 /**
  * The person pressed in this page (the caller has the browser's word that they pressed) just as this window moved the keys
- * from it to another: an opened file's page gets them a moment after it was asked for. The press is the later wish, so the
- * keys go back, once. Whether they did.
+ * from it to another, or to what stands in for one: an opened file gets them a moment after it was asked for. The press is the
+ * later wish, so the keys go back, once. Whether it was so.
+ *
+ * They go back a moment later, and only to a page that does not have them by then: often the press brought them, or the page took
+ * them for it, and given once more they would leave the row or the field in it that has them.
  */
 export function crossed(frame: unknown, at: number): boolean {
   if (taken === null || taken.from !== frame || (over !== frame && !blind()) || at - taken.at > CROSSED_MS) return false
-  giveFrameFocus(taken.from)
-  taken = null
+  if (taken.returns) return true
+  taken.returns = true
+  const [move, asked] = [taken, performance.now()]
+  setTimeout(() => {
+    move.returns = false
+    // Moved again meanwhile, back by themselves, or the person went on in this window.
+    if (taken !== move || move.back || here > asked) return
+    giveFrameFocus(move.from)
+    taken = null
+  }, BACK_MS)
   return true
 }
 
@@ -109,6 +142,7 @@ let blind = () => false
 /** A page's word that the keys came to it or left it. */
 export function saysHere(frame: HTMLElement, here: boolean): void {
   if (here && press?.frame !== frame) press = null
+  if (taken?.from === frame) taken.back = here
   if (!marked) return
   if (marked.frame === frame) {
     marked.said = true
