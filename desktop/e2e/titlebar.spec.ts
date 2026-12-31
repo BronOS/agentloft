@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { asClick, daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, daemon, exited, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
 
 // The title row. On macOS a project window hides the system's title bar and keeps its window buttons, inset at the
 // row's left; the row's empty part drags the window and everything in it stays clickable. On Linux the window keeps
@@ -106,6 +106,7 @@ test('the title row is the window’s title bar on macOS, and its buttons click'
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

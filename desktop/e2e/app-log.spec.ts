@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DRAWING } from '@agentloft/sdk/drawing.ts'
 import { logFile } from '../src/main/daemon.ts'
-import { asClick, daemon, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, daemon, exited, freePort, launch, sandbox, shell, windowAt } from './fixture.ts'
 
 type Opens = { agentloft: { openProject(id: string): Promise<void> } }
 
@@ -40,6 +40,7 @@ test('a terminal that loses its context leaves a line in the app’s log, and no
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

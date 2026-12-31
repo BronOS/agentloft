@@ -3,7 +3,7 @@
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
 import { linkSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asked, BIN, sandbox, shell, windowAt, type Sandbox } from './fixture.ts'
+import { asked, BIN, exited, sandbox, type Sandbox, shell, windowAt } from './fixture.ts'
 import { spawn } from 'node:child_process'
 
 /** The build under test, as a release of its own: the daemon reads `VERSION` beside itself. */
@@ -72,6 +72,7 @@ test('an older daemon is replaced once the person says so', async () => {
     await app.close().catch(() => {})
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })

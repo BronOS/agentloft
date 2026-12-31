@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { AccessInviteParams } from '@agentloft/sdk/protocol.gen.ts'
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { answerDialogs, asked, asPage, daemon, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
+import { answerDialogs, asked, asPage, daemon, exited, freePort, launch, sandbox, shell, stubExternal, windowAt } from './fixture.ts'
 
 async function withProjects() {
   const sb = sandbox()
@@ -23,6 +23,7 @@ async function withProjects() {
   const done = async () => {
     await app.close().catch(() => {})
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
   return { sb, port, app, page, a, b, t1, t2, tb, done }

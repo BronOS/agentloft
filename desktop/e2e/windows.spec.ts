@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
-import { asClick, asScript, daemon, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
+import { asClick, asScript, daemon, exited, freePort, launch, running, sandbox, shell, windowAt } from './fixture.ts'
 
 type Opens = { agentloft: { openProject(id: string): Promise<void>; openWindow(id: string): Promise<void> } }
 /** As the project list does: on a click. */
@@ -40,6 +40,7 @@ test('windows come back', async () => {
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })
@@ -91,6 +92,7 @@ test('a project’s window comes back where it was, also in full screen, after i
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })
@@ -115,6 +117,7 @@ test('Open in a new window opens one more window onto the same project', async (
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })
@@ -160,6 +163,7 @@ test('closing the last window on Linux remembers the windows as they were', asyn
     await app.close()
   } finally {
     d.stdin?.end()
+    await exited(d)
     sb.done()
   }
 })
