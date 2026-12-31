@@ -119,6 +119,10 @@ export function pageSrc(url: string, nonce: string, theme: { name: string; schem
   return `${at < 0 ? url : url.slice(0, at)}#al=${nonce}.${theme.name}.${theme.scheme}`
 }
 
+type Taker = NonNullable<PageFile['notes']> | TakesNotes
+/** Who takes the notes on what the page shows: its file's pane, or its own. */
+const takerOf = (p: Pick<ViewFrameProps, 'file' | 'notes'>): Taker | undefined => (p.file ? p.file.notes : p.notes)
+
 /** What an earlier page of the file's pane left for this one. */
 function kept(file: PageFile): Pick<NonNullable<Init['file']>, 'kept'> {
   const value = file.near?.kept()
@@ -191,6 +195,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
   const toldLine = useRef<number | undefined>(undefined)
   /** The revision of the bytes the page was given last: null before it asked for any, '' while it has none. */
   const bytesOf = useRef<string | null>(null)
+  /** Gives the page's notes to who takes them now, nobody included; null while no page is there. */
+  const follow = useRef<((now: Taker | undefined) => void) | null>(null)
   /** Files are held over the page: the window takes them (DropCover.tsx). */
   const [covered, setCovered] = useState(false)
   const places = useRef(new Places())
@@ -247,6 +253,8 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     /** The page's way to change its file, from its first state to its end: always the file it was opened for. */
     let edits: PageEdits | null = null
     let notes: PageNotes<Passage | TextPassage> | null = null
+    /** The page takes notes, as it said last. */
+    let noting = false
     /** A page speaks of its file's lines or of its own text, as this window opened it: of nothing else. */
     const fits = (at: Passage | TextPassage) => inFile(at) === (props.current.file !== undefined)
     let gone = false
@@ -367,6 +375,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
             flushes.delete(m.id)
             return
           case 'takesNotes':
+            noting = m.on
             notes?.takes(m.on)
             return
           case 'selected':
@@ -448,6 +457,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       onLeft: () => {
         edits?.end()
         edits = null
+        follow.current = null
         notes?.end()
         notes = null
         for (const ac of near.values()) ac.abort()
@@ -478,8 +488,17 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
           show: (list) => ch.send({ t: 'notes', notes: list }),
           reveal: (id) => ch.send({ t: 'toNote', id }),
         }
-        const { file, notes: take } = props.current
-        notes = ((file ? file.notes?.(page) : take?.(page)) ?? null) as typeof notes
+        let taker: Taker | undefined
+        follow.current = (now) => {
+          if (now === taker) return
+          notes?.end()
+          taker = now
+          notes = (now?.(page as NotesPage & NotesPage<TextPassage>) ?? null) as typeof notes
+          if (!noting) return
+          if (notes) notes.takes(true)
+          else page.show(null)
+        }
+        follow.current(takerOf(props.current))
         // Nothing done before the page was there was done in it.
         keys = null
         keysHeldLong()
@@ -491,6 +510,7 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
       document.removeEventListener('focusin', onFocusIn, true)
       for (const ac of [...reads.values(), ...near.values()]) ac.abort()
       gone = true
+      follow.current = null
       ch.close(own ? LINGER_MS : 0)
       edits?.end()
       notes?.end()
@@ -561,6 +581,11 @@ function Instance(p: ViewFrameProps & { reload: () => void }): ReactNode {
     toldLine.current = line
     channel.current?.send({ t: 'file', line })
   }, [ready, line])
+  // A file moved into an overlay takes notes, and one moved out of it none: the pane may say so only once its page is there.
+  const taker = takerOf(p)
+  useEffect(() => {
+    if (ready) follow.current?.(taker)
+  }, [ready, taker])
   // Only its pane hears of the disk: a page that shows the file's bytes reads them again.
   const revision = p.file?.revision
   useEffect(() => {

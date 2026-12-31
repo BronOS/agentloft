@@ -232,6 +232,46 @@ test('notes that are not sent stay with the file, and move with it to a tab only
   await expect(shown(page).locator('.al-note, .al-num')).toHaveCount(0)
 })
 
+test('a file moved from a tab into an overlay takes notes there, and none once it is back in a tab', async ({ page }) => {
+  test.setTimeout(60_000)
+  // The page is there before its pane has read what the file is, as with a big one or on a busy computer.
+  let slow = false
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((m) => {
+      const facts = String(m).includes('"files.read"') && !String(m).includes('"form"')
+      if (slow && facts) setTimeout(() => server.send(m), 1500)
+      else server.send(m)
+    })
+  })
+  await at(page)
+  slow = true
+  const toTab = async () => {
+    await over(page).getByRole('button', { name: 'Move to a tab' }).click()
+    await expect(over(page)).toHaveCount(0)
+    await expect(text(page)).toContainText('Tries a webhook')
+  }
+  const none = async () => {
+    await expect(shown(page).locator('.al-note, .al-num')).toHaveCount(0)
+    await select(page, 'return true')
+    await page.waitForTimeout(2000)
+    await expect(shown(page).locator('.al-note, .al-num')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Add note/ })).toHaveCount(0)
+  }
+  await toTab()
+  await none()
+  await topTab(page, 'retry.ts').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to an overlay' }).click()
+  await expect(over(page)).toBeVisible()
+  await expect(text(page)).toContainText('Tries a webhook')
+  await note(page, 'return true', 'And log it')
+  await expect(shown(page).locator('.al-note')).toHaveText('return true')
+  await expect(notes(page).locator('.card p')).toHaveText(['And log it'])
+  await toTab()
+  await expect(said(page)).toContainText('Your note is kept for the next time it is in an overlay')
+  await none()
+})
+
 test('a busy agent gets them when it waits; taken back before that, they are on the file again', async ({ page }) => {
   test.setTimeout(60_000)
   const p = await at(page)

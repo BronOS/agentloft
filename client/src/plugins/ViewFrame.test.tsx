@@ -339,6 +339,47 @@ describe('a view frame', () => {
     expect(heard.at(-1)).toBe('end')
   })
 
+  it('a file’s page hears that notes became possible, and that they stopped, while it is there', async () => {
+    const heard: unknown[] = []
+    const takes = (name: string): NonNullable<PageFile['notes']> => (page) => ({
+      takes: (on) => (heard.push([name, on]), page.show([])),
+      selected: (on) => heard.push([name, on]),
+      moved: () => {},
+      pressed: () => {},
+      end: () => heard.push([name, 'end']),
+    })
+    const { file } = nearby()
+    const v = await mount({ file })
+    const port = await handshake(v.iframe()!)
+    const passage = { line: 1, column: 0, endLine: 1, endColumn: 2, quote: 'hi' }
+    const say = async (...all: object[]) => {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a MessagePort has no target origin
+      for (const m of all) port.postMessage(m)
+      await settled()
+    }
+    await say({ t: 'takesNotes', on: true }, { t: 'selected', passage })
+    expect(heard).toEqual([])
+    const frame = v.iframe()
+    const possible = nextOn(port, 'notes')
+    const over = { ...file, notes: takes('over') }
+    v.rerender(<ViewFrame {...v.props} file={over} />)
+    expect(await act(async () => possible)).toEqual({ t: 'notes', notes: [] })
+    await say({ t: 'selected', passage })
+    // Another revision of the same file changes nothing for its notes.
+    v.rerender(<ViewFrame {...v.props} file={{ ...over, revision: 'r2' }} />)
+    await settled()
+    expect(heard).toEqual([['over', true], ['over', passage]])
+    const stopped = nextOn(port, 'notes')
+    v.rerender(<ViewFrame {...v.props} file={file} />)
+    expect(await act(async () => stopped)).toEqual({ t: 'notes', notes: null })
+    await say({ t: 'selected', passage })
+    expect(heard.slice(2)).toEqual([['over', 'end']])
+    expect(v.iframe()).toBe(frame)
+    port.close()
+    v.unmount()
+    expect(heard).toHaveLength(3)
+  })
+
   it('an upload is the window’s to do: the page hears how far it is and where the files are, and can end its own', async () => {
     const asked: { folder: string; gesture: boolean; signal: AbortSignal }[] = []
     let finish: (how: { paths: (string | null)[] }) => void = vi.fn()
