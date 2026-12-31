@@ -2,13 +2,16 @@
 //! the agent's id, runs in an ordinary tab. How it went is not read from the installer (its pipe ends well with no
 //! internet and without curl): an agent is installed when its program is found and answers `--version`, and else the
 //! daemon looks for the reason itself. The agent then takes the tab's place. One installer at a time on a computer; the
-//! others wait, and a failed one holds them until the person says what next. Everything here is memory: an install does
-//! not outlive its daemon.
+//! others wait, and a failed one holds them until the person says what next. The jobs are memory: an install does not
+//! outlive its daemon.
+//!
+//! One task follows all of them ([`tend`]): whatever happens (an exit, a closed tab, a plugin that comes on) only wakes it,
+//! and it looks anew at how things are. So a job ends in one place ([`Inner::end`]), whatever ended it and whenever.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use agentloft_protocol::{
     AgentAdvice, AgentId, AgentInfo, AgentInstall, AgentInstaller, AgentNote, InstallState, InstallTrouble, MoveTo,
@@ -97,12 +100,17 @@ pub struct StandIn {
     /// How often a program that was not found is looked for again, and how long "installed" is shown.
     #[serde(default)]
     pub pause_ms: Option<u32>,
+    /// How long an installer runs before the person is told that it takes long.
+    #[serde(default)]
+    pub slow_ms: Option<u32>,
 }
 
 /// How often a program that was not found is looked for again while its tab is open.
 const LOOK_AGAIN: Duration = Duration::from_secs(10);
 /// How long the tab says "installed" before the agent takes it, at least: long enough to be read.
 const SHOWN: Duration = Duration::from_millis(1500);
+/// How long an installer runs before the person is told that it takes long. It is never ended for that.
+const SLOW: Duration = Duration::from_secs(600);
 /// How long the program may take to answer `--version`: its first start, on a small server.
 const VERSION_WAIT: Duration = Duration::from_secs(30);
 
@@ -145,8 +153,24 @@ struct Job {
     state: InstallState,
     /// The tab its installer runs in, and which run of it.
     tab: Option<(TerminalId, u32)>,
+    /// Since when its installer runs.
+    since: Option<Instant>,
+    slow: bool,
     trouble: Option<InstallTrouble>,
     help: Option<String>,
+}
+
+/// Why a job is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Its agent has the tab.
+    Opened,
+    /// Its tab is gone.
+    Closed,
+    /// The person takes others in its place.
+    Instead,
+    /// Its installer did not start.
+    NotStarted,
 }
 
 /// What a look at the disk said of an agent; nothing of it runs.
@@ -162,6 +186,20 @@ struct Inner {
     jobs: Vec<Job>,
     seen: HashMap<&'static str, Seen>,
     not_now: Option<bool>,
+    /// [`tend`] runs.
+    tended: bool,
+}
+
+impl Inner {
+    /// The one end of a job. Those that waited have their turn, unless the person gave up one that had failed and held them, or
+    /// nothing starts here.
+    fn end(&mut self, known: &'static Known, why: End) {
+        let Some(at) = self.jobs.iter().position(|j| j.known == known) else { return };
+        let gone = self.jobs.remove(at);
+        if why == End::NotStarted || (why == End::Closed && gone.state == InstallState::Failed) {
+            self.jobs.retain(|j| j.state != InstallState::Next);
+        }
+    }
 }
 
 /// The installs of this computer, and what is on it.
@@ -184,7 +222,8 @@ impl Installs {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn ticked(&self) {
+    /// Something an install may wait for has changed.
+    pub(super) fn ticked(&self) {
         self.changes.send_modify(|n| *n += 1);
     }
 
@@ -209,13 +248,14 @@ impl Installs {
             terminal: j.tab.map(|(t, _)| t),
             trouble: j.trouble,
             from: k.from().into(),
+            slow: j.slow,
             help: j.help.clone(),
         });
     }
 
-    /// Whether `known`'s job runs in run `run` of tab `id` still.
-    fn is_at(&self, known: &'static Known, id: TerminalId, run: u32) -> bool {
-        self.lock().jobs.iter().any(|j| j.known == known && j.tab == Some((id, run)))
+    /// Whether an install of the agent that `plugin` opens is under way.
+    pub(super) fn has(&self, plugin: &PluginId) -> bool {
+        self.lock().jobs.iter().any(|j| j.known.plugin == plugin.0)
     }
 
     /// Changes `known`'s job, if it is there.
@@ -226,15 +266,8 @@ impl Installs {
         self.ticked();
     }
 
-    /// Its tab is closed: the job goes, and with an installer the person stopped or gave up, those that waited for it.
-    fn dropped(&self, known: &'static Known) {
-        let mut inner = self.lock();
-        let Some(at) = inner.jobs.iter().position(|j| j.known == known) else { return };
-        let gone = inner.jobs.remove(at);
-        if gone.state != InstallState::Installed {
-            inner.jobs.retain(|j| j.state != InstallState::Next);
-        }
-        drop(inner);
+    fn end(&self, known: &'static Known, why: End) {
+        self.lock().end(known, why);
         self.ticked();
     }
 }
@@ -262,8 +295,16 @@ pub struct Ask {
     pub colours: Colours,
 }
 
+/// The installer that runs in place of the makers'. A test daemon that was given none installs nothing.
+fn stand_in(knobs: &crate::plugins::knobs::Knobs) -> Result<Option<&StandIn>, HandlerError> {
+    match &knobs.installer {
+        None if knobs.given => Err(HandlerError::failed("a test daemon runs no maker's installer")),
+        given => Ok(given.as_ref()),
+    }
+}
+
 /// Installs `ask.agents`, one after the other: the first at once unless another's installer runs. One that failed is tried
-/// again in its own tab; asking for others alone gives it up. One that is installed and waits for its plugin opens.
+/// again in its own tab; asking for others alone gives it up. One that is installed opens as soon as its plugin is on.
 /// Answers the tab of the one of them that runs now.
 pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>, HandlerError> {
     let mut asked: Vec<&'static Known> = Vec::new();
@@ -277,10 +318,22 @@ pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>,
     if asked.is_empty() {
         return Err(HandlerError::bad_params("name an agent to install"));
     }
+    stand_in(&state.plugins.knobs)?;
+    // On its own: a window that goes meanwhile leaves nothing half done.
+    let state = state.clone();
+    let done = tokio::spawn(async move { install_now(&state, ask, asked).await });
+    done.await.unwrap_or_else(|e| Err(HandlerError::failed(format!("the install: {e}"))))
+}
+
+async fn install_now(
+    state: &Arc<State>,
+    ask: Ask,
+    asked: Vec<&'static Known>,
+) -> Result<Option<TerminalId>, HandlerError> {
     let _turn = state.installs.turn.lock().await;
     look(state).await;
+    end_closed(state);
     let mut given_up = None;
-    let mut opens = Vec::new();
     {
         let mut inner = state.installs.lock();
         let here = |inner: &Inner, k: &Known| inner.seen.get(k.id).is_some_and(|s| s.found);
@@ -296,15 +349,15 @@ pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>,
                     again.state = InstallState::Next;
                     inner.jobs.insert(0, again);
                 }
-                false => given_up = inner.jobs.remove(at).tab.map(|(t, _)| t),
+                false => {
+                    given_up = inner.jobs[at].tab.map(|(t, _)| t);
+                    let known = inner.jobs[at].known;
+                    inner.end(known, End::Instead);
+                }
             }
         }
         for k in &asked {
-            if let Some(j) = inner.jobs.iter().find(|j| j.known == *k) {
-                if let (InstallState::Installed, Some((id, run))) = (j.state, j.tab) {
-                    opens.push((*k, id, run));
-                }
-            } else if !here(&inner, k) {
+            if new(&inner, k) && !here(&inner, k) {
                 inner.jobs.push(Job {
                     known: k,
                     project: ask.project.clone(),
@@ -313,6 +366,8 @@ pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>,
                     colours: ask.colours,
                     state: InstallState::Next,
                     tab: None,
+                    since: None,
+                    slow: false,
                     trouble: None,
                     help: None,
                 });
@@ -322,10 +377,8 @@ pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>,
     if let Some(tab) = given_up {
         let _ = state.close(tab);
     }
-    for (k, id, run) in opens {
-        take_place(state, k, id, run).await;
-    }
     let started = start_next(state);
+    tend(state);
     // Kept or not, the person's answer is the install itself.
     let _ = set_not_now(state, false);
     detect::changed(state);
@@ -335,30 +388,39 @@ pub async fn install(state: &Arc<State>, ask: Ask) -> Result<Option<TerminalId>,
     Ok(running.and_then(|j| j.tab).map(|(id, _)| id))
 }
 
-/// Starts the first one that waits, unless one runs or a failed one holds the others. Under the turn.
+/// Starts the first one that waits, unless one runs, a failed one holds the others or an installed one is about to open.
+/// Under the turn.
 fn start_next(state: &Arc<State>) -> Result<(), HandlerError> {
     let job = {
         let mut inner = state.installs.lock();
-        if inner.jobs.iter().any(|j| matches!(j.state, InstallState::Running | InstallState::Failed)) {
+        let holds = |j: &Job| match j.state {
+            InstallState::Running | InstallState::Failed => true,
+            InstallState::Installed => adapter_on(state, j).is_some(),
+            InstallState::Next => false,
+        };
+        if inner.jobs.iter().any(holds) {
             return Ok(());
         }
         let Some(job) = inner.jobs.iter_mut().find(|j| j.state == InstallState::Next) else { return Ok(()) };
         (job.state, job.trouble, job.help) = (InstallState::Running, None, None);
+        (job.since, job.slow) = (Some(Instant::now()), false);
         job.clone()
     };
-    let known = job.known;
     match run(state, &job) {
         Ok(tab) => {
-            state.installs.change(known, |j| j.tab = Some(tab));
-            tokio::spawn(watch(Arc::downgrade(state), known, tab));
+            state.installs.change(job.known, |j| j.tab = Some(tab));
             Ok(())
         }
         Err(e) => {
-            // It never ran: nothing of it stays, nor what waited for it.
-            state.installs.dropped(known);
+            state.installs.end(job.known, End::NotStarted);
             Err(e)
         }
     }
+}
+
+/// The adapter that opens the agent of `job`, if it is on in the job's project: the bundled one, no other.
+fn adapter_on(state: &State, job: &Job) -> Option<start::Adapter> {
+    start::adapter_for(state, &AgentId(job.known.id.into()), &job.project).ok().filter(|a| a.id().0 == job.known.plugin)
 }
 
 /// Runs the installer: again in its tab, else in a new one, last in the main area.
@@ -383,112 +445,208 @@ fn run(state: &Arc<State>, job: &Job) -> Result<(TerminalId, u32), HandlerError>
     Ok((state.open_new(new, job.size, job.colours)?, 1))
 }
 
-/// Follows run `run` of tab `id` until its installer has ended and the person has what comes of it, or the tab is gone.
-async fn watch(state: Weak<State>, known: &'static Known, (id, run): (TerminalId, u32)) {
-    let Some(s) = state.upgrade() else { return };
-    let Some(live) = s.terminal(id).filter(|l| l.run == run) else { return };
-    let (mut exit, mut layouts, mut changes) =
-        (live.terminal.on_exit(), s.model.layout_changes(), s.installs.changes.subscribe());
-    let code = match exit.wait_for(Option::is_some).await {
-        Ok(code) => code.flatten(),
-        Err(_) => None,
-    };
-    let pause = s.plugins.knobs.installer.as_ref().and_then(|i| i.pause_ms).map(|ms| Duration::from_millis(ms.into()));
-    drop((live, s));
-    let gone = |s: &State| {
-        let there = !s.is_leaving(id) && s.model.terminal_records().iter().any(|r| r.id == id);
-        if !there && s.installs.is_at(known, id, run) {
-            s.installs.dropped(known);
-            detect::changed(s);
-        }
-        !there
-    };
-    let mut verdict = None;
-    let mut looks = true;
-    loop {
-        {
-            let Some(s) = state.upgrade() else { return };
-            if gone(&s) || !s.installs.is_at(known, id, run) {
-                return;
-            }
-            if std::mem::take(&mut looks)
-                && let Some(path) = find(&s, known).await
-            {
-                let _turn = s.installs.turn.lock().await;
-                if gone(&s) || !s.installs.is_at(known, id, run) {
-                    return;
-                }
-                match reason::answers(&path, s.program_env()).await {
-                    Ok(()) => {
-                        s.installs
-                            .change(known, |j| (j.state, j.trouble, j.help) = (InstallState::Installed, None, None));
-                        look(&s).await;
-                        detect::changed(&s);
-                        let opened = take_place(&s, known, id, run).await;
-                        if let Err(e) = start_next(&s) {
-                            eprintln!("agents: the next installer did not start: {}", e.0.message);
-                        }
-                        detect::changed(&s);
-                        if opened {
-                            return;
-                        }
-                        // It waits for its plugin: nothing more to look for.
-                        verdict = Some(InstallTrouble::Other);
-                    }
-                    Err(trouble) => {
-                        verdict = Some(trouble);
-                        failed(&s, known, trouble, None);
-                    }
-                }
-            } else if verdict.is_none() {
-                let stand_in = s.plugins.knobs.installer.clone();
-                let facts = reason::Facts::gather(&s, code, known.url(stand_in.as_ref())).await;
-                let trouble = facts.trouble();
-                let help = match trouble {
-                    InstallTrouble::NoCurl => reason::package_command(&s, "curl").await,
-                    _ => None,
-                };
-                if gone(&s) || !s.installs.is_at(known, id, run) {
-                    return;
-                }
-                verdict = Some(trouble);
-                failed(&s, known, trouble, help);
-            }
-        }
-        tokio::select! {
-            r = layouts.changed() => if r.is_err() { return },
-            r = changes.changed() => if r.is_err() { return },
-            _ = tokio::time::sleep(pause.unwrap_or(LOOK_AGAIN)), if verdict == Some(InstallTrouble::NotFound) => looks = true,
-        }
-    }
+/// Ends the jobs whose tabs are gone, and says whether one did. Under the turn.
+fn end_closed(state: &State) -> bool {
+    let tabs = state.model.terminal_records();
+    let open = |id: TerminalId| !state.is_leaving(id) && tabs.iter().any(|r| r.id == id);
+    let mut inner = state.installs.lock();
+    let closed: Vec<_> =
+        inner.jobs.iter().filter(|j| j.tab.is_some_and(|(id, _)| !open(id))).map(|j| j.known).collect();
+    closed.iter().for_each(|k| inner.end(k, End::Closed));
+    !closed.is_empty()
 }
 
-fn failed(state: &State, known: &'static Known, trouble: InstallTrouble, help: Option<String>) {
-    state.installs.change(known, |j| (j.state, j.trouble, j.help) = (InstallState::Failed, Some(trouble), help));
-    detect::changed(state);
+/// Follows the jobs until there is none, if nothing does yet.
+fn tend(state: &Arc<State>) {
+    if std::mem::replace(&mut state.installs.lock().tended, true) {
+        return;
+    }
+    let state = Arc::downgrade(state);
+    tokio::spawn(async move {
+        // When a program that was not found was last looked for.
+        let mut looked = Instant::now();
+        let mut told = None;
+        loop {
+            let Some(s) = state.upgrade() else { return };
+            // Listened to before the look, so nothing that changes after it is missed.
+            let (mut layouts, mut changes) = (s.model.layout_changes(), s.installs.changes.subscribe());
+            let (exit, at_most) = match step(&s, &mut looked, &mut told).await {
+                Then::Again => continue,
+                Then::Over => return,
+                Then::Wait { exit, at_most } => (exit, at_most),
+            };
+            drop(s);
+            let exited = async {
+                match exit {
+                    Some(mut exit) => drop(exit.wait_for(Option::is_some).await),
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                r = layouts.changed() => if r.is_err() { return },
+                r = changes.changed() => if r.is_err() { return },
+                () = exited => {}
+                () = tokio::time::sleep(at_most) => {}
+            }
+        }
+    });
+}
+
+/// What [`tend`] does after a step.
+enum Then {
+    Again,
+    Wait { exit: Option<Exit>, at_most: Duration },
+    Over,
+}
+
+/// How a program ended, once it has: its code, if no signal ended it.
+type Exit = tokio::sync::watch::Receiver<Option<Option<i32>>>;
+
+/// How the jobs stood when the windows last heard of them.
+type Told = Vec<(&'static str, InstallState, Option<(TerminalId, u32)>, Option<InstallTrouble>, bool)>;
+
+/// Looks at how the jobs stand and does the one next thing. What takes long is done without the turn, and counts only if
+/// its job stands as it did.
+async fn step(state: &Arc<State>, looked: &mut Instant, told: &mut Option<Told>) -> Then {
+    let knob = state.plugins.knobs.installer.as_ref();
+    let ms = |ms: Option<u32>, or: Duration| ms.map_or(or, |ms| Duration::from_millis(ms.into()));
+    let (again, slow) = (ms(knob.and_then(|k| k.pause_ms), LOOK_AGAIN), ms(knob.and_then(|k| k.slow_ms), SLOW));
+    let jobs = {
+        let _turn = state.installs.turn.lock().await;
+        let ended = end_closed(state);
+        let started = start_next(state);
+        if let Err(e) = &started {
+            eprintln!("agents: the next installer did not start: {}", e.0.message);
+        }
+        let jobs = {
+            let mut inner = state.installs.lock();
+            inner.tended = !inner.jobs.is_empty();
+            inner.jobs.clone()
+        };
+        if ended || started.is_err() {
+            look(state).await;
+        }
+        jobs
+    };
+    let stands: Told = jobs.iter().map(|j| (j.known.id, j.state, j.tab, j.trouble, j.slow)).collect();
+    if told.as_ref() != Some(&stands) {
+        *told = Some(stands);
+        detect::changed(state);
+    }
+    if jobs.is_empty() {
+        return Then::Over;
+    }
+    // One that is installed opens before the next one starts.
+    for job in jobs.iter().filter(|j| j.state == InstallState::Installed) {
+        if let Some(adapter) = adapter_on(state, job)
+            && take_place(state, job, &adapter).await
+        {
+            state.installs.end(job.known, End::Opened);
+            return Then::Again;
+        }
+    }
+    let mut wait = Then::Wait { exit: None, at_most: again };
+    for job in &jobs {
+        let Some((id, run)) = job.tab else { continue };
+        match job.state {
+            InstallState::Running => {
+                let Some(live) = state.terminal(id).filter(|l| l.run == run) else { continue };
+                let exit = live.terminal.on_exit();
+                let ended = *exit.borrow();
+                if let Some(code) = ended {
+                    *looked = Instant::now();
+                    let found = verdict(state, job.known, code).await;
+                    settle(state, job, found).await;
+                    return Then::Again;
+                }
+                let left = slow.saturating_sub(job.since.map(|s| s.elapsed()).unwrap_or_default());
+                if left.is_zero() && !job.slow {
+                    state.installs.change(job.known, |j| j.slow = true);
+                    return Then::Again;
+                }
+                wait = Then::Wait { exit: Some(exit), at_most: if job.slow { LOOK_AGAIN } else { left } };
+            }
+            InstallState::Failed if job.trouble == Some(InstallTrouble::NotFound) && looked.elapsed() >= again => {
+                *looked = Instant::now();
+                if let Some(path) = find(state, job.known).await {
+                    let found = answers(state, job.known, &path).await;
+                    settle(state, job, found).await;
+                    return Then::Again;
+                }
+            }
+            _ => {}
+        }
+    }
+    wait
+}
+
+/// Why an agent is not there, and a command that helps.
+type Trouble = (InstallTrouble, Option<String>);
+
+/// What came of an installer that ended with `code`.
+async fn verdict(state: &State, known: &'static Known, code: Option<i32>) -> Result<(), Trouble> {
+    if let Some(path) = find(state, known).await {
+        return answers(state, known, &path).await;
+    }
+    let trouble = reason::Facts::gather(state, code, known.url(state.plugins.knobs.installer.as_ref())).await.trouble();
+    let help = match trouble {
+        InstallTrouble::NoCurl => reason::package_command(state, "curl").await,
+        _ => None,
+    };
+    Err((trouble, help))
+}
+
+/// Whether the program at `path` answers. One that does not is as good as none until its file changes, for every daemon
+/// after this one too: Install stays offered.
+async fn answers(state: &State, known: &'static Known, path: &Path) -> Result<(), Trouble> {
+    let said = reason::answers(path, state.install_env()).await;
+    let broken = said.is_err().then(|| stamp(path)).flatten();
+    if state.records.broken(known.id) != broken
+        && let Err(e) = state.records.set_broken(known.id, broken.as_deref())
+    {
+        eprintln!("agents: that {} does not run was not kept: {e:?}", known.program);
+    }
+    said.map_err(|trouble| (trouble, None))
+}
+
+/// Which file `path` is, as it is now.
+fn stamp(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::metadata(path).ok()?;
+    Some(format!("{} {} {}.{}", path.display(), meta.len(), meta.mtime(), meta.mtime_nsec()))
+}
+
+/// Says what came of `job`'s installer, unless its tab was closed or the person tried again meanwhile.
+async fn settle(state: &Arc<State>, job: &Job, found: Result<(), Trouble>) {
+    let _turn = state.installs.turn.lock().await;
+    look(state).await;
+    if end_closed(state) || !state.installs.lock().jobs.iter().any(|j| (j.tab, j.state) == (job.tab, job.state)) {
+        return;
+    }
+    state.installs.change(job.known, |j| {
+        (j.state, j.trouble, j.help) = match found {
+            Ok(()) => (InstallState::Installed, None, None),
+            Err((trouble, help)) => (InstallState::Failed, Some(trouble), help),
+        };
+    });
 }
 
 /// Where `known`'s program is now, the person's shell asked for its PATH again.
 async fn find(state: &State, known: &Known) -> Option<PathBuf> {
     let base = state.plugins.work.base_env_again().await;
-    which(known.program, &entries(&base.path, &[]), &[])
+    which(known.program, &entries(&base.agents_path, &[]), &[])
 }
 
 /// The agent takes its installer's tab: the same terminal, its record the agent's from now on, then the agent's first run in
-/// place of the installer's. `false` while its bundled plugin is not on in the project: the tab waits, and says so. A start
-/// that fails leaves the agent's tab as any other's, with why and Run again.
-async fn take_place(state: &Arc<State>, known: &'static Known, id: TerminalId, run: u32) -> bool {
+/// place of the installer's. `false`: it did not become the agent's (its tab was closed, or the store refused). A start that
+/// fails, for want of the project's folder too, leaves the agent's tab as any other's, with why and Run again.
+async fn take_place(state: &Arc<State>, job: &Job, adapter: &start::Adapter) -> bool {
+    let (known, Some((id, run))) = (job.known, job.tab) else { return false };
     let agent = AgentId(known.id.into());
-    let Some(record) = state.model.terminal_records().into_iter().find(|r| r.id == id) else { return true };
-    let adapter = match start::adapter_for(state, &agent, &record.project) {
-        Ok(adapter) if adapter.id().0 == known.plugin => adapter,
-        _ => return false,
-    };
     let pause = state.plugins.knobs.installer.as_ref().and_then(|i| i.pause_ms);
     let shown = tokio::time::sleep(pause.map_or(SHOWN, |ms| Duration::from_millis(ms.into())));
     tokio::join!(detect::refresh(state, adapter.id()), shown);
-    let Some(old) = state.terminal(id).filter(|l| l.run == run && !l.is_closing()) else { return true };
-    let Some(dir) = state.dir_of(&record).filter(|d| d.is_dir()) else { return true };
+    let Some(old) = state.terminal(id).filter(|l| l.run == run && !l.is_closing()) else { return false };
     let row = AgentRow {
         adapter: Some(adapter.id().clone()),
         agent: agent.clone(),
@@ -510,21 +668,24 @@ async fn take_place(state: &Arc<State>, known: &'static Known, id: TerminalId, r
         eprintln!("agents: terminal {}: its installer's tab did not become {}'s: {e:?}", id.0, known.label);
         return false;
     }
-    {
-        let mut inner = state.installs.lock();
-        inner.jobs.retain(|j| j.known != known);
-    }
-    state.installs.ticked();
     let size = (old.terminal.size(), old.terminal.colours());
     let next = run.wrapping_add(1).max(1);
-    match start::start_run(state, &adapter, id, &record.project, &dir, row, None, size, next, None).await {
+    let started = match state.model.project(&job.project).map(|p| p.folder).filter(|d| d.is_dir()) {
+        Some(dir) => start::start_run(state, adapter, id, &job.project, &dir, row, None, size, next, None).await,
+        None => Err(start::Refused::Unavailable("the project's folder is gone".into())),
+    };
+    match started {
         Ok(()) => {
             old.close();
             old.drop_viewers();
         }
         Err(refused) => {
             eprintln!("agents: terminal {}: {} did not start: {}", id.0, known.label, refused.words());
-            state.resumes.failed(id, AgentNote::StartFailed);
+            // Closed while it started: what the start made after the close goes too.
+            match state.model.terminal_records().iter().any(|r| r.id == id) {
+                true => state.resumes.failed(id, AgentNote::StartFailed),
+                false => state.agents.forget(id),
+            }
         }
     }
     state.records.changed(id);
@@ -532,14 +693,17 @@ async fn take_place(state: &Arc<State>, known: &'static Known, id: TerminalId, r
 }
 
 /// Looks which agents are on this computer: a look at the PATH's folders and `~/.local/bin`, nothing run. What it finds goes
-/// into the list; an adapter whose own check says otherwise is asked again.
+/// into the list, but for a program that did not answer after its install ([`answers`]); an adapter whose own check says
+/// otherwise is asked again.
 pub async fn look(state: &State) {
     let base = state.plugins.work.base_env().await;
     let shell = state.login_shell();
+    let broken = KNOWN.iter().filter_map(|k| Some((k.id, state.records.broken(k.id)?))).collect::<HashMap<_, _>>();
     let seen: HashMap<&'static str, Seen> = tokio::task::spawn_blocking(move || {
-        let (ours, theirs) = (entries(&base.path, &[]), entries(&base.shell_path, &[]));
+        let (ours, theirs) = (entries(&base.agents_path, &[]), entries(&base.path, &[]));
         let see = |k: &'static Known| {
-            let found = which(k.program, &ours, &[]).is_some();
+            let program = which(k.program, &ours, &[]);
+            let found = program.is_some_and(|p| broken.get(k.id).is_none_or(|b| stamp(&p).as_ref() != Some(b)));
             let path_line = (found && which(k.program, &theirs, &[]).is_none()).then(|| path_line(&shell));
             let missing = |program| cfg!(target_os = "linux") && which(program, &theirs, &[]).is_none();
             let advice = k.wants.filter(|(program, _)| found && missing(program)).and_then(|(_, package)| {

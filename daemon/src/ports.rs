@@ -204,7 +204,8 @@ pub struct TerminalRecord {
     pub file: Option<TabFile>,
     /// The agent whose installer it runs (ADR 0082); its command is `launch`.
     pub install: Option<AgentId>,
-    /// Its agent's run started signed out. Memory only: a run after a restart is another one.
+    /// What its agent's run showed may be a sign-in: from its start until a check made for that very run says that it is
+    /// signed in, and for good when the person signed in on its screen. Kept across a restart of the daemon.
     pub sign_in: bool,
 }
 
@@ -709,9 +710,18 @@ pub trait Records: Send + Sync {
     fn become_agent(&self, _id: TerminalId, _launch: Launch, _title: &str, _row: AgentRow) -> Result<(), DomainError> {
         Err(DomainError::Invalid("agents are not kept here".into()))
     }
-    /// Whether the tab's run shows a sign-in: no guest sees it from here on, or it may again. Guests who watch are
-    /// cut, and the change is told when `tell` (never of a tab not announced yet). Memory only.
-    fn set_sign_in(&self, _id: TerminalId, _on: bool, _tell: bool) {}
+    /// Whether run `run` of an agent's tab may show a sign-in: no guest sees it from here on, or it may again. Nothing
+    /// when the tab has another run by now. Guests who watch are cut, and the change is told when `tell` (never of a tab
+    /// not announced yet).
+    fn set_sign_in(&self, _id: TerminalId, _run: u32, _on: bool, _tell: bool) {}
+    /// The program of `agent` that did not answer after its install, as [`Records::set_broken`] kept it.
+    fn broken(&self, _agent: &str) -> Option<String> {
+        None
+    }
+    /// Keeps which program that is, or that none is.
+    fn set_broken(&self, _agent: &str, _stamp: Option<&str>) -> Result<(), DomainError> {
+        Ok(())
+    }
     /// "Not now" to the question which agents the person wants, kept for this computer.
     fn not_now(&self) -> bool {
         false

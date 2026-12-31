@@ -84,8 +84,8 @@ impl SqlDomains {
             tx.execute(
                 "INSERT INTO terminals
                      (id, project_id, kind, argv_json, title, opened_by, created_at, frame_title, frame_by, agent, cwd,
-                      file, install)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                      file, install, sign_in)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     id,
                     project.0,
@@ -99,7 +99,8 @@ impl SqlDomains {
                     agent_id,
                     cwd_text,
                     file.as_ref().map(|f| &f.path),
-                    install.as_ref().map(|a| &a.0)
+                    install.as_ref().map(|a| &a.0),
+                    row.is_some()
                 ],
             )?;
             if let Some(row) = &row {
@@ -120,7 +121,8 @@ impl SqlDomains {
             cwd,
             file,
             install,
-            sign_in: false,
+            // An agent's, until its run is known to be signed in.
+            sign_in: row.is_some(),
         };
         let mut m = self.write();
         m.next_terminal = u64::from(id) + 1;
@@ -176,7 +178,8 @@ impl Records for SqlDomains {
         };
         self.store.transact(|tx| {
             tx.execute(
-                "UPDATE terminals SET kind = 'agent', argv_json = NULL, install = NULL, agent = ?1, title = ?2
+                "UPDATE terminals SET kind = 'agent', argv_json = NULL, install = NULL, sign_in = 1, agent = ?1,
+                     title = ?2
                  WHERE id = ?3",
                 params![row.agent.0, named, id.0],
             )?;
@@ -196,8 +199,19 @@ impl Records for SqlDomains {
         Ok(())
     }
 
-    fn set_sign_in(&self, id: TerminalId, on: bool, tell: bool) {
+    fn set_sign_in(&self, id: TerminalId, run: u32, on: bool, tell: bool) {
         let _emit = self.emitting();
+        if self.read().agents.get(&id).is_none_or(|a| a.run != run) {
+            return;
+        }
+        // Not kept: a guest is refused all the same while the daemon runs.
+        let kept = self.store.transact(|tx| {
+            tx.execute("UPDATE terminals SET sign_in = ?1 WHERE id = ?2", params![on, id.0])?;
+            Ok::<_, DomainError>(())
+        });
+        if let Err(e) = kept {
+            eprintln!("store: terminal {}: whether its agent is signed in was not kept: {e:?}", id.0);
+        }
         let project = {
             let mut m = self.write();
             let Some(record) = m.terminals.iter_mut().find(|t| t.id == id && t.sign_in != on) else { return };
@@ -220,6 +234,14 @@ impl Records for SqlDomains {
 
     fn set_not_now(&self, on: bool) -> Result<(), DomainError> {
         self.put_agents_not_now(on)
+    }
+
+    fn broken(&self, agent: &str) -> Option<String> {
+        self.agent_broken(agent)
+    }
+
+    fn set_broken(&self, agent: &str, stamp: Option<&str>) -> Result<(), DomainError> {
+        self.put_agent_broken(agent, stamp)
     }
 
     fn agent_typed(&self, id: TerminalId) -> Result<(), DomainError> {

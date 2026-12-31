@@ -51,7 +51,7 @@ pub fn register(r: &mut Router<State>) {
         async move {
             let key = host_of(&call.identity).map_err(HandlerError)?;
             let record = record_of(&s, &key).map_err(HandlerError)?;
-            let base = s.plugins.work.base_env().await;
+            let base = base_of(&s, &record).await;
             let fenced = fenced(&s, &record);
             let granted = setting_programs(&s, &key, None);
             let path = match resolve(&record, &granted, &p.name, &base, &fenced) {
@@ -71,6 +71,16 @@ fn refused(message: &str) -> WireError {
 
 fn record_of(s: &State, key: &HostKey) -> Result<Arc<PluginRecord>, WireError> {
     s.plugins.registry.record(&key.plugin).ok_or_else(|| refused("no such plugin"))
+}
+
+/// What `record`'s programs start from. `~/.local/bin` is on the PATH of the bundled adapters alone, which find the agents
+/// there; any other plugin finds what the person's shell does.
+pub(crate) async fn base_of(s: &State, record: &PluginRecord) -> Arc<BaseEnv> {
+    let base = s.plugins.work.base_env().await;
+    match crate::agents::install::of_plugin(&record.id) {
+        Some(_) => Arc::new(base.for_agents()),
+        None => base,
+    }
 }
 
 /// Where no program may run from: every project's folder, the plugin's data folders and every folder a setting lets
@@ -177,6 +187,7 @@ pub(crate) fn cwd_of(
 struct Ready {
     key: HostKey,
     program: Program,
+    base: Arc<BaseEnv>,
     env: BTreeMap<String, String>,
 }
 
@@ -191,12 +202,12 @@ async fn ready(
     let key = host_of(&call.identity)?;
     let record = record_of(s, &key)?;
     let name = argv.first().ok_or_else(|| WireError::new(ErrorCode::BadParams, "argv names the program"))?;
-    let base = s.plugins.work.base_env().await;
+    let base = base_of(s, &record).await;
     let granted = setting_programs(s, &key, project);
     let path = resolve(&record, &granted, name, &base, &fenced(s, &record))?;
     let cwd = cwd_of(s, &key, project, cwd)?;
     let program = Program { path, args: argv[1..].to_vec(), cwd, env: Vec::new(), stdin: false };
-    Ok(Ready { key, program, env: env.unwrap_or_default() })
+    Ok(Ready { key, program, base, env: env.unwrap_or_default() })
 }
 
 fn child_identity(key: &HostKey, child: ChildId) -> Identity {
@@ -204,18 +215,13 @@ fn child_identity(key: &HostKey, child: ChildId) -> Identity {
 }
 
 /// The program's whole environment, its token minted for it.
-fn env_for(
-    s: &State,
-    base: &BaseEnv,
-    r: &Ready,
-    child: ChildId,
-) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, WireError> {
+fn env_for(s: &State, r: &Ready, child: ChildId) -> Result<Vec<(std::ffi::OsString, std::ffi::OsString)>, WireError> {
     let (_, tokens) = s.plugins.work.programs()?;
     let token =
         tokens.mint_for(child_identity(&r.key, child), child.0).map_err(|e| WireError::new(ErrorCode::Failed, e))?;
     // The daemon's data folder, not the plugin's: `aloft` in the program reaches the daemon's socket under it.
     let data = s.plugins.work.data_dir()?;
-    child_env(base, &r.env, &token, data).map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))
+    child_env(&r.base, &r.env, &token, data).map_err(|e| WireError::new(ErrorCode::BadParams, e.to_string()))
 }
 
 async fn spawn(
@@ -227,8 +233,7 @@ async fn spawn(
     let (children, tokens) = (children.clone(), tokens.clone());
     let mut r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
     r.program.stdin = p.stdin.is_some();
-    let base = s.plugins.work.base_env().await;
-    let started = children.spawn_with(&r.key, &r.program, |child| env_for(s, &base, &r, child))?;
+    let started = children.spawn_with(&r.key, &r.program, |child| env_for(s, &r, child))?;
     let (key, child) = (r.key.clone(), started.child);
     // From here a failure kills it.
     let kill = |e: WireError| {
@@ -325,7 +330,6 @@ async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result
         return Err(WireError::new(ErrorCode::BadParams, format!("maxOutputBytes is at most {EXEC_MAX}")));
     }
     let r = ready(s, call, &p.argv, p.cwd.as_ref(), p.env, p.project.as_ref()).await?;
-    let base = s.plugins.work.base_env().await;
     // A running program holds its backend up (a backend not taking work runs none); its token goes with it.
     let held: Mutex<Option<(ChildId, HoldGuard)>> = Mutex::new(None);
     let output = children
@@ -336,7 +340,7 @@ async fn exec(s: &Arc<State>, call: &Call, p: HostProcessesExecParams) -> Result
                 .hold(&r.key, HoldKind::Process(child))
                 .map_err(|e| WireError::new(ErrorCode::Unavailable, e.message).because(reason::BACKEND_DOWN))?;
             *held.lock().expect("held lock") = Some((child, hold));
-            env_for(s, &base, &r, child)
+            env_for(s, &r, child)
         })
         .await;
     if let Some((child, _)) = held.lock().expect("held lock").take() {

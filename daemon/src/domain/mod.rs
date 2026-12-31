@@ -610,7 +610,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
 
     let mut stmt = c.prepare(
         "SELECT t.id, t.project_id, t.kind, t.argv_json, t.title, t.opened_by, t.frame_title, t.frame_by, t.agent, t.cwd,
-                t.file, t.install
+                t.file, t.install, t.sign_in
          FROM terminals t JOIN projects p ON p.id = t.project_id
          ORDER BY p.position, p.created_at, t.id",
     )?;
@@ -620,11 +620,17 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             (r.get::<_, Option<String>>(4)?, r.get::<_, String>(5)?),
             (r.get::<_, Option<String>>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?),
             (r.get::<_, Option<String>>(9)?, r.get::<_, Option<String>>(10)?, r.get::<_, Option<String>>(11)?),
+            r.get::<_, bool>(12)?,
         ))
     })?;
     for row in rows {
-        let ((id, project, kind, argv), (title, opened_by), (frame_title, frame_by, agent), (cwd, file, install)) =
-            row?;
+        let (
+            (id, project, kind, argv),
+            (title, opened_by),
+            (frame_title, frame_by, agent),
+            (cwd, file, install),
+            sign_in,
+        ) = row?;
         let launch = match (kind.as_str(), argv) {
             // Its record is beside it; without one it is left out (an agent never starts without its origin).
             ("agent", _) => match m.agents.get(&TerminalId(id)) {
@@ -662,7 +668,7 @@ fn load(c: &rusqlite::Connection) -> rusqlite::Result<Loaded> {
             cwd: cwd.map(std::path::PathBuf::from),
             file: file.map(|path| agentloft_protocol::TabFile { path, agent_opens: 0, typed_in: None }),
             install: install.map(agentloft_protocol::AgentId),
-            sign_in: false,
+            sign_in,
         });
     }
 

@@ -42,8 +42,13 @@ export function useInstall(project: ProjectInfo | null): {
         })
         if (r.terminal === undefined) {
           if (other && !which.some((a) => a.id === other.id)) toast(`${namesOf(which)} ${which.length > 1 ? 'are' : 'is'} next, after ${other.label}`)
-        } else if (win) win.actions.opened(r.terminal)
-        else await go({ project: project.id, terminal: r.terminal })
+        } else {
+          // Asked for by two windows, it runs once, in the project of the first: this window goes there.
+          const at = findTab(model, r.terminal)?.project ?? project.id
+          if (!win) await go({ project: at, terminal: r.terminal })
+          else if (at === project.id) win.actions.opened(r.terminal)
+          else win.actions.showTab(at, r.terminal)
+        }
         return true
       } catch (e) {
         toast(`${namesOf(which)} ${which.length > 1 ? 'were' : 'was'} not installed. ${refusalWords(e)}`, { error: true })

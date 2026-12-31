@@ -97,3 +97,47 @@ fn only_the_sign_in_file_is_linked_before_it_is_there() {
     let folder = std::fs::metadata(home.path().join(".codex")).unwrap();
     assert_eq!(folder.permissions().mode() & 0o777, 0o700);
 }
+
+/// A test daemon without a stand-in installs nothing, so no test can reach a maker's site; a person's daemon has none.
+#[test]
+fn a_test_daemon_never_runs_a_maker_s_installer() {
+    use crate::plugins::knobs::Knobs;
+    assert_eq!(stand_in(&Knobs::default()).ok(), Some(None), "the maker's own");
+    assert!(stand_in(&Knobs::parse("{}").unwrap()).is_err());
+    let given = Knobs::parse(r#"{"installer": {"program": "/x", "url": "file:///y"}}"#).unwrap();
+    assert_eq!(stand_in(&given).ok().flatten().map(|s| s.program.clone()), Some("/x".into()));
+}
+
+/// Whatever ends a job, those that waited have their turn, but where the person gave up a failed one that held them.
+#[test]
+fn the_end_of_a_job_leaves_the_others_their_turn() {
+    let job = |known: &'static Known, state| Job {
+        known,
+        project: ProjectId("p".into()),
+        by: Identity::LocalShell,
+        size: (80, 24),
+        colours: Colours::default(),
+        state,
+        tab: None,
+        since: None,
+        slow: false,
+        trouble: None,
+        help: None,
+    };
+    use InstallState as S;
+    for (state, why, left) in [
+        (S::Running, End::Closed, 1),
+        (S::Installed, End::Closed, 1),
+        (S::Installed, End::Opened, 1),
+        (S::Failed, End::Instead, 1),
+        (S::Failed, End::Closed, 0),
+        (S::Running, End::NotStarted, 0),
+    ] {
+        let mut inner = Inner { jobs: vec![job(&KNOWN[0], state), job(&KNOWN[1], S::Next)], ..Inner::default() };
+        inner.end(&KNOWN[0], why);
+        assert_eq!(inner.jobs.len(), left, "{state:?} {why:?}");
+        assert!(inner.jobs.iter().all(|j| j.known == &KNOWN[1]));
+        inner.end(&KNOWN[0], why);
+        assert_eq!(inner.jobs.len(), left, "one that is over is over");
+    }
+}

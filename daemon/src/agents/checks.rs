@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use agentloft_protocol::{AdapterLaunch, HomeFile, SessionId};
 
-use crate::handlers::plugin::processes::{fenced, setting_programs};
+use crate::handlers::plugin::processes::{base_of, fenced, setting_programs};
 use crate::plugins::ports::HostKey;
 use crate::plugins::procs::env::{EnvRefusal, absolute, check_names, entries, which};
 use crate::plugins::record::PluginRecord;
@@ -79,7 +79,7 @@ impl RunGrant {
         let home_env = record.manifest.contributes.agent.as_ref().and_then(|a| a.home.as_ref()).map(|h| h.env.clone());
         RunGrant {
             settings,
-            login_path: std::env::split_paths(&s.plugins.work.base_env().await.path).collect(),
+            login_path: std::env::split_paths(&base_of(s, record).await.path).collect(),
             fenced: fenced(s, record),
             home_env,
             run,

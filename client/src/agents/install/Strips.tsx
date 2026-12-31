@@ -101,7 +101,7 @@ export function Strips({ tab, said }: { tab: TabInfo; said: Said }): ReactNode {
       tone: 'info',
       busy: true,
       title: `Installing ${N} on ${computer.the}`,
-      text: `Its own installer runs below. When it ends, ${N} opens here by itself.${nx ? ` ${nx} ${next.length > 1 ? 'are' : 'is'} next, in a tab of ${next.length > 1 ? 'their' : 'its'} own.` : ''}`,
+      text: `${job.slow ? 'Its own installer still runs, for more than ten minutes now. A slow connection can take that long. Closing this tab stops it.' : 'Its own installer runs below.'} When it ends, ${N} opens here by itself.${nx ? ` ${nx} ${next.length > 1 ? 'are' : 'is'} next, in a tab of ${next.length > 1 ? 'their' : 'its'} own.` : ''}`,
     })
   if (job?.state === 'installed') {
     const on = model.plugins?.some((p) => p.id === a.plugin && p.on.includes(tab.project))

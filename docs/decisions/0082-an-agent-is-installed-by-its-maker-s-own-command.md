@@ -14,23 +14,30 @@ no internet, or no curl, the pipe still ends with 0.
 **The daemon runs the maker's own command, as the person would, in an ordinary tab.**
 
 - **The command is a constant** (`KNOWN` in `daemon/src/agents/install/mod.rs`), chosen by the agent's id. Nothing in a request is a
-  part of it. The person reads it, whole, before it runs. It runs in their login shell (ADR 0062), so with their proxy.
+  part of it. The person reads it, whole, before it runs. It runs in their login shell (ADR 0062), so with their proxy. It starts in the
+  home folder, without the PATH's relative folders: a project gives an installer no program.
 - **The person's window alone starts it**: `agents.install` and `agents.notNow` have a capability of their own, `agents.install`, that
   an owner's device holds and nobody else: not a guest, a plugin or an agent, and not the local shell, which an agent's program can
   become by leaving its terminal's session (ADR 0034).
 - **Installed means found.** When the installer has ended, the daemon looks for the program on the login shell's PATH, asked anew, and in
   `~/.local/bin`, and asks it `--version`. If it is not there the daemon looks for the reason itself, the surest first: exit 137, no curl, a
-  full disk, whether the address answers. It reads nothing of the terminal.
-- **`~/.local/bin` is on every PATH of agentloft's**: last, unless it is there already. So an agent starts from there, and `claude`
-  typed in any tab works. agentloft changes none of the person's shell files. Where their own shell does not find the program, the
+  full disk, whether the address answers. It reads nothing of the terminal. A program that does not answer is as good as none until its
+  file changes, also for the next daemon, so Install stays offered.
+- **`~/.local/bin` is on the PATH of agentloft's tabs**, last, unless it is there already, and of the two bundled adapters, which look for
+  the programs there. So an agent starts from there, and `claude` typed in any tab works. Another plugin finds what the person's shell
+  does, no more. agentloft changes none of the person's shell files. Where their own shell does not find the program, the
   window shows the line that would add it, to copy.
 - **The agent takes the installer's tab**: the same terminal, the next run. It asks for a sign-in on its own screen, with agentloft's steps
   above it. agentloft reads, keeps and logs no link, code or key.
-- **One installer at a time on a computer.** Others wait; a failed one holds them until the person tries again, takes the other
-  one instead or closes the tab. All of it is memory: a restart of the daemon stops an install and takes its tab away.
-- **A guest sees neither.** An installer's tab, and an agent's tab whose run started signed out, are the owner's alone, whatever is
-  shared, as a file in a terminal program is: not the screen, the title or that there is one. That lasts for the whole run, since what
-  the screen showed is in its history; Run again makes it a tab as any other.
+- **One installer at a time on a computer.** Others wait. Closing the tab of the one that runs stops it, and the next has its turn. A failed one
+  holds the others until the person tries again or takes the other one instead; closing its tab gives them up with it. One that runs
+  for ten minutes is said to take long, and never ended: a slow download is no fault. All of it is memory: a restart of the daemon stops an install and takes its tab away.
+- **A guest sees neither.** An installer's tab is the owner's alone, whatever is shared, as a file in a terminal program is: not the
+  screen, the title or that there is one. So is every run of an agent, until a check made for that very run says that it is signed in:
+  what the adapter said before may be long past. The check begins with the run, so a tab of an agent that is signed in shows to guests a
+  moment later, by itself. One whose person signed in on its screen stays theirs for the whole run, since what the screen showed is in its
+  history; Run again makes it a tab as any other. All this is kept across a restart of the daemon. An adapter that does not know whether its
+  agent is signed in: for the two bundled ones that is a no; for another plugin's it is no obstacle, or its tabs could never be shared.
 - **A first sign-in of Codex is kept.** Its home is a folder of agentloft's per terminal, with a link to the person's
   `~/.codex/auth.json` (ADR 0037). Before there is one, the link is made all the same, or the sign-in would go with the tab.
 - **Whether an agent is there is core's own look** (the PATH's folders, nothing run), as its plugin does not run before its approval.
@@ -46,6 +53,8 @@ no internet, or no curl, the pipe still ends with 0.
   there.
 - **In the desktop app the system's dialog stays** (ADR 0023), one for each agent. The one question for many plugins (ADR 0081) is for
   updates from a plugin's own repository, which the person approved before; a first approval does not fit it, and it stays so.
+- **A window on another computer's daemon has no system dialog**, for this approval as for any other of a plugin (ADR 0048): that computer's
+  approvals are not this one's business, and the app gives that page no way to ask. The button that waits a second stands there alone.
 - **"Don't Allow" installs nothing** for that agent, and the window says so. The other one goes on.
 - **A failed install keeps the approval.** It lets agentloft start a program that is not there; Try again must not ask the same again;
   and the plugin's page turns it off.

@@ -1821,6 +1821,10 @@ terminal?: TerminalId, trouble?: InstallTrouble,
  */
 from: string, 
 /**
+ * It runs for a long time already (ten minutes): it may have stopped, or the way to it is slow. It is never ended.
+ */
+slow?: boolean, 
+/**
  * A command that helps with the trouble (it installs curl): shown to copy, never run.
  */
 help?: string, };

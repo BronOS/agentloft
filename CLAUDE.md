@@ -283,9 +283,11 @@ Tests fit the change (the owner's rule, 2026-12-30), for people and agents, revi
 - Install approves only agentloft's own plugin of the picked agent, by the stage whose words were shown, and in the desktop app only with the
   system dialog's yes to that stage (`an_install_approves_the_plugin_shown_and_no_other`, `daemon/tests/agents_install.rs`;
   `client/src/agents/install/approval.test.tsx`).
-- An installer's tab, and an agent's tab whose run started signed out, are never a guest's, whatever is shared
-  (`an_installer_and_a_sign_in_are_never_a_guest_s`, `daemon/src/access/tests.rs`; `an_install_and_its_sign_in_never_reach_a_guest`,
+- An installer's tab is never a guest's, and a run of an agent only once a check made for that very run said that it is signed in, across
+  restarts (`an_installer_and_a_sign_in_are_never_a_guest_s`, `daemon/src/access/tests.rs`; `an_install_and_its_sign_in_never_reach_a_guest`,
+  `a_sign_in_long_ago_does_not_show_the_next_one_to_a_guest`, `an_agent_nobody_asked_about_starts_private`,
   `daemon/tests/agents_install.rs`).
+- A test daemon runs no maker's installer (`a_test_daemon_never_runs_a_maker_s_installer`, `daemon/src/agents/install/tests.rs`).
 - The guest closure never widens by a hidden plugin (`the_closure_never_widens_by_a_hidden_plugin`,
   `the_closure_is_closed`, `daemon/src/plugins/closure_tests.rs`).
 - `ctx.net.server` reaches only the origin the person saved in a `server` setting, never agentloft's own ports here, a redirect's target or

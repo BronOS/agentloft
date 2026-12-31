@@ -11,11 +11,19 @@ Approved by Oleg on 2026-12-31 with the mock-up, `docs/ux/screens/agents-install
 3. `daemon/src/agents/install/` opens a tab that prints the command and runs it, and follows it: `next`, `running`, `installed`, `failed`
    (`AgentInfo.installing`, sent with `agents.changed`, so every window sees the same).
 4. The program is found: the tab becomes the agent's (`take_place`), and the next one starts in a tab behind it. Its plugin is not on: the tab
-   says so and has a Start button.
+   says so and has a Start button, and the agent opens as soon as the plugin is on, however that came.
 5. Not found: `reason.rs` gathers the facts, and the strip above the tab says what to do. The daemon goes on looking every ten seconds
-   when the installer ended well. Try again runs in the same tab.
-6. The agent is signed out: `TabInfo.signIn` for that run, and the steps of its sign-in above it (`words.ts`), other ones for a person
+   when the installer ended well. Try again runs in the same tab. An installer that runs for ten minutes: the strip says so, and what stops it.
+6. Every run of an agent starts with `TabInfo.signIn`, which hides it from guests, until the check made for it says that it is signed in
+   (`detect::RunCheck`). The agent is signed out: it stays, and the steps of its sign-in above it (`words.ts`), other ones for a person
    at that computer than for one elsewhere. The daemon asks the adapter every few seconds until it is signed in.
+
+## The jobs
+
+One task (`tend`) follows all jobs. An exit, a closed tab, a plugin that came on, or ten seconds without any of these only wake it; it then
+looks anew at how things are (`step`) and does the one next thing. What takes long (the program's `--version`, the look for a reason, the
+agent's start) is done without the lock on the jobs, and counts only if its job still stands as it did. A job ends in `Inner::end` and nowhere
+else, so no order of events can leave one behind that blocks the others.
 
 ## Where things are
 
@@ -24,15 +32,17 @@ Approved by Oleg on 2026-12-31 with the mock-up, `docs/ux/screens/agents-install
 | The commands, the queue, the tab's change of hands | `daemon/src/agents/install/mod.rs` |
 | Why it failed; the package manager's line | `daemon/src/agents/install/reason.rs` |
 | Who may, and what a guest sees | `access.rs`, `TabInfo::private` |
-| `~/.local/bin` on the PATH | `daemon/src/plugins/procs/env.rs` (`last_on`) |
-| "Not now" | the store's `meta`, `agents_not_now`; a tab's `install` in `terminals` |
+| `~/.local/bin` on the PATH | `daemon/src/state.rs` (`with_our_path`, a tab's); `daemon/src/plugins/procs/env.rs` (`agents_path`) |
+| "Not now"; a program that does not answer | the store's `meta`, `agents_not_now` and `agent_broken.<agent>` |
+| A tab's installer, and whether a guest may see its agent's run | `install` and `sign_in` in `terminals` |
 | The screens, loaded when first needed | `client/src/agents/install/` |
 
 ## Tests
 
 No test runs a maker's installer. `testkit/stand-in-installer` puts the stand-in agent into the test's own home, behind a screen with a link that
 must never reach a guest or a log; the knob `installer` names it, and a release build refuses it. The daemon's tests are
-`daemon/tests/agents_install.rs`, the browser's `client/e2e/goals/34-install-an-agent.spec.ts`.
+`daemon/tests/agents_install.rs`, the browser's `client/e2e/goals/34-install-an-agent.spec.ts`, the desktop app's `desktop/e2e/install-agent.spec.ts` and `far.spec.ts`. A test daemon
+without the knob installs nothing.
 
 What only a clean server and the real programs can show: that the makers' commands work as they are, what their first screens look like, and
 that the steps fit them.

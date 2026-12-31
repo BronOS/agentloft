@@ -101,7 +101,7 @@ fn rig() -> Rig {
     let rights = Rights { run: true, ..Rights::default() };
     let mut record = test_record(APP, PluginScope::App, &["p1"], rights);
     Arc::make_mut(&mut record.manifest).capabilities.run =
-        vec!["sh".into(), "/bin/sh".into(), tool.to_string_lossy().into_owned(), "tool".into()];
+        vec!["sh".into(), "/bin/sh".into(), tool.to_string_lossy().into_owned(), "tool".into(), "agent".into()];
     let registry = Arc::new(ManyRecords::new(dir.path().join("data")));
     registry.add(record.clone());
     let signals = Arc::new(Mutex::new(Vec::new()));
@@ -129,7 +129,10 @@ fn rig() -> Rig {
     let tokens = Arc::new(AgentTokens::default());
     // The base PATH holds the project too: a name found only there never runs.
     let path = format!("{}:/usr/bin:/bin", project.display());
-    let base = BaseEnv::new(vec![("HOME".into(), dir.path().into())], path.into());
+    let own_bin = dir.path().join(".local/bin");
+    std::fs::create_dir_all(&own_bin).unwrap();
+    crate::plugins::procs::env::write_executable(&own_bin.join("agent"), "#!/bin/sh\n");
+    let base = BaseEnv::new(vec![("HOME".into(), dir.path().into())], path.into()).and_last(Some(own_bin));
     let work = Arc::new(crate::plugins::work::Work::with_children(
         dir.path().join("daemon-data"),
         children,
@@ -276,6 +279,24 @@ async fn a_program_planted_in_the_project_never_runs() {
         }
         let none = r.call("host.processes.which", json!({"name": "tool"})).await.unwrap();
         assert_eq!(none, json!({}));
+    })
+    .await
+    .expect("in time");
+}
+
+/// `~/.local/bin` is where agentloft looks for the agents: another plugin finds there no more than the person's shell does.
+#[tokio::test]
+async fn a_plugin_finds_no_program_by_the_agents_path() {
+    tokio::time::timeout(LIMIT, async {
+        let r = rig();
+        r.run().await;
+        let which = r.call("host.processes.which", json!({"name": "agent"})).await.unwrap();
+        assert_eq!(which, json!({}), "{which}");
+        let path = text(&r.exec(&["sh", "-c", "echo \"$PATH\""]).await.unwrap(), "stdout");
+        assert!(path.contains("/usr/bin") && !path.contains(".local/bin"), "{path}");
+        let state = &r.fake.state;
+        let bundled = test_record("agentloft.claude", PluginScope::App, &["p1"], Rights::default());
+        assert!(super::base_of(state, &bundled).await.path.to_string_lossy().contains(".local/bin"));
     })
     .await
     .expect("in time");

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use agentloft_protocol::{AgentId, GuestAccess, GuestId, PluginId, SessionId, TerminalId};
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use serde_json::{Value, json};
 
 use super::SqlDomains;
@@ -271,6 +271,24 @@ impl SqlDomains {
             match on {
                 true => tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('agents_not_now', '1')", [])?,
                 false => tx.execute("DELETE FROM meta WHERE key = 'agents_not_now'", [])?,
+            };
+            Ok::<_, DomainError>(())
+        })
+    }
+
+    /// The program of `agent` that did not answer after its install (`meta.agent_broken.<agent>`).
+    pub(crate) fn agent_broken(&self, agent: &str) -> Option<String> {
+        let sql = "SELECT value FROM meta WHERE key = ?1";
+        let key = format!("agent_broken.{agent}");
+        self.store.read(|c| c.query_row(sql, [key], |r| r.get(0)).optional()).ok().flatten()
+    }
+
+    pub(crate) fn put_agent_broken(&self, agent: &str, stamp: Option<&str>) -> Result<(), DomainError> {
+        let key = format!("agent_broken.{agent}");
+        self.store.transact(|tx| {
+            match stamp {
+                Some(s) => tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)", params![key, s])?,
+                None => tx.execute("DELETE FROM meta WHERE key = ?1", [key])?,
             };
             Ok::<_, DomainError>(())
         })

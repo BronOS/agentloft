@@ -166,6 +166,10 @@ pub struct AgentInstall {
     pub trouble: Option<InstallTrouble>,
     /// The site the installer comes from: "claude.ai".
     pub from: String,
+    /// It runs for a long time already (ten minutes): it may have stopped, or the way to it is slow. It is never ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub slow: bool,
     /// A command that helps with the trouble (it installs curl): shown to copy, never run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

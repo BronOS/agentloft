@@ -16,7 +16,9 @@ case $mode in
   lost) bin=$HOME/opt/tools ;;
 esac
 mkdir -p "$bin"
-version='' && [ "$mode" != broken ] || version='exit 1'
+version=''
+[ "$mode" != broken ] || version='exit 1'
+[ "$mode" != slow ] || version='sleep 3'
 # Signed out until Enter is pressed on its sign-in screen; Codex keeps that in its home, as the real one does.
 if [ "$agent" = claude ]; then
   kept='$HOME/.claude-signed-in' status='auth status' no='{"loggedIn": false}'

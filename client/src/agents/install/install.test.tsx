@@ -1,4 +1,4 @@
-import type { AgentInfo, AgentInstall } from '@agentloft/sdk/protocol.gen.ts'
+import type { AgentInfo, AgentInstall, TabInfo } from '@agentloft/sdk/protocol.gen.ts'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderInApp, tab } from '../../../test/app.tsx'
@@ -47,19 +47,20 @@ const project = { id: 'p1', name: 'harbor', color: 'blue' as const, open: true, 
 const studio = { the: 'studio', The: 'studio', far: true }
 
 /** In the app, on a computer named studio. */
-async function mount(ui: React.ReactNode, agents: AgentInfo[], installed: unknown = { terminal: 7 }) {
-  const opened = vi.fn()
-  const win = { project, panels: { phone: false }, actions: { opened, open: vi.fn() } } as unknown as Win
+async function mount(ui: React.ReactNode, agents: AgentInfo[], installed: unknown = { terminal: 7 }, tabs: TabInfo[] = []) {
+  const [opened, showTab] = [vi.fn(), vi.fn()]
+  const win = { project, panels: { phone: false }, actions: { opened, showTab, open: vi.fn() } } as unknown as Win
   const r = renderInApp(<WinContext.Provider value={win}>{ui}</WinContext.Provider>, {
     live: true,
-    projects: [project],
+    projects: [project, { ...project, id: 'p2', name: 'quay' }],
+    tabs,
     settings: { newTabMenu: [] } as never,
     plugins: [{ id: 'agentloft.claude', on: ['p1'] }] as never,
     // Its plugin is not read here: what Install approves is in approval.test.tsx.
     answer: (m) => (m === 'plugin.stage' ? Promise.reject(new Error('not here')) : m === 'network.get' ? { settings: {}, computer: 'studio' } : m === 'agents.list' ? { agents } : m === 'agents.install' ? installed : undefined),
   })
   await act(async () => {})
-  return { ...r, opened }
+  return { ...r, opened, showTab }
 }
 const asked = (r: { calls: { method: string; params: unknown }[] }) => r.calls.filter((c) => c.method === 'agents.install').map((c) => (c.params as { agents: string[] }).agents)
 
@@ -103,6 +104,32 @@ describe('a computer with no agent', () => {
     expect(asked(r)).toEqual([['codex']])
     expect(closed).toHaveBeenCalled()
   })
+
+  it('cannot be left between the press and what came of it', async () => {
+    vi.useFakeTimers()
+    const daemon: { answers?: (v: unknown) => void } = {}
+    const closed = vi.fn()
+    const r = await mount(<InstallDialog agent={codex} project={project} onClose={closed} />, [claude, codex], new Promise((res) => (daemon.answers = res)))
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(cancel.hasAttribute('disabled')).toBe(false)
+    act(() => void vi.advanceTimersByTime(ARM_MS))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install Codex' })))
+    expect(asked(r)).toEqual([['codex']])
+    expect(cancel.hasAttribute('disabled'), 'it goes on: Cancel would only hide it').toBe(true)
+    expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
+    expect(closed).not.toHaveBeenCalled()
+    await act(async () => daemon.answers!({ terminal: 7 }))
+    expect(closed).toHaveBeenCalled()
+  })
+
+  it('that another window installs already, in another project, shows there', async () => {
+    vi.useFakeTimers()
+    const r = await mount(<InstallDialog agent={codex} project={project} onClose={() => {}} />, [claude, codex], { terminal: 9 }, [tab(9, 'Install Codex', { project: 'p2', install: 'codex' })])
+    act(() => void vi.advanceTimersByTime(ARM_MS))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Install Codex' })))
+    expect(r.showTab).toHaveBeenCalledWith('p2', 9)
+    expect(r.opened).not.toHaveBeenCalled()
+  })
 })
 
 const words = (a: AgentInfo, on = true) => (({ held, way }) => [held, way])(readiness(a, on))
@@ -136,6 +163,12 @@ describe('above the tab', () => {
     await strips(at(claude, { terminal: 7 }), [at(codex, { state: 'next' })])
     expect(screen.getByText('Installing Claude Code on studio')).toBeTruthy()
     expect(screen.getByText(/Codex is next, in a tab of its own\./)).toBeTruthy()
+    expect(screen.queryByText(/ten minutes/)).toBeNull()
+  })
+
+  it('says when it takes long, and what stops it', async () => {
+    await strips(at(claude, { terminal: 7, slow: true }), [])
+    expect(screen.getByText(/still runs, for more than ten minutes now\. A slow connection can take that long\. Closing this tab stops it\./)).toBeTruthy()
   })
 
   it('a failure says why, with the way out and the other one instead', async () => {

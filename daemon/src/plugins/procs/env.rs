@@ -82,10 +82,10 @@ pub(crate) fn check_names(plugin: &BTreeMap<String, String>) -> Result<(), EnvRe
 pub struct BaseEnv {
     /// The daemon's own variables that a child may see.
     pub passed: Vec<(OsString, OsString)>,
-    /// The login shell's PATH (else the daemon's), with [`own_bin`] at its end.
+    /// The login shell's PATH (else the daemon's): what a terminal outside agentloft finds programs on, and a plugin.
     pub path: OsString,
-    /// The same as the shell says it: what a terminal outside agentloft finds programs on.
-    pub shell_path: OsString,
+    /// The same with [`own_bin`] at its end: where the agents' programs are looked for, and what their tabs have.
+    pub agents_path: OsString,
 }
 
 /// Where the makers' installers put an agent's program, from the home folder. A fresh system's shell does not look there.
@@ -112,15 +112,20 @@ impl BaseEnv {
             .into_iter()
             .filter(|(k, _)| k.to_str().is_some_and(|k| PASSED.contains(&k) || k.starts_with("LC_")))
             .collect();
-        BaseEnv { passed, shell_path: path.clone(), path }
+        BaseEnv { passed, agents_path: path.clone(), path }
     }
 
-    /// With `dir` at the end of its programs' PATH.
+    /// With `dir` at the end of the agents' PATH.
     pub fn and_last(mut self, dir: Option<PathBuf>) -> BaseEnv {
         if let Some(dir) = dir {
-            self.path = last_on(&self.path, &dir);
+            self.agents_path = last_on(&self.path, &dir);
         }
         self
+    }
+
+    /// The same, whose programs are found on the agents' PATH: for the bundled adapters alone.
+    pub fn for_agents(&self) -> BaseEnv {
+        BaseEnv { path: self.agents_path.clone(), ..self.clone() }
     }
 }
 

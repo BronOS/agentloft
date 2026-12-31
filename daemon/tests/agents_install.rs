@@ -127,6 +127,34 @@ impl World {
         assert!(typed.get("result").is_some(), "{typed}");
     }
 
+    async fn close(&mut self, terminal: &Value) {
+        let closed = self.owner.call("terminal.close", json!({"terminal": terminal})).await;
+        assert!(closed.get("result").is_some(), "{closed}");
+    }
+
+    async fn enable(&mut self, id: &str, on: bool) {
+        let done = self.owner.call("plugin.enable", json!({"plugin": id, "project": self.project, "on": on})).await;
+        assert!(done.get("result").is_some(), "{done}");
+    }
+
+    /// Opens the agent as the + menu does.
+    async fn open(&mut self, agent: &str) -> Value {
+        let ask = json!({"project": self.project, "launch": {"kind": "agent", "agent": agent}, "cols": 80, "rows": 24});
+        let answer = self.owner.call("terminal.open", ask).await;
+        assert!(answer["result"]["terminal"].is_u64(), "{answer}");
+        answer["result"]["terminal"].clone()
+    }
+
+    async fn restart(&mut self) {
+        self.d.stop();
+        self.d = start(&self.folder.0);
+        self.owner = plugins::owner(&self.d).await;
+    }
+
+    async fn until_no_job(&mut self, agent: &str) {
+        self.until_agent(agent, "its install is over", |a| a.get("installing").is_none()).await;
+    }
+
     async fn guest(&mut self, scope: &str, tabs: Value) -> Watched {
         let ask = json!({"project": self.project, "name": scope, "scope": scope, "tabs": tabs, "expires": "hour"});
         let link = self.owner.call("access.invite", ask).await["result"]["link"].as_str().unwrap().to_string();
@@ -154,12 +182,20 @@ fn start(dir: &Path) -> Daemon {
         let copy = std::process::Command::new("cp").arg("-R").args([&bundled, &to.join("plugins")]).status();
         assert!(copy.unwrap().success());
     }
+    let ms = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|n| n.parse::<u32>().ok());
     let knobs = json!({
         "bundledRoots": [to.join("plugins")],
         "loginPath": SYSTEM_PATH,
-        "installer": {"program": dir.join("installer"), "url": format!("file://{}/there", dir.display()), "pauseMs": 300},
+        "installer": {
+            "program": dir.join("installer"),
+            "url": format!("file://{}/there", dir.display()),
+            "pauseMs": ms("pause").unwrap_or(300),
+            "slowMs": ms("slow"),
+        },
     });
-    Daemon::start_args(dir, &[("PATH", SYSTEM_PATH.as_ref())], &["--plugin-test", &knobs.to_string()])
+    // As a person's PATH may be: two folders on it are whatever lies in the folder a program starts in.
+    let path = format!("{SYSTEM_PATH}:bin:./node_modules/.bin");
+    Daemon::start_args(dir, &[("PATH", path.as_ref())], &["--plugin-test", &knobs.to_string()])
 }
 
 /// A window, and all that came to it.
@@ -286,6 +322,13 @@ async fn a_failed_install_says_why_and_is_tried_again_in_its_tab() {
         assert_eq!(w.trouble("claude").await["trouble"], trouble, "{mode}");
         assert_eq!(w.tabs().await.len(), 1);
     }
+    // Its tab closed, the one that it held is given up with it.
+    w.close(&tab).await;
+    for agent in ["claude", "codex"] {
+        w.until_no_job(agent).await;
+    }
+    let tab = w.install(&["claude", "codex"]).await;
+    w.trouble("claude").await;
     // The other one instead: the failed one's tab goes.
     w.mode("ok");
     let other = w.install(&["codex"]).await;
@@ -307,21 +350,17 @@ async fn a_program_that_turns_up_later_is_found() {
     w.opened(&tab, "claude").await;
 }
 
-/// Closing the tab stops the installer and gives up what waited for it; nothing of an install outlives the daemon.
+/// Closing the tab stops the installer, and the next one has its turn; nothing of an install outlives the daemon.
 #[tokio::test]
 async fn an_install_ends_with_its_tab_and_with_the_daemon() {
     let mut w = World::new("inst-close", "wait", true).await;
     let tab = w.install(&["claude", "codex"]).await;
     assert!(w.owner.call("terminal.close", json!({"terminal": tab})).await.get("result").is_some());
-    for agent in ["claude", "codex"] {
-        w.until_agent(agent, "given up", |a| a.get("installing").is_none()).await;
-    }
-    w.install(&["claude"]).await;
-    w.d.stop();
-    w.d = start(&w.folder.0);
-    w.owner = plugins::owner(&w.d).await;
+    w.until_no_job("claude").await;
+    w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
+    w.restart().await;
     assert!(w.tabs().await.is_empty(), "its tab is gone");
-    assert!(w.agent("claude").await.get("installing").is_none());
+    assert!(w.agent("codex").await.get("installing").is_none());
 }
 
 /// Its plugin is not on: the program is there, and the tab waits for the person to say yes to the plugin.
@@ -471,10 +510,202 @@ async fn not_now_is_kept_until_an_install() {
     let mut w = World::new("inst-later", "ok", true).await;
     assert!(w.owner.call("agents.list", json!({})).await["result"].get("notNow").is_none());
     w.owner.call("agents.notNow", json!({})).await;
-    w.d.stop();
-    w.d = start(&w.folder.0);
-    w.owner = plugins::owner(&w.d).await;
+    w.restart().await;
     assert_eq!(w.owner.call("agents.list", json!({})).await["result"]["notNow"], true);
     w.install(&["claude"]).await;
     assert!(w.owner.call("agents.list", json!({})).await["result"].get("notNow").is_none());
+}
+
+/// An agent that was signed in when it was last asked, and is not any more: what its new tab shows is the person's.
+#[tokio::test]
+async fn a_sign_in_long_ago_does_not_show_the_next_one_to_a_guest() {
+    let mut w = World::new("inst-out", "ok", true).await;
+    let tab = w.install(&["claude"]).await;
+    w.opened(&tab, "claude").await;
+    let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+    owner.shows(&tab, LINK).await;
+    w.types(&tab, "\r").await;
+    w.until_agent("claude", "signed in", |a| a["state"] == "ready").await;
+    w.close(&tab).await;
+    std::fs::remove_file(w.folder.0.join(".claude-signed-in")).unwrap();
+    let mut guest = w.guest("all", json!([])).await;
+    let next = w.open("claude").await;
+    let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+    owner.shows(&next, LINK).await;
+    guest.listen().await;
+    assert!(guest.sees().await.is_empty(), "{:?}", guest.ws.seen);
+    // Nor once the daemon has started again with that tab.
+    w.restart().await;
+    assert_eq!(w.tabs().await[0]["signIn"], true);
+}
+
+/// Nothing was asked about this agent yet: its first tab is not a guest's either.
+#[tokio::test]
+async fn an_agent_nobody_asked_about_starts_private() {
+    let mut w = World::new("inst-first", "ok", false).await;
+    let made = std::process::Command::new(w.folder.0.join("installer")).arg("claude").env("HOME", &w.folder.0).output();
+    assert!(made.unwrap().status.success());
+    let mut guest = w.guest("all", json!([])).await;
+    w.approve("agentloft.claude").await;
+    let tab = w.open("claude").await;
+    let mut owner = Watched { ws: plugins::owner(&w.d).await, screens: Vec::new() };
+    owner.shows(&tab, LINK).await;
+    guest.listen().await;
+    assert!(guest.sees().await.is_empty(), "{:?}", guest.ws.seen);
+    assert!(!guest.holds("claude"), "{:?}", guest.ws.seen);
+}
+
+/// An agent that is signed in shows to a guest by itself, once this very run was asked about.
+#[tokio::test]
+async fn a_signed_in_agent_shows_to_a_guest_by_itself() {
+    let mut w = World::new("inst-in", "ok", true).await;
+    std::fs::write(w.folder.0.join(".claude-signed-in"), "").unwrap();
+    let made = std::process::Command::new(w.folder.0.join("installer")).arg("claude").env("HOME", &w.folder.0).output();
+    assert!(made.unwrap().status.success());
+    let mut guest = w.guest("all", json!([])).await;
+    let tab = w.open("claude").await;
+    let deadline = Instant::now() + WAIT;
+    while guest.sees().await != [tab.clone()] {
+        assert!(Instant::now() < deadline, "{:?}\n{}", w.tabs().await, w.d.stderr.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(guest.ws.seen.iter().any(|t| t.contains("\"tab.changed\"") || t.contains("\"layout.changed\"")), "told");
+}
+
+/// Its tab closed while it says "installed", about to open or waiting for its plugin: the install is over, and the agent
+/// starts as any other.
+#[tokio::test]
+async fn a_tab_closed_once_it_is_installed_ends_the_install() {
+    for approved in [true, false] {
+        let mut w = World::new("inst-shut", "ok", approved).await;
+        std::fs::write(w.folder.0.join("pause"), "2000").unwrap();
+        w.restart().await;
+        let tab = w.install(&["claude"]).await;
+        w.until_agent("claude", "it is there", |a| a["installing"]["state"] == "installed").await;
+        w.close(&tab).await;
+        w.until_no_job("claude").await;
+        assert_eq!(w.agent("claude").await["found"], true, "approved: {approved}");
+    }
+}
+
+/// An installer that never ends is not ended: the windows hear that it takes long, and closing its tab lets the next one go.
+#[tokio::test]
+async fn an_installer_that_takes_long_is_said_and_left_alone() {
+    let mut w = World::new("inst-long", "wait", true).await;
+    std::fs::write(w.folder.0.join("slow"), "1000").unwrap();
+    w.restart().await;
+    let tab = w.install(&["claude", "codex"]).await;
+    assert!(w.agent("claude").await["installing"].get("slow").is_none());
+    let slow = w.until_agent("claude", "it takes long", |a| a["installing"]["slow"] == true).await;
+    assert_eq!((&slow["installing"]["state"], &slow["installing"]["terminal"]), (&json!("running"), &tab));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(w.tabs().await[0]["state"]["kind"], "running");
+    assert_eq!(w.agent("codex").await["installing"]["state"], "next");
+    w.close(&tab).await;
+    w.until_no_job("claude").await;
+    w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
+}
+
+/// Closed before anything of the installer was looked at: the same.
+#[tokio::test]
+async fn a_tab_closed_at_once_ends_the_install() {
+    let mut w = World::new("inst-quick", "wait", true).await;
+    for _ in 0..5 {
+        let tab = w.install(&["claude"]).await;
+        assert!(tab.is_u64());
+        w.close(&tab).await;
+        w.until_no_job("claude").await;
+    }
+}
+
+/// Closed while the new program is asked for its version: it is not installed in a tab that is gone, and the one that
+/// waited has its turn.
+#[tokio::test]
+async fn a_tab_closed_during_the_check_ends_the_install() {
+    let mut w = World::new("inst-check", "slow", true).await;
+    let tab = w.install(&["claude", "codex"]).await;
+    let deadline = Instant::now() + WAIT;
+    while !w.folder.0.join(".local/bin/claude").exists() {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    w.mode("wait");
+    w.close(&tab).await;
+    w.until_no_job("claude").await;
+    let codex = w.until_agent("codex", "its turn", |a| a["installing"]["state"] == "running").await;
+    assert_ne!(codex["installing"]["terminal"], tab);
+}
+
+/// Its plugin comes on some other way than by the tab's own button: the agent opens all the same.
+#[tokio::test]
+async fn an_installed_agent_opens_when_its_plugin_comes_on() {
+    let mut w = World::new("inst-on", "ok", false).await;
+    let tab = w.install(&["claude"]).await;
+    w.until_agent("claude", "it waits", |a| a["installing"]["state"] == "installed").await;
+    w.approve("agentloft.claude").await;
+    w.opened(&tab, "claude").await;
+    w.until_no_job("claude").await;
+}
+
+/// The project's folder is gone when the agent would open: the tab is the agent's and says that it did not start.
+#[tokio::test]
+async fn a_folder_that_is_gone_ends_the_install() {
+    let mut w = World::new("inst-folder", "ok", false).await;
+    let tab = w.install(&["claude"]).await;
+    w.until_agent("claude", "it waits", |a| a["installing"]["state"] == "installed").await;
+    std::fs::rename(w.folder.0.join("project"), w.folder.0.join("elsewhere")).unwrap();
+    w.approve("agentloft.claude").await;
+    w.until_no_job("claude").await;
+    let tabs = w.tabs().await;
+    assert_eq!((&tabs[0]["terminal"], &tabs[0]["agent"]["agent"]), (&tab, &json!("claude")), "{tabs:?}");
+}
+
+/// Its plugin turned off everywhere meanwhile: the install stays in the list, and goes on once the plugin is on again.
+#[tokio::test]
+async fn an_install_stays_in_the_list_while_its_plugin_is_off() {
+    let mut w = World::new("inst-off", "wait", true).await;
+    let tab = w.install(&["claude"]).await;
+    w.enable("agentloft.claude", false).await;
+    std::fs::write(w.folder.0.join(".installer-go"), "").unwrap();
+    let waits = w.until_agent("claude", "it waits", |a| a["installing"]["state"] == "installed").await;
+    assert_eq!(waits["installing"]["terminal"], tab);
+    w.enable("agentloft.claude", true).await;
+    w.opened(&tab, "claude").await;
+}
+
+/// A failed install that left a program which does not run: it is not there, also for the next daemon, and Install is.
+#[tokio::test]
+async fn a_broken_program_can_be_installed_again() {
+    let mut w = World::new("inst-broken", "broken", true).await;
+    let tab = w.install(&["claude"]).await;
+    assert_eq!(w.trouble("claude").await["trouble"], "broken");
+    assert_eq!(w.agent("claude").await["found"], false);
+    w.close(&tab).await;
+    w.until_no_job("claude").await;
+    w.restart().await;
+    w.owner.call("agents.check", json!({})).await;
+    assert_eq!(w.agent("claude").await["found"], false);
+    w.mode("ok");
+    let tab = w.install(&["claude"]).await;
+    w.opened(&tab, "claude").await;
+    assert_eq!(w.agent("claude").await["found"], true);
+}
+
+/// The installer starts in the person's home folder, and nothing on its PATH is a folder of the project's.
+#[tokio::test]
+async fn a_project_gives_an_installer_no_program() {
+    let mut w = World::new("inst-where", "wait", true).await;
+    let wrapper = std::fs::read_to_string(w.folder.0.join("installer")).unwrap();
+    let says = format!("#!/bin/sh\npwd > '{0}/where'\necho \"$PATH\" > '{0}/path'\n", w.folder.0.display());
+    std::fs::write(w.folder.0.join("installer"), wrapper.replacen("#!/bin/sh\n", &says, 1)).unwrap();
+    w.install(&["claude"]).await;
+    let deadline = Instant::now() + WAIT;
+    let read = |name: &str| std::fs::read_to_string(w.folder.0.join(name)).unwrap_or_default();
+    while !read("path").ends_with('\n') {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(Path::new(read("where").trim()).canonicalize().unwrap(), w.folder.0.canonicalize().unwrap());
+    assert!(read("path").trim().split(':').all(|d| d.starts_with('/')), "{}", read("path"));
 }

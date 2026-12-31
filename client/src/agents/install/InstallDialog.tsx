@@ -27,9 +27,10 @@ export function InstallDialog({ agent, project, onClose }: { agent: AgentInfo; p
       onClose={onClose}
       title={`Install ${agent.label} on ${computer.the}?`}
       width={480}
+      held={busy}
       foot={
         <>
-          <button type="button" data-autofocus onClick={onClose}>
+          <button type="button" data-autofocus disabled={busy} onClick={onClose}>
             Cancel
           </button>
           <ArmedButton key={approval.shown} disabled={busy || !approval.ready} onClick={() => void go()}>

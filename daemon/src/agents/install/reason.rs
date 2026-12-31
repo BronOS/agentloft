@@ -42,7 +42,7 @@ pub struct Facts {
 impl Facts {
     pub async fn gather(state: &State, code: Option<i32>, url: &str) -> Facts {
         let base = state.plugins.work.base_env().await;
-        let curl = which("curl", &entries(&base.path, &[]), &[]).is_some();
+        let curl = which("curl", &entries(&base.agents_path, &[]), &[]).is_some();
         let free = std::env::var_os("HOME").and_then(|h| free(Path::new(&h)));
         // Asked last, and only when nothing said before explains it: it takes the longest.
         let known = Facts { code, curl, free, reach: Reach::Yes };
@@ -96,7 +96,7 @@ async fn reach(state: &State, url: &str) -> Reach {
     let line = format!("curl -fsSL -o /dev/null --max-time 10 {}", crate::shell_line::quoted(url));
     let mut argv = super::argv(&state.login_shell(), &line).into_iter();
     let mut cmd = Command::new(argv.next().expect("a shell"));
-    cmd.args(argv).env_clear().envs(state.program_env());
+    cmd.args(argv).env_clear().envs(state.install_env()).current_dir(state.home().unwrap_or_else(|| "/".into()));
     match ended(cmd, REACH_WAIT).await.and_then(|s| s.code()) {
         Some(0) => Reach::Yes,
         // The site's own refusal, after `-f`.
@@ -145,7 +145,7 @@ fn free(path: &Path) -> Option<u64> {
 /// person, never run.
 pub async fn package_command(state: &State, package: &str) -> Option<String> {
     let base = state.plugins.work.base_env().await;
-    package_line(&entries(&base.path, &[]), package)
+    package_line(&entries(&base.agents_path, &[]), package)
 }
 
 pub fn package_line(path: &[PathBuf], package: &str) -> Option<String> {

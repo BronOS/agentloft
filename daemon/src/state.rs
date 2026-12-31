@@ -812,12 +812,29 @@ impl State {
         crate::terminal::pty::login_shell(&(self.spawner.env)())
     }
 
-    /// What every program in a terminal starts from: the daemon's own `aloft` before any other on its PATH, and
-    /// `~/.local/bin` at its end, where the makers' installers put an agent and a fresh system's shell does not look.
-    pub(crate) fn program_env(&self) -> Vec<(String, String)> {
-        self.with_our_path((self.spawner.env)())
+    /// The person's home folder.
+    pub(crate) fn home(&self) -> Option<PathBuf> {
+        let env = (self.spawner.env)();
+        let home = env.iter().find(|(n, _)| n == "HOME").map(|(_, v)| PathBuf::from(v))?;
+        (home.is_absolute() && home.is_dir()).then_some(home)
     }
 
+    /// The person's PATH without what depends on the folder a program starts in.
+    fn path_of_no_folder(&self) -> String {
+        let env = (self.spawner.env)();
+        crate::agents::bin::without_relative(env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str()))
+    }
+
+    /// What the daemon itself starts around an install: a terminal's PATH, without the folders that depend on where one is.
+    pub(crate) fn install_env(&self) -> Vec<(String, String)> {
+        let mut env = (self.spawner.env)();
+        env.retain(|(n, _)| n != "PATH");
+        env.push(("PATH".into(), self.path_of_no_folder()));
+        self.with_our_path(env)
+    }
+
+    /// `env` with the PATH every program in a terminal has: the daemon's own `aloft` before any other, and `~/.local/bin` at
+    /// its end, where the makers' installers put an agent and a fresh system's shell does not look.
     fn with_our_path(&self, mut env: Vec<(String, String)>) -> Vec<(String, String)> {
         let Ok(data) = self.plugins.work.data_dir() else { return env };
         let of = |name: &str| env.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
@@ -853,12 +870,18 @@ impl State {
         let mut extra = Vec::new();
         // The person's command for a file runs in every project: no project's folder may supply its program.
         if tab.file.is_some() {
-            let env = (self.spawner.env)();
-            let path = env.iter().find(|(n, _)| n == "PATH").map(|(_, v)| v.as_str());
-            let path = crate::agents::bin::without_relative(path);
+            let path = self.path_of_no_folder();
             crate::files::command::outside(argv.as_deref().unwrap_or_default(), &dir, &path)?;
             extra.push(("PATH".to_string(), path));
         }
+        // A maker's installer is the person's too, not the project's: it starts at home.
+        let dir = match tab.install {
+            Some(_) => {
+                extra.push(("PATH".to_string(), self.path_of_no_folder()));
+                self.home().ok_or("there is no home folder to install into")?
+            }
+            None => dir,
+        };
         if !may() {
             return Err(NOT_ANY_MORE.into());
         }
