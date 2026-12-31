@@ -36,10 +36,11 @@ Each takes one object. Refuse a call that a guest is behind (`from.guest`, or a 
 | `setRead` | `{ ids, read, until? }` | `{ done, refused }` |
 | `content` | `{ id, rev }` | `{ rev, parts, cut? }` or `null` |
 | `signIn` | nothing | `{ started, state }`, at once |
+| `refresh` | nothing | `{ looked }`, once it has looked |
 | `openFor` | `{ key, mail, where, agent }` | nothing. [Mails about an item](#mails-about-an-item) |
 
-**How long to wait.** A call ends after 10 s, or after the caller's `timeoutMs`, 60 s at most. For `setRead` and `content` a reader gives
-60 s: the source may have to wait for a place in the service's quota. For the others 10 s are enough.
+**How long to wait.** A call ends after 10 s, or after the caller's `timeoutMs`, 60 s at most. For `setRead`, `content` and `refresh` a reader
+gives about 60 s: the source may have to wait for a place in the service's quota. For the others 10 s are enough.
 
 **`describe`**: `name` is the source's ("Gmail"), `scope` what it takes, in the person's words ("Inbox, last 7 days"; both at most
 200 characters). `gives` is `items` or `events`. `can` names the methods it has besides `describe` and `snapshot`; a reader shows
@@ -101,6 +102,12 @@ name it and the answer is `null`. It is `null` too when the item is gone, or has
 
 **`signIn`** starts the sign-in for the person's click (`{ hand: true }`) and answers at once with the state as it is now. How it ended
 comes as a `sync`. `started` is false when nothing was started, and the state says why.
+
+**`refresh`** is for the person's press on "look now": the source asks its service for what is new at once, and not when its own clock says so.
+It is the usual look, not a reading of the whole list from the start. It answers when that look is over, and `looked` says whether it went well;
+what it found comes as events, and what went wrong is in the state. Many calls are one look, and one that is under way counts. While the service
+asks to be left alone there is no look, and the answer is `{ looked: false }` at once; so it is when nobody is signed in. A reader asks every source
+that names it in `can`, by that alone and never by a source's id, and never on a clock of its own.
 
 ## The state
 
